@@ -903,8 +903,11 @@ func (q *Queries) LockSavedMmxTaskIntake(ctx context.Context, issueID pgtype.UUI
 
 const recomputeMmxRetroAdjustment = `-- name: RecomputeMmxRetroAdjustment :exec
 WITH anchor AS (
+    -- Latest scored, non-infra run: a newer cancelled or unscored row must not
+    -- swallow the adjustment, or no scored run would carry it.
     SELECT s.task_id FROM mmx_run_score s
     WHERE s.issue_id = $1::uuid
+      AND s.raw_score IS NOT NULL AND NOT s.infra_failure
     ORDER BY s.created_at DESC LIMIT 1
 ), adj AS (
     SELECT LEAST(10, GREATEST(-30, COALESCE(SUM(e.delta), 0)))::int AS value
@@ -953,10 +956,9 @@ SELECT
     COALESCE(NULLIF(complexity_tier, ''), 'unknown')::text AS complexity_tier,
     COALESCE(NULLIF(agent_role, ''), 'unknown')::text AS agent_role,
     (CASE
-        WHEN infra_failure THEN 'infra'
-        WHEN raw_score IS NULL THEN 'unscored'
-        WHEN raw_score <= 56 THEN 'low'
-        WHEN raw_score <= 68 THEN 'mid'
+        WHEN model_quality IS NULL OR model_quality !~ '^[0-9]{1,6}$' THEN 'unrated'
+        WHEN model_quality::int <= 56 THEN 'low'
+        WHEN model_quality::int <= 68 THEN 'mid'
         ELSE 'high'
     END)::text AS quality_bucket,
     count(*)::bigint AS total_runs,
@@ -965,7 +967,9 @@ SELECT
     count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS raw_score_n,
     coalesce(sum(raw_score) FILTER (WHERE NOT infra_failure), 0)::bigint AS raw_score_sum,
     count(model_adj_score) FILTER (WHERE NOT infra_failure)::bigint AS model_adj_n,
-    coalesce(sum(model_adj_score) FILTER (WHERE NOT infra_failure), 0)::bigint AS model_adj_sum
+    coalesce(sum(model_adj_score) FILTER (WHERE NOT infra_failure), 0)::bigint AS model_adj_sum,
+    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS adjusted_n,
+    coalesce(sum(raw_score + COALESCE(retro_adjustment, 0)) FILTER (WHERE NOT infra_failure AND raw_score IS NOT NULL), 0)::bigint AS adjusted_sum
 FROM mmx_run_score
 WHERE mmx_run_score.workspace_id = $1
   AND mmx_run_score.created_at >= $2
@@ -997,13 +1001,17 @@ type RsiRollupCellsRow struct {
 	RawScoreSum    int64  `json:"raw_score_sum"`
 	ModelAdjN      int64  `json:"model_adj_n"`
 	ModelAdjSum    int64  `json:"model_adj_sum"`
+	AdjustedN      int64  `json:"adjusted_n"`
+	AdjustedSum    int64  `json:"adjusted_sum"`
 }
 
-// One row per (complexity tier, agent role, quality bucket). Quality buckets are
-// on raw_score: low <= 56, mid 57-68, high >= 69. Infra failures get their own
-// 'infra' bucket and never enter a quality bucket or a sum. Sums and counts are
-// raw integers so callers can add cells together without losing precision.
-// agent_runs counts non-infra runs, cancelled included (M-1278 contract).
+// One row per (complexity tier, agent role, quality bucket). The quality bucket
+// is the model's quality Q_m (model_quality holds the integer rating as text):
+// low <= 56, mid 57-68, high >= 69, unrated when there is no rating. Infra
+// failures stay in their cell for counting but add nothing to any sum. Sums are
+// raw integers so callers can add cells together. adjusted_score is raw_score
+// plus the issue's retro_adjustment over scored, non-infra runs. agent_runs
+// counts non-infra runs, cancelled included (M-1278 contract).
 func (q *Queries) RsiRollupCells(ctx context.Context, arg RsiRollupCellsParams) ([]RsiRollupCellsRow, error) {
 	rows, err := q.db.Query(ctx, rsiRollupCells,
 		arg.WorkspaceID,
@@ -1029,6 +1037,8 @@ func (q *Queries) RsiRollupCells(ctx context.Context, arg RsiRollupCellsParams) 
 			&i.RawScoreSum,
 			&i.ModelAdjN,
 			&i.ModelAdjSum,
+			&i.AdjustedN,
+			&i.AdjustedSum,
 		); err != nil {
 			return nil, err
 		}

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 type rollupCell struct {
@@ -26,6 +28,10 @@ type rollupCell struct {
 		Sum int64 `json:"sum"`
 		N   int64 `json:"n"`
 	} `json:"model_adj_score"`
+	AdjustedScore struct {
+		Sum int64 `json:"sum"`
+		N   int64 `json:"n"`
+	} `json:"adjusted_score"`
 }
 
 // rawRollupBody calls the rollup handler directly so the test can see the
@@ -39,53 +45,91 @@ func rawRollupBody(t *testing.T, userID, query string) (int, string) {
 	return w.Code, w.Body.String()
 }
 
-func TestRsiRollupCells_StratifiesByRoleAndQualityBucket(t *testing.T) {
+func findRollupCell(t *testing.T, cells []rollupCell, tier, role, bucket string) rollupCell {
+	t.Helper()
+	for _, c := range cells {
+		if c.ComplexityTier == tier && c.AgentRole == role && c.QualityBucket == bucket {
+			return c
+		}
+	}
+	t.Fatalf("no cell for %s/%s/%s in %+v", tier, role, bucket, cells)
+	return rollupCell{}
+}
+
+func TestRsiRollupCells_StratifiesByModelQualityBand(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
 	issueID := createIssueForMmxIntake(t, "mmx rollup strata")
-	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer", "raw_score": 80, "model_adj_score": 75})
-	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer", "raw_score": 60})
-	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer", "raw_score": 40})
-	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "reviewer", "raw_score": 56})
-	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "reviewer", "infra_failure": true, "raw_score": 10})
-	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "reviewer", "outcome_class": "cancelled"})
+	// Same raw_score, different model quality bands: must land in different buckets.
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer", "raw_score": 60, "model_quality": "60"})
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer", "raw_score": 60, "model_quality": "75", "model_adj_score": 55})
+	// 56 is the top of the low band; 69 is the bottom of high.
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer", "raw_score": 40, "model_quality": "56"})
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer", "raw_score": 70, "model_quality": "69"})
+	// No rating: unrated, even with a score.
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer", "raw_score": 80})
+	// Infra failure in the high band: counted, but never summed.
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer", "raw_score": 10, "model_quality": "75", "infra_failure": true})
+	// Cancelled: agent run with no score, unrated.
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer", "outcome_class": "cancelled"})
 
 	var resp struct {
 		Cells []rollupCell `json:"cells"`
 	}
 	getMmxMetrics(t, testHandler.rsiRollup, testUserID, "view=cells", &resp)
-	find := func(role, bucket string) rollupCell {
-		t.Helper()
-		for _, c := range resp.Cells {
-			if c.ComplexityTier == "C1" && c.AgentRole == role && c.QualityBucket == bucket {
-				return c
-			}
-		}
-		t.Fatalf("no cell for C1/%s/%s in %+v", role, bucket, resp.Cells)
-		return rollupCell{}
+
+	if c := findRollupCell(t, resp.Cells, "C1", "engineer", "mid"); c.RawScore.Sum != 60 || c.RawScore.N != 1 {
+		t.Fatalf("mid = %+v, want raw {60,1}", c)
+	}
+	if c := findRollupCell(t, resp.Cells, "C1", "engineer", "high"); c.RawScore.Sum != 130 || c.RawScore.N != 2 || c.ModelAdjScore.Sum != 55 || c.ModelAdjScore.N != 1 {
+		t.Fatalf("high = %+v, want raw {130,2} (60 at q75, 70 at q69) adj {55,1}", c)
+	}
+	if c := findRollupCell(t, resp.Cells, "C1", "engineer", "low"); c.RawScore.Sum != 40 || c.RawScore.N != 1 {
+		t.Fatalf("low = %+v, want raw {40,1}", c)
+	}
+	if c := findRollupCell(t, resp.Cells, "C1", "engineer", "unrated"); c.TotalRuns != 2 || c.RawScore.Sum != 80 || c.RawScore.N != 1 || c.AgentRuns != 2 {
+		t.Fatalf("unrated = %+v, want 2 runs (scored 80 and cancelled) and raw {80,1}", c)
+	}
+	// Infra stays in its quality cell as a count and contributes nothing to sums.
+	if c := findRollupCell(t, resp.Cells, "C1", "engineer", "high"); c.InfraFailures != 1 || c.AgentRuns != 2 {
+		t.Fatalf("high infra = %+v, want 1 infra failure and 2 agent runs", c)
+	}
+}
+
+func TestRsiRollupCells_AdjustedScoreKeepsRetroWhenNewerRunUnscored(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	issueID := createIssueForMmxIntake(t, "mmx rollup retro anchor")
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{
+		"agent_role": "engineer", "raw_score": 60, "model_quality": "60",
+		"created_at": testutil.Raw("now() - interval '1 hour'"),
+	})
+	// Newer cancelled run with no score must not swallow the retro adjustment.
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer", "outcome_class": "cancelled"})
+
+	if _, err := testHandler.Queries.InsertMmxRetroEvent(ctx, db.InsertMmxRetroEventParams{
+		WorkspaceID: parseUUID(testWorkspaceID),
+		IssueID:     parseUUID(issueID),
+		Kind:        "owner_done",
+		Delta:       5,
+		SourceKey:   "test-retro-anchor-" + issueID,
+	}); err != nil {
+		t.Fatalf("insert retro event: %v", err)
+	}
+	if err := testHandler.Queries.RecomputeMmxRetroAdjustment(ctx, parseUUID(issueID)); err != nil {
+		t.Fatalf("recompute retro: %v", err)
 	}
 
-	if c := find("engineer", "high"); c.RawScore.Sum != 80 || c.RawScore.N != 1 || c.ModelAdjScore.Sum != 75 || c.ModelAdjScore.N != 1 {
-		t.Fatalf("engineer/high = %+v, want raw {80,1} adj {75,1}", c)
+	var resp struct {
+		Cells []rollupCell `json:"cells"`
 	}
-	if c := find("engineer", "mid"); c.RawScore.Sum != 60 || c.RawScore.N != 1 {
-		t.Fatalf("engineer/mid = %+v, want raw {60,1}", c)
-	}
-	if c := find("engineer", "low"); c.RawScore.Sum != 40 || c.RawScore.N != 1 {
-		t.Fatalf("engineer/low = %+v, want raw {40,1}", c)
-	}
-	// 56 is the top of the low band.
-	if c := find("reviewer", "low"); c.RawScore.Sum != 56 || c.RawScore.N != 1 {
-		t.Fatalf("reviewer/low = %+v, want raw {56,1} (56 is in low)", c)
-	}
-	// Infra runs get their own bucket and add nothing to the quality sums.
-	if c := find("reviewer", "infra"); c.InfraFailures != 1 || c.AgentRuns != 0 || c.RawScore.N != 0 || c.RawScore.Sum != 0 {
-		t.Fatalf("reviewer/infra = %+v, want one infra run with no score contribution", c)
-	}
-	// A cancelled run has no score and is counted as an agent run (M-1278 contract).
-	if c := find("reviewer", "unscored"); c.AgentRuns != 1 || c.RawScore.N != 0 {
-		t.Fatalf("reviewer/unscored = %+v, want one agent run with no score", c)
+	getMmxMetrics(t, testHandler.rsiRollup, testUserID, "view=cells", &resp)
+	scored := findRollupCell(t, resp.Cells, "C1", "engineer", "mid")
+	if scored.RawScore.Sum != 60 || scored.AdjustedScore.Sum != 65 || scored.AdjustedScore.N != 1 {
+		t.Fatalf("scored run = %+v, want raw 60 and adjusted {65,1}", scored)
 	}
 }
 
@@ -97,7 +141,7 @@ func TestRsiRollupSummary_CapsRolesAndStaysUnder4KB(t *testing.T) {
 	for i := range 12 {
 		role := fmt.Sprintf("role-with-a-deliberately-long-name-%02d", i)
 		for range i + 1 {
-			insertMmxRunScore(t, issueID, "C2", testutil.Cols{"agent_role": role, "raw_score": 60})
+			insertMmxRunScore(t, issueID, "C2", testutil.Cols{"agent_role": role, "raw_score": 60, "model_quality": "60"})
 		}
 	}
 

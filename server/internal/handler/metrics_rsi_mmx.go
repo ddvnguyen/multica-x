@@ -144,14 +144,15 @@ func (h *Handler) putMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 // the 4KB budget however many roles exist. The cells view is not capped.
 const mmxRollupRoleCap = 10
 
-// mmxRollupQualityOrder is the fixed order of quality buckets in the summary.
-var mmxRollupQualityOrder = []string{"low", "mid", "high", "unscored", "infra"}
+// mmxRollupQualityOrder is the fixed order of model-quality buckets in the summary.
+var mmxRollupQualityOrder = []string{"low", "mid", "high", "unrated"}
 
 // rollupAgg accumulates one stratum. Sums and counts stay raw so strata add
 // without precision loss; averages are derived only at output time.
 type rollupAgg struct {
 	TotalRuns, InfraFailures, AgentRuns int64
 	RawN, RawSum, AdjN, AdjSum          int64
+	AdjustedN, AdjustedSum              int64
 }
 
 func (a *rollupAgg) merge(c rollupAgg) {
@@ -162,6 +163,8 @@ func (a *rollupAgg) merge(c rollupAgg) {
 	a.RawSum += c.RawSum
 	a.AdjN += c.AdjN
 	a.AdjSum += c.AdjSum
+	a.AdjustedN += c.AdjustedN
+	a.AdjustedSum += c.AdjustedSum
 }
 
 func addRollupStratum(m map[string]*rollupAgg, key string, c rollupAgg) {
@@ -183,11 +186,12 @@ func rollupAvg(sum, n int64) *float64 {
 
 func (a rollupAgg) fields() map[string]any {
 	return map[string]any{
-		"total_runs":     a.TotalRuns,
-		"infra_failures": a.InfraFailures,
-		"agent_runs":     a.AgentRuns,
-		"avg_raw_score":  rollupAvg(a.RawSum, a.RawN),
-		"avg_model_adj":  rollupAvg(a.AdjSum, a.AdjN),
+		"total_runs":         a.TotalRuns,
+		"infra_failures":     a.InfraFailures,
+		"agent_runs":         a.AgentRuns,
+		"avg_raw_score":      rollupAvg(a.RawSum, a.RawN),
+		"avg_model_adj":      rollupAvg(a.AdjSum, a.AdjN),
+		"avg_adjusted_score": rollupAvg(a.AdjustedSum, a.AdjustedN),
 	}
 }
 
@@ -247,6 +251,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 				"agent_runs":      row.AgentRuns,
 				"raw_score":       rollupSum{Sum: row.RawScoreSum, N: row.RawScoreN},
 				"model_adj_score": rollupSum{Sum: row.ModelAdjSum, N: row.ModelAdjN},
+				"adjusted_score":  rollupSum{Sum: row.AdjustedSum, N: row.AdjustedN},
 			})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"cells": cells, "since": since.Format(time.RFC3339), "until": untilOut})
@@ -261,6 +266,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		cell := rollupAgg{
 			TotalRuns: row.TotalRuns, InfraFailures: row.InfraFailures, AgentRuns: row.AgentRuns,
 			RawN: row.RawScoreN, RawSum: row.RawScoreSum, AdjN: row.ModelAdjN, AdjSum: row.ModelAdjSum,
+			AdjustedN: row.AdjustedN, AdjustedSum: row.AdjustedSum,
 		}
 		total.merge(cell)
 		addRollupStratum(byTier, row.ComplexityTier, cell)
