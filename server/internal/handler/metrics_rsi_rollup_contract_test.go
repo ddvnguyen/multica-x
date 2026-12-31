@@ -17,8 +17,8 @@ func mmxJSONB(s string) testutil.Raw {
 }
 
 type rollupMetricTest struct {
-	Sum int64 `json:"sum"`
-	N   int64 `json:"n"`
+	Sum float64 `json:"sum"`
+	N   int64   `json:"n"`
 }
 
 type rollupSkillCount struct {
@@ -427,5 +427,63 @@ func TestRsiRollupSummary_StaysUnder4KBWithContractFields(t *testing.T) {
 	}
 	if resp.AvgAdjustedScore == nil {
 		t.Errorf("summary avg_adjusted_score is nil, want the scored row's value")
+	}
+}
+
+func TestRsiRollupCells_FractionalMetricsKeptAsFloat(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	issueID := createIssueForMmxIntake(t, "mmx rollup fractional metrics")
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{
+		"agent_role": "engineer", "model_quality": "60",
+		"worktime_ratio": 1.25, "cost_per_complexity": 0.125, "turns_ratio": 2.25,
+	})
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{
+		"agent_role": "engineer", "model_quality": "60",
+		"worktime_ratio": 1.75, "cost_per_complexity": 0.375, "turns_ratio": 2.75,
+	})
+
+	var resp struct {
+		Cells []rollupContractCell `json:"cells"`
+	}
+	getMmxMetrics(t, testHandler.rsiRollup, testUserID, "view=cells", &resp)
+	var cell *rollupContractCell
+	for i := range resp.Cells {
+		if resp.Cells[i].ComplexityTier == "C1" && resp.Cells[i].AgentRole == "engineer" && resp.Cells[i].QualityBucket == "mid" {
+			cell = &resp.Cells[i]
+		}
+	}
+	if cell == nil {
+		t.Fatalf("missing C1/engineer/mid cell in %+v", resp.Cells)
+	}
+	if cell.WorktimeRatio.Sum != 3.0 || cell.WorktimeRatio.N != 2 {
+		t.Errorf("worktime_ratio = %+v, want {3.0,2} (fractional, not rounded)", cell.WorktimeRatio)
+	}
+	if cell.CostPerComplexity.Sum != 0.5 || cell.CostPerComplexity.N != 2 {
+		t.Errorf("cost_per_complexity = %+v, want {0.5,2} (fractional, not rounded)", cell.CostPerComplexity)
+	}
+	if cell.TurnsRatio.Sum != 5.0 || cell.TurnsRatio.N != 2 {
+		t.Errorf("turns_ratio = %+v, want {5.0,2} (fractional, not rounded)", cell.TurnsRatio)
+	}
+}
+
+func TestRsiRollupCells_ScoringVersionsForWindow(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	issueID := createIssueForMmxIntake(t, "mmx rollup scoring versions")
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer", "scoring_version": 1})
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer", "scoring_version": 2})
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer", "scoring_version": 1})
+	// NULL scoring_version (unscored row) is not a version.
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"agent_role": "engineer"})
+
+	var resp struct {
+		ScoringVersions []int `json:"scoring_versions"`
+	}
+	getMmxMetrics(t, testHandler.rsiRollup, testUserID, "view=cells", &resp)
+	if len(resp.ScoringVersions) != 2 || resp.ScoringVersions[0] != 1 || resp.ScoringVersions[1] != 2 {
+		t.Errorf("scoring_versions = %v, want [1 2]", resp.ScoringVersions)
 	}
 }

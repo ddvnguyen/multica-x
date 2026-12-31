@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -291,8 +290,10 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		InitContextTokens pgtype.Int8
 		EffectiveTokens   pgtype.Int8
 		DigestBypassOk    pgtype.Bool
+		ScoringVersion    pgtype.Int4
 	}
 	var runs []runRow
+	scoringVersions := map[int]struct{}{}
 	q := `SELECT r.id, r.task_id, r.issue_id, r.agent_role, r.model_id, r.model_quality,
 		r.complexity_tier, r.infra_failure, r.fast_path, r.outcome_class, r.raw_score, r.model_adj_score,
 		r.harness_lift, r.retro_adjustment, r.worktime_ratio, r.cost_per_complexity,
@@ -301,7 +302,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		(r.context_manifest_json IS NOT NULL AND r.context_manifest_json <> '{}'::jsonb),
 		(r.skills_loaded_names IS NOT NULL),
 		(r.mcp_servers_used IS NOT NULL),
-		r.init_context_tokens, r.effective_tokens, r.digest_bypass_ok
+		r.init_context_tokens, r.effective_tokens, r.digest_bypass_ok, r.scoring_version
 		FROM mmx_run_score r
 		LEFT JOIN issue i ON i.id = r.issue_id
 		WHERE r.workspace_id = $1
@@ -330,6 +331,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		var worktime, cost, turns pgtype.Float8
 		var infra, fast bool
 		var digest pgtype.Bool
+		var scoringVersion pgtype.Int4
 		var id, taskID pgtype.UUID
 		if err := rrows.Scan(
 			&id, &taskID, &issueID, &agentRole, &modelID, &modelQuality,
@@ -337,7 +339,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			&modelAdjScore, &harnessLift, &rr.RetroAdjustment, &worktime, &cost, &turns,
 			&identityScore, &ciFirstPass, &mcp, &skills, &manifest,
 			&hasReceipt, &skillsObservable, &mcpObservable,
-			&initCtx, &effTokens, &digest,
+			&initCtx, &effTokens, &digest, &scoringVersion,
 		); err != nil {
 			writeError(w, http.StatusInternalServerError, "rollup failed")
 			slog.Error("rollup scan failed", "err", err)
@@ -373,6 +375,10 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		rr.InitContextTokens = initCtx
 		rr.EffectiveTokens = effTokens
 		rr.DigestBypassOk = digest
+		rr.ScoringVersion = scoringVersion
+		if scoringVersion.Valid {
+			scoringVersions[int(scoringVersion.Int32)] = struct{}{}
+		}
 		runs = append(runs, rr)
 	}
 	if err := rrows.Err(); err != nil {
@@ -431,23 +437,25 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Sum is float64: worktime_ratio / cost_per_complexity / turns_ratio are
+	// fractional and must never be rounded into an integer bucket.
 	type metric struct {
-		Sum int64 `json:"sum"`
-		N   int64 `json:"n"`
+		Sum float64 `json:"sum"`
+		N   int64   `json:"n"`
 	}
 	addMetric := func(m *metric, v any) {
 		switch val := v.(type) {
 		case int:
-			m.Sum += int64(val)
+			m.Sum += float64(val)
 			m.N++
 		case int32:
-			m.Sum += int64(val)
+			m.Sum += float64(val)
 			m.N++
 		case int64:
-			m.Sum += val
+			m.Sum += float64(val)
 			m.N++
 		case float64:
-			m.Sum += int64(math.Round(val))
+			m.Sum += val
 			m.N++
 		case bool:
 			if val {
@@ -883,8 +891,13 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		// digest bypass rate
 		digestRate := 0.0
 		if digest.N > 0 {
-			digestRate = float64(digest.Sum) / float64(digest.N)
+			digestRate = digest.Sum / float64(digest.N)
 		}
+		versionList := make([]int, 0, len(scoringVersions))
+		for v := range scoringVersions {
+			versionList = append(versionList, v)
+		}
+		sort.Ints(versionList)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"cells":  cellList,
 			"skills": skillsList, "skills_by_role": skillsOut,
@@ -892,6 +905,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			"context_cells":        ctxList,
 			"digest_bypass":        digest,
 			"digest_bypass_rate":   digestRate,
+			"scoring_versions":     versionList,
 			"active_wip_by_role":   activeWipByRole,
 			"violations":           violations,
 			"violations_unsourced": violationsUnsourced,
@@ -978,7 +992,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 	}
 	digestRate := 0.0
 	if digest.N > 0 {
-		digestRate = float64(digest.Sum) / float64(digest.N)
+		digestRate = digest.Sum / float64(digest.N)
 	}
 	out := map[string]any{
 		"total_runs":           total.TotalRuns,
