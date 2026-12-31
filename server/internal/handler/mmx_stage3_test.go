@@ -328,3 +328,35 @@ func TestMmxRunScoreWorker_PricingRecordsRegimeAndNullsUnpricedCost(t *testing.T
 		t.Fatalf("cost_usd_est=%v for unpriced hour_quota tier, want NULL", *cost)
 	}
 }
+
+// skill-tool-usage reports each loaded skill by name, not only tool keys.
+func TestMmxSkillToolUsage_PerSkillNames(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	issueID := createIssueForMmxIntake(t, "mmx stage3 skill names")
+	insertMmxRunScore(t, issueID, "C2", testutil.Cols{
+		"skills_loaded_names": []string{"alpha-skill", "beta-skill"},
+		"tools_used_json":     `{"Bash": 2}`,
+	})
+	insertMmxRunScore(t, issueID, "C2", testutil.Cols{
+		"skills_loaded_names": []string{"alpha-skill"},
+	})
+
+	var usage []struct {
+		Kind string `json:"kind"`
+		Name string `json:"name"`
+		Runs int64  `json:"runs"`
+	}
+	getMmxMetrics(t, testHandler.skillToolUsage, testUserID, "", &usage)
+
+	got := map[string]int64{}
+	for _, row := range usage {
+		if row.Kind == "skill" {
+			got[row.Name] = row.Runs
+		}
+	}
+	if got["alpha-skill"] < 2 || got["beta-skill"] < 1 {
+		t.Fatalf("per-skill runs = %v; want alpha-skill >= 2 and beta-skill >= 1", got)
+	}
+}

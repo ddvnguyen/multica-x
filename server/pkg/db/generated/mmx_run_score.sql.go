@@ -1024,19 +1024,30 @@ func (q *Queries) RsiRollup(ctx context.Context, arg RsiRollupParams) ([]RsiRoll
 }
 
 const skillToolUsage = `-- name: SkillToolUsage :many
-SELECT
-    'tool'::text AS kind,
-    (jsonb_object_keys(tools_used_json)) AS name,
-    count(*)::bigint AS runs
-FROM mmx_run_score
-WHERE mmx_run_score.workspace_id = $1
-  AND ($2::uuid[] IS NULL OR NOT EXISTS (
-    SELECT 1 FROM issue hidden_issue
-    WHERE hidden_issue.id = mmx_run_score.issue_id
-      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($2::uuid[])
-  ))
-GROUP BY 1, 2
-ORDER BY runs DESC
+SELECT u.kind, u.name, count(DISTINCT u.run_id)::bigint AS runs
+FROM (
+    SELECT 'tool'::text AS kind, k.name AS name, mmx_run_score.id AS run_id
+    FROM mmx_run_score
+    CROSS JOIN LATERAL jsonb_object_keys(mmx_run_score.tools_used_json) AS k(name)
+    WHERE mmx_run_score.workspace_id = $1
+      AND ($2::uuid[] IS NULL OR NOT EXISTS (
+        SELECT 1 FROM issue hidden_issue
+        WHERE hidden_issue.id = mmx_run_score.issue_id
+          AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($2::uuid[])
+      ))
+    UNION ALL
+    SELECT 'skill'::text AS kind, s.name AS name, mmx_run_score.id AS run_id
+    FROM mmx_run_score
+    CROSS JOIN LATERAL unnest(mmx_run_score.skills_loaded_names) AS s(name)
+    WHERE mmx_run_score.workspace_id = $1
+      AND ($2::uuid[] IS NULL OR NOT EXISTS (
+        SELECT 1 FROM issue hidden_issue
+        WHERE hidden_issue.id = mmx_run_score.issue_id
+          AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($2::uuid[])
+      ))
+) u
+GROUP BY u.kind, u.name
+ORDER BY runs DESC, u.kind, u.name
 LIMIT 50
 `
 
@@ -1046,11 +1057,13 @@ type SkillToolUsageParams struct {
 }
 
 type SkillToolUsageRow struct {
-	Kind string `json:"kind"`
-	Name string `json:"name"`
-	Runs int64  `json:"runs"`
+	Kind string      `json:"kind"`
+	Name interface{} `json:"name"`
+	Runs int64       `json:"runs"`
 }
 
+// Per-run counts of tools used (tools_used_json keys) and of named skills loaded
+// (skills_loaded_names), one row per (kind, name). A run counts once per name.
 func (q *Queries) SkillToolUsage(ctx context.Context, arg SkillToolUsageParams) ([]SkillToolUsageRow, error) {
 	rows, err := q.db.Query(ctx, skillToolUsage, arg.WorkspaceID, arg.HiddenProjectIds)
 	if err != nil {
