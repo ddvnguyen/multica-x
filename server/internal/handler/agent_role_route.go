@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -20,6 +21,10 @@ import (
 // zero free slots so the probe fails closed on them.
 type RoleRouteMemberResponse struct {
 	RuntimeID         *string `json:"runtime_id"`
+	// RuntimeName is the runtime's display name (custom name when set, else
+	// the daemon-proposed name). Display metadata for the agent tooltip; the
+	// probe ignores it.
+	RuntimeName       string  `json:"runtime_name,omitempty"`
 	RuntimeStatus     string  `json:"runtime_status"`
 	RuntimeLastSeenAt *string `json:"runtime_last_seen_at"`
 	// Member-level cooldown (M-661): the resolver skips a cooling member even
@@ -33,7 +38,9 @@ type RoleRouteMemberResponse struct {
 // not this endpoint's — so the sweep can tell "no eligible tier" apart from
 // "no online runtime" and "no capacity".
 type RoleRouteTierResponse struct {
+	TierID        string                    `json:"tier_id,omitempty"`
 	Name          string                    `json:"name"`
+	Model         string                    `json:"model,omitempty"`
 	Enabled       bool                      `json:"enabled"`
 	ManualOnly    bool                      `json:"manual_only"`
 	CooldownUntil *string                   `json:"cooldown_until"`
@@ -171,7 +178,9 @@ func (h *Handler) GetAgentRoleRoute(w http.ResponseWriter, r *http.Request) {
 	for _, tier := range candidates {
 		tid := uuidToString(tier.ID)
 		out := RoleRouteTierResponse{
+			TierID:  tid,
 			Name:    tier.Name,
+			Model:   tier.Model,
 			Enabled: tier.Enabled,
 			// Per-role auto-pick (M-661 rework): a tier the Role's own row
 			// marks manual-only is manual-only FOR THIS ROLE even when the
@@ -197,6 +206,17 @@ func (h *Handler) GetAgentRoleRoute(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// runtimeDisplayName mirrors the daemon/UI display name: the user's custom
+// alias when set, else the daemon-proposed name.
+func runtimeDisplayName(rt db.AgentRuntime) string {
+	if rt.CustomName.Valid {
+		if custom := strings.TrimSpace(rt.CustomName.String); custom != "" {
+			return custom
+		}
+	}
+	return rt.Name
+}
+
 // roleRouteMember renders one member's claimable state. Free slots are the
 // member's provider slots (at least one) minus active runs on its runtime; a
 // member with no resolvable runtime reports "unknown" with zero free slots.
@@ -215,6 +235,7 @@ func (h *Handler) roleRouteMember(ctx context.Context, m db.ModelTierMember, run
 		s := uuidToString(m.RuntimeID)
 		out.RuntimeID = &s
 		if rt, ok := runtimes[s]; ok {
+			out.RuntimeName = runtimeDisplayName(rt)
 			out.RuntimeStatus = rt.Status
 			seen := rt.UpdatedAt
 			if rt.LastSeenAt.Valid {

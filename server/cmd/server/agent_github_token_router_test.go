@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -29,16 +30,20 @@ type ghTaskFixture struct {
 	ProjectID string
 }
 
-func newGitHubTaskFixture(t *testing.T) ghTaskFixture {
+func newGitHubTaskFixture(t *testing.T, repoURLs ...string) ghTaskFixture {
 	t.Helper()
 	ctx := t.Context()
 	var projectID string
 	if err := testPool.QueryRow(ctx, `INSERT INTO project (workspace_id, title, status, priority) VALUES ($1,$2,'planned','none') RETURNING id`, testWorkspaceID, "gh-test-project-"+uuid.NewString()).Scan(&projectID); err != nil {
 		t.Fatal(err)
 	}
-	repoURL := "https://github.com/octo/repo"
-	if _, err := testPool.Exec(ctx, `INSERT INTO project_resource (project_id, workspace_id, resource_type, resource_ref, position) VALUES ($1,$2,'github_repo',$3::jsonb,0)`, projectID, testWorkspaceID, fmt.Sprintf(`{"url":"%s"}`, repoURL)); err != nil {
-		t.Fatal(err)
+	if len(repoURLs) == 0 {
+		repoURLs = []string{"https://github.com/octo/repo"}
+	}
+	for i, repoURL := range repoURLs {
+		if _, err := testPool.Exec(ctx, `INSERT INTO project_resource (project_id, workspace_id, resource_type, resource_ref, position) VALUES ($1,$2,'github_repo',$3::jsonb,$4)`, projectID, testWorkspaceID, fmt.Sprintf(`{"url":"%s"}`, repoURL), i); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var issueID string
 	if err := testPool.QueryRow(ctx, `INSERT INTO issue (workspace_id, title, status, priority, creator_type, creator_id, number, project_id) VALUES ($1,$2,'todo','none','member',$3,(SELECT COALESCE(MAX(number),0)+1 FROM issue WHERE workspace_id=$1),$4) RETURNING id`, testWorkspaceID, "gh test issue", testUserID, projectID).Scan(&issueID); err != nil {
@@ -202,5 +207,177 @@ func TestAgentGitHubToken_Unconfigured_Returns503AndFailedAudit(t *testing.T) {
 	testPool.QueryRow(t.Context(), `SELECT count(*) FROM agent_github_token_audit WHERE task_id=$1 AND outcome='failed'`, fx.TaskID).Scan(&n)
 	if n != 1 {
 		t.Fatalf("expected 1 failed audit row, got %d", n)
+	}
+}
+
+func TestAgentGitHubToken_MixedRepos_SkipsUninstalledAndMints(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	fx := newGitHubTaskFixture(t,
+		"https://github.com/octo/repo",
+		"https://github.com/octo/repo2",
+		"https://github.com/octo/repo3",
+	)
+	pemKey := mintTestPrivateKeyPEM(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			if r.URL.Path == "/repos/octo/repo3/installation" {
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{"message":"Not Found"}`))
+				return
+			}
+			w.Write([]byte(`{"id":42}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		resp := map[string]any{
+			"token":       "ghs_testtoken",
+			"expires_at":  "2099-01-01T00:00:00Z",
+			"permissions": mmxagent.TokenPermissions,
+			"repositories": []map[string]any{
+				{"name": "repo", "owner": map[string]string{"login": "octo"}},
+				{"name": "repo2", "owner": map[string]string{"login": "octo"}},
+			},
+		}
+		json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+	client, err := mmxagent.NewClient(mmxagent.Config{AppID: "123", PrivateKey: pemKey, APIBase: srv.URL, HTTPClient: srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, _ := newTestRouterWithMMXAgent(t, client)
+	req := httptest.NewRequest(http.MethodPost, "/api/agent/github/token", bytes.NewReader(nil))
+	req.Header.Set("Authorization", "Bearer "+fx.TaskToken)
+	req.Header.Set("X-Workspace-ID", testWorkspaceID)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Tokens []struct {
+			Owner string   `json:"owner"`
+			Repos []string `json:"repos"`
+			Token string   `json:"token"`
+		} `json:"tokens"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Tokens) != 1 {
+		t.Fatalf("expected 1 token group, got %d: %s", len(resp.Tokens), rec.Body.String())
+	}
+	got := map[string]bool{}
+	for _, repo := range resp.Tokens[0].Repos {
+		got[repo] = true
+	}
+	if !got["repo"] || !got["repo2"] || got["repo3"] {
+		t.Fatalf("expected repos [repo repo2] (repo3 skipped), got %v", resp.Tokens[0].Repos)
+	}
+	var n int
+	testPool.QueryRow(t.Context(), `SELECT count(*) FROM agent_github_token_audit WHERE task_id=$1 AND outcome='minted'`, fx.TaskID).Scan(&n)
+	if n != 1 {
+		t.Fatalf("expected 1 minted audit row, got %d", n)
+	}
+}
+
+func TestAgentGitHubToken_AllReposUninstalled_Returns403AppNotInstalled(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	fx := newGitHubTaskFixture(t, "https://github.com/octo/repo")
+	pemKey := mintTestPrivateKeyPEM(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/installation") {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"message":"Not Found"}`))
+			return
+		}
+		w.Write([]byte(`{"id":42}`))
+	}))
+	defer srv.Close()
+	client, err := mmxagent.NewClient(mmxagent.Config{AppID: "123", PrivateKey: pemKey, APIBase: srv.URL, HTTPClient: srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, _ := newTestRouterWithMMXAgent(t, client)
+	req := httptest.NewRequest(http.MethodPost, "/api/agent/github/token", bytes.NewReader(nil))
+	req.Header.Set("Authorization", "Bearer "+fx.TaskToken)
+	req.Header.Set("X-Workspace-ID", testWorkspaceID)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp map[string]any
+	json.NewDecoder(rec.Body).Decode(&resp)
+	if resp["code"] != "app_not_installed" {
+		t.Fatalf("expected app_not_installed, got %#v", resp)
+	}
+	var reason string
+	testPool.QueryRow(t.Context(), `SELECT reason FROM agent_github_token_audit WHERE task_id=$1 AND outcome='failed'`, fx.TaskID).Scan(&reason)
+	if !strings.HasPrefix(reason, "app_not_installed: ") {
+		t.Fatalf("expected failed audit row with app_not_installed reason, got %q", reason)
+	}
+}
+
+func TestAgentGitHubToken_ExplicitUninstalledRepo_Returns403AppNotInstalled(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	fx := newGitHubTaskFixture(t,
+		"https://github.com/octo/repo",
+		"https://github.com/octo/uninstalled",
+	)
+	pemKey := mintTestPrivateKeyPEM(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			if r.URL.Path == "/repos/octo/uninstalled/installation" {
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{"message":"Not Found"}`))
+				return
+			}
+			w.Write([]byte(`{"id":42}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		resp := map[string]any{
+			"token":       "ghs_testtoken",
+			"expires_at":  "2099-01-01T00:00:00Z",
+			"permissions": mmxagent.TokenPermissions,
+			"repositories": []map[string]any{{"name": "repo", "owner": map[string]string{"login": "octo"}}},
+		}
+		json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+	client, err := mmxagent.NewClient(mmxagent.Config{AppID: "123", PrivateKey: pemKey, APIBase: srv.URL, HTTPClient: srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, _ := newTestRouterWithMMXAgent(t, client)
+	body := map[string]any{"repo_urls": []string{"https://github.com/octo/uninstalled"}}
+	raw, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/agent/github/token", bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+fx.TaskToken)
+	req.Header.Set("X-Workspace-ID", testWorkspaceID)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp map[string]any
+	json.NewDecoder(rec.Body).Decode(&resp)
+	if resp["code"] != "app_not_installed" {
+		t.Fatalf("expected app_not_installed, got %#v", resp)
+	}
+	var reason string
+	testPool.QueryRow(t.Context(), `SELECT reason FROM agent_github_token_audit WHERE task_id=$1 AND outcome='failed'`, fx.TaskID).Scan(&reason)
+	if !strings.HasPrefix(reason, "app_not_installed: ") {
+		t.Fatalf("expected failed audit row with app_not_installed reason, got %q", reason)
 	}
 }

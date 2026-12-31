@@ -676,6 +676,7 @@
     "skills_label": "스킬",
     "owner_label": "소유자",
     "unknown_runtime": "알 수 없는 런타임",
+    "tier_label": "티어",
     "model_label": "모델",
     "model_unset": "런타임 기본값"
   },

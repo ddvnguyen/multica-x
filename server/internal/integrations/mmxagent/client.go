@@ -218,6 +218,33 @@ func (c *Client) MintForRepos(ctx context.Context, owner string, repos []string)
 	return minted, nil
 }
 
+// RepoInstalled reports whether the mmx-agent GitHub App is installed on
+// owner/repo. It returns (true, nil) when installed, (false, nil) when the
+// App is not installed, and (false, err) for other failures (network, auth,
+// rate limit). Lookups share the installation cache with MintForRepos.
+func (c *Client) RepoInstalled(ctx context.Context, owner, repo string) (bool, error) {
+	if !c.Enabled() {
+		return false, errors.New("mmx-agent GitHub App is not configured")
+	}
+	owner = strings.ToLower(strings.TrimSpace(owner))
+	repo = strings.TrimSpace(repo)
+	if owner == "" || repo == "" {
+		return false, errors.New("repository owner and name are required")
+	}
+	appJWT, err := githubapp.SignAppJWT(c.appID, c.key, c.now())
+	if err != nil {
+		return false, err
+	}
+	_, err = c.installationForRepo(ctx, appJWT, owner, repo)
+	if err != nil {
+		if errors.Is(err, githubapp.ErrNotInstalled) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 func (c *Client) installationForRepo(ctx context.Context, appJWT, owner, repo string) (int64, error) {
 	key := owner + "/" + repo
 	now := c.now()
