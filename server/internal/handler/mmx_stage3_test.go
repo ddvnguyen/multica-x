@@ -343,15 +343,17 @@ func TestMmxSkillToolUsage_PerSkillNames(t *testing.T) {
 		"skills_loaded_names": []string{"alpha-skill"},
 	})
 
-	var usage []struct {
-		Kind string `json:"kind"`
-		Name string `json:"name"`
-		Runs int64  `json:"runs"`
+	var resp struct {
+		Usage []struct {
+			Kind string `json:"kind"`
+			Name string `json:"name"`
+			Runs int64  `json:"runs"`
+		} `json:"usage"`
 	}
-	getMmxMetrics(t, testHandler.skillToolUsage, testUserID, "", &usage)
+	getMmxMetrics(t, testHandler.skillToolUsage, testUserID, "", &resp)
 
 	got := map[string]int64{}
-	for _, row := range usage {
+	for _, row := range resp.Usage {
 		if row.Kind == "skill" {
 			got[row.Name] = row.Runs
 		}
