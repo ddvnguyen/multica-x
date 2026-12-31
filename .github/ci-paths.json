@@ -141,7 +141,7 @@
     "scripts/deploy-main.sh",
     "scripts/deploy-main.test.sh",
     "docs/deploy-main.md",
-    "scripts/deploy-server01.sh",
+    "scripts/deploy-server01*",
     "scripts/komodo-deploy-daemons.sh",
     "scripts/komodo-deploy-daemons.test.sh",
     "scripts/daemon-parity.mjs",

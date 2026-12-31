@@ -461,4 +461,5 @@ grep -qF 'args=("$IMAGE_TAG" "$EXPECTED_COMMIT")' "$WORKFLOW" &&
   grep -qF 'bash scripts/deploy-server01.sh "${args[@]}"' "$WORKFLOW" || {
   echo "deploy-main.yml must call deploy-server01.sh with the tag and commit only" >&2; exit 1; }
 
+bash "$(dirname "${BASH_SOURCE[0]}")/deploy-server01.test.sh"
 printf 'deploy-main stub tests passed\n'
