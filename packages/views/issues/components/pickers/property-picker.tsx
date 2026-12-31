@@ -45,6 +45,7 @@ export function PropertyPicker({
   trigger,
   triggerRender,
   nativeButton = true,
+  triggerClassName,
   width = "w-48",
   align = "end",
   side = "bottom",
@@ -64,6 +65,8 @@ export function PropertyPicker({
   triggerRender?: React.ReactElement;
   /** False when a compound trigger renders a non-button element. */
   nativeButton?: boolean;
+  /** Override the default trigger class (e.g. to add a container query). */
+  triggerClassName?: string;
   width?: string;
   align?: "start" | "center" | "end";
   side?: React.ComponentProps<typeof PopoverContent>["side"];
@@ -99,7 +102,7 @@ export function PropertyPicker({
   const popoverTrigger = (
     <PopoverTrigger
       nativeButton={nativeButton}
-      className={triggerRender ? undefined : PICKER_TRIGGER_CLASS}
+      className={triggerRender ? undefined : (triggerClassName ?? PICKER_TRIGGER_CLASS)}
       render={triggerRender}
     >
       {trigger}

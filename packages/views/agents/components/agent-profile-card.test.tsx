@@ -21,6 +21,8 @@ vi.mock("@multica/core/paths", () => ({
 vi.mock("@multica/core/api", () => ({
   api: {
     getBaseUrl: () => "http://127.0.0.1:8080",
+    listTierRoles: vi.fn(),
+    getAgentRoleRoute: vi.fn(),
   },
 }));
 
@@ -46,7 +48,12 @@ const mockAgents = vi.hoisted(() => ({ current: [] as unknown[] }));
 const mockMembers = vi.hoisted(() => ({ current: [] as unknown[] }));
 const mockRuntimes = vi.hoisted(() => ({ current: [] as unknown[] }));
 const mockViewer = vi.hoisted(() => ({ role: "member" as "owner" | "admin" | "member" | "guest" | null }));
-const seenQueryOptions = vi.hoisted(() => ({ runtimesEnabled: undefined as boolean | undefined }));
+const seenQueryOptions = vi.hoisted(() => ({
+  runtimesEnabled: undefined as boolean | undefined,
+  roleRouteEnabled: undefined as boolean | undefined,
+}));
+const mockRoleTypeEnabled = vi.hoisted(() => ({ current: false }));
+const mockRoleRoute = vi.hoisted(() => ({ current: undefined as unknown }));
 
 vi.mock("@multica/core/permissions", () => ({
   useCurrentMember: () => ({ role: mockViewer.role, userId: "viewer-1", member: null, isLoading: mockViewer.role === null }),
@@ -70,6 +77,13 @@ vi.mock("@tanstack/react-query", async () => {
       }
       if (key[0] === "workspaces" && key[2] === "members") {
         return { data: mockMembers.current, isLoading: false };
+      }
+      if (key[0] === "workspaces" && key[2] === "tiers") {
+        return { data: mockRoleTypeEnabled.current, isLoading: false };
+      }
+      if (key[0] === "agents" && key[2] === "role-route") {
+        seenQueryOptions.roleRouteEnabled = opts.enabled;
+        return { data: mockRoleRoute.current, isLoading: false };
       }
       if (key[0] === "runtimes") {
         seenQueryOptions.runtimesEnabled = opts.enabled;
@@ -98,6 +112,7 @@ vi.mock("@multica/core/agents", async () => {
 });
 
 import { AgentProfileCard } from "./agent-profile-card";
+import type { AgentRunStamp } from "./mmx/agent-role-meta";
 
 function makeAgent(overrides: Record<string, unknown> = {}) {
   return {
@@ -130,10 +145,10 @@ function makeAgent(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function renderCard() {
+function renderCard(runStamp?: AgentRunStamp) {
   return render(
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
-      <AgentProfileCard agentId="agent-1" />
+      <AgentProfileCard agentId="agent-1" runStamp={runStamp} />
     </I18nProvider>,
   );
 }
@@ -143,6 +158,9 @@ beforeEach(() => {
   cleanup();
   mockViewer.role = "member";
   seenQueryOptions.runtimesEnabled = undefined;
+  seenQueryOptions.roleRouteEnabled = undefined;
+  mockRoleTypeEnabled.current = false;
+  mockRoleRoute.current = undefined;
   mockMembers.current = [];
   mockRuntimes.current = [];
   mockAgents.current = [makeAgent()];
@@ -200,6 +218,98 @@ describe("AgentProfileCard — Model row", () => {
     // No effort token anywhere on the card.
     expect(screen.queryByText("high")).toBeNull();
     expect(screen.queryByText("medium")).toBeNull();
+  });
+});
+
+describe("AgentProfileCard — Role tier / runtime / model (M-1284)", () => {
+  const roleAgent = () =>
+    makeAgent({
+      subtype: "role",
+      tier_role: "engineer",
+      runtime_id: "",
+      model: "",
+      thinking_level: "",
+    });
+
+  const roleRoute = {
+    flag_on: true,
+    tiers: [
+      {
+        tier_id: "tier-a",
+        name: "fast",
+        model: "model-a",
+        enabled: true,
+        manual_only: false,
+        members: [
+          {
+            runtime_id: "rt-1",
+            runtime_name: "dsh-z-runner",
+            runtime_status: "online",
+            free_slots: 2,
+          },
+        ],
+      },
+    ],
+  };
+
+  it("shows Tier, resolved Runtime and Model from the run stamp without role-route", () => {
+    mockRoleTypeEnabled.current = true;
+    mockAgents.current = [roleAgent()];
+
+    renderCard({
+      tierId: "tier-a",
+      tierName: "gemini-neon",
+      runtimeId: "rt-9",
+      runtimeName: "basalt-box",
+      modelOverride: "gemini-3-pro",
+    });
+
+    expect(screen.getByText(enAgents.profile_card.tier_label)).toBeInTheDocument();
+    expect(screen.getByText("gemini-neon")).toBeInTheDocument();
+    expect(screen.getByText("basalt-box")).toBeInTheDocument();
+    expect(screen.getByText("gemini-3-pro")).toBeInTheDocument();
+    expect(seenQueryOptions.roleRouteEnabled).toBe(false);
+  });
+
+  it("falls back to the role-route snapshot when there is no run context", () => {
+    mockRoleTypeEnabled.current = true;
+    mockAgents.current = [roleAgent()];
+    mockRoleRoute.current = roleRoute;
+
+    renderCard();
+
+    expect(seenQueryOptions.roleRouteEnabled).toBe(true);
+    expect(screen.getByText(enAgents.profile_card.tier_label)).toBeInTheDocument();
+    expect(screen.getByText("fast")).toBeInTheDocument();
+    expect(screen.getByText("dsh-z-runner")).toBeInTheDocument();
+    expect(screen.getByText("model-a")).toBeInTheDocument();
+    expect(screen.queryByText(enAgents.profile_card.unknown_runtime)).toBeNull();
+    expect(screen.queryByText(enAgents.profile_card.model_unset)).toBeNull();
+  });
+
+  it("matches the stamped tier id inside the route snapshot", () => {
+    mockRoleTypeEnabled.current = true;
+    mockAgents.current = [roleAgent()];
+    mockRoleRoute.current = {
+      flag_on: true,
+      tiers: [
+        { tier_id: "tier-b", name: "slow", model: "model-b", enabled: false, manual_only: false, members: [] },
+        {
+          tier_id: "tier-a",
+          name: "fast",
+          model: "model-a",
+          enabled: true,
+          manual_only: false,
+          members: [{ runtime_id: "rt-1", runtime_name: "dsh-z-runner", runtime_status: "online", free_slots: 1 }],
+        },
+      ],
+    };
+
+    renderCard({ tierId: "tier-b" });
+
+    expect(screen.getByText("slow")).toBeInTheDocument();
+    expect(screen.getByText("model-b")).toBeInTheDocument();
+    expect(screen.queryByText("fast")).toBeNull();
   });
 });
 

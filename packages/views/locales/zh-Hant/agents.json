@@ -819,6 +819,7 @@
     "skills_label": "Skills",
     "owner_label": "所有者",
     "unknown_runtime": "未知執行時",
+    "tier_label": "檔位",
     "model_label": "模型",
     "model_unset": "執行時預設"
   },

@@ -181,16 +181,32 @@ WHERE mmx_run_score.workspace_id = $1
 ORDER BY mmx_run_score.created_at DESC
 LIMIT sqlc.arg('limit_count')::int;
 
--- name: RsiRollup :many
+-- name: RsiRollupCells :many
+-- One row per (complexity tier, agent role, quality bucket). The quality bucket
+-- is the model's quality Q_m (model_quality holds the integer rating as text):
+-- low <= 56, mid 57-68, high >= 69, unrated when there is no rating. Infra
+-- failures stay in their cell for counting but add nothing to any sum. Sums are
+-- raw integers so callers can add cells together. adjusted_score is raw_score
+-- plus the issue's retro_adjustment over scored, non-infra runs. agent_runs
+-- counts non-infra runs, cancelled included (M-1278 contract).
 SELECT
-    complexity_tier,
+    COALESCE(NULLIF(complexity_tier, ''), 'unknown')::text AS complexity_tier,
+    COALESCE(NULLIF(agent_role, ''), 'unknown')::text AS agent_role,
+    (CASE
+        WHEN model_quality IS NULL OR model_quality !~ '^[0-9]{1,6}$' THEN 'unrated'
+        WHEN model_quality::int <= 56 THEN 'low'
+        WHEN model_quality::int <= 68 THEN 'mid'
+        ELSE 'high'
+    END)::text AS quality_bucket,
     count(*)::bigint AS total_runs,
-    (avg(raw_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_raw_score,
-    (avg(model_adj_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_model_adj,
     count(*) FILTER (WHERE infra_failure)::bigint AS infra_failures,
     count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs,
-    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_raw_runs,
-    count(model_adj_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_model_adj_runs
+    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS raw_score_n,
+    coalesce(sum(raw_score) FILTER (WHERE NOT infra_failure), 0)::bigint AS raw_score_sum,
+    count(model_adj_score) FILTER (WHERE NOT infra_failure)::bigint AS model_adj_n,
+    coalesce(sum(model_adj_score) FILTER (WHERE NOT infra_failure), 0)::bigint AS model_adj_sum,
+    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS adjusted_n,
+    coalesce(sum(raw_score + COALESCE(retro_adjustment, 0)) FILTER (WHERE NOT infra_failure AND raw_score IS NOT NULL), 0)::bigint AS adjusted_sum
 FROM mmx_run_score
 WHERE mmx_run_score.workspace_id = $1
   AND mmx_run_score.created_at >= $2
@@ -200,24 +216,41 @@ WHERE mmx_run_score.workspace_id = $1
     WHERE hidden_issue.id = mmx_run_score.issue_id
       AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])
   ))
-GROUP BY complexity_tier
-ORDER BY complexity_tier;
+GROUP BY 1, 2, 3
+ORDER BY 1, 2, 3;
 
 -- name: SkillToolUsage :many
-SELECT
-    'tool'::text AS kind,
-    (jsonb_object_keys(tools_used_json)) AS name,
-    count(*)::bigint AS runs
-FROM mmx_run_score
-WHERE mmx_run_score.workspace_id = $1
-  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
-    SELECT 1 FROM issue hidden_issue
-    WHERE hidden_issue.id = mmx_run_score.issue_id
-      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])
-  ))
-GROUP BY 1, 2
-ORDER BY runs DESC
-LIMIT 50;
+-- Per-run counts of tools used (tools_used_json keys) and of named skills loaded
+-- (skills_loaded_names), one row per (kind, name). A run counts once per name.
+SELECT ranked.kind, ranked.name, ranked.runs
+FROM (
+SELECT u.kind, u.name, count(DISTINCT u.run_id)::bigint AS runs,
+    row_number() OVER (PARTITION BY u.kind ORDER BY count(DISTINCT u.run_id) DESC, u.name) AS rn
+FROM (
+    SELECT 'tool'::text AS kind, k.name AS name, mmx_run_score.id AS run_id
+    FROM mmx_run_score
+    CROSS JOIN LATERAL jsonb_object_keys(mmx_run_score.tools_used_json) AS k(name)
+    WHERE mmx_run_score.workspace_id = $1
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
+        SELECT 1 FROM issue hidden_issue
+        WHERE hidden_issue.id = mmx_run_score.issue_id
+          AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])
+      ))
+    UNION ALL
+    SELECT 'skill'::text AS kind, s.name AS name, mmx_run_score.id AS run_id
+    FROM mmx_run_score
+    CROSS JOIN LATERAL unnest(mmx_run_score.skills_loaded_names) AS s(name)
+    WHERE mmx_run_score.workspace_id = $1
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
+        SELECT 1 FROM issue hidden_issue
+        WHERE hidden_issue.id = mmx_run_score.issue_id
+          AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])
+      ))
+) u
+GROUP BY u.kind, u.name
+) ranked
+WHERE ranked.rn <= 50 /* top 50 per kind: frequent tools cannot push skills out */
+ORDER BY ranked.kind, ranked.runs DESC, ranked.name;
 
 -- name: DeleteMmxRunScoresByWorkspace :exec
 DELETE FROM mmx_run_score WHERE workspace_id = $1;
@@ -234,19 +267,34 @@ DELETE FROM mmx_task_intake WHERE issue_id = $1;
 -- name: DeleteMmxTaskIntakesByWorkspace :exec
 DELETE FROM mmx_task_intake WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1);
 
+-- name: LockSavedMmxTaskIntake :one
+-- Intake lock for a saved profile (a manual PUT). The row keeps the tier and
+-- budgets it was saved with; only locked_at is stamped. No row returned when no
+-- unlocked profile exists, so the caller falls back to the Complexity-derived lock.
+UPDATE mmx_task_intake
+SET locked_at = now(), updated_at = now()
+WHERE issue_id = $1 AND locked_at IS NULL
+RETURNING id;
+
 -- name: LockMmxTaskIntakeForIssue :one
--- Intake lock, run on issue -> in_progress. The caller derives complexity_tier
--- from the issue's Complexity property and passes it here; no property means
--- the caller does not lock at all. An unlocked row takes the derived tier and
--- is locked. An already-locked row is never changed (no row returned).
-INSERT INTO mmx_task_intake (issue_id, complexity_tier, source, locked_at)
-VALUES (sqlc.arg('issue_id')::uuid, sqlc.arg('complexity_tier')::text, 'auto', now())
+-- Intake lock for an issue with no saved profile, run on issue -> in_progress.
+-- The caller derives complexity_tier from the Complexity property and passes the
+-- budgets for that tier. If a profile appeared concurrently it keeps its tier and
+-- budgets and only gets locked_at. An already-locked row returns no row.
+INSERT INTO mmx_task_intake (
+    issue_id, complexity_tier, complexity_score, scope_repos, scope_layer,
+    scope_ac_count, scope_est_files, expected_worktime_min, expected_eff_tokens,
+    expected_turns, expected_handoffs, locked_at, source
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), 'auto'
+)
 ON CONFLICT (issue_id) DO UPDATE SET
-    complexity_tier = EXCLUDED.complexity_tier,
-    locked_at = EXCLUDED.locked_at,
+    locked_at = now(),
     updated_at = now()
 WHERE mmx_task_intake.locked_at IS NULL
-RETURNING *;
+RETURNING id, issue_id, complexity_tier, complexity_score, scope_repos, scope_layer,
+    scope_ac_count, scope_est_files, expected_worktime_min, expected_eff_tokens,
+    expected_turns, expected_handoffs, locked_at, source, created_at, updated_at;
 
 -- name: ListMmxRunScoreCandidates :many
 -- Terminal, issue-bound tasks finished at or after :since that have no score
@@ -297,8 +345,11 @@ ON CONFLICT (source_key) DO NOTHING;
 -- after every retro event and after every run-score upsert. raw_score is never
 -- touched.
 WITH anchor AS (
+    -- Latest scored, non-infra run: a newer cancelled or unscored row must not
+    -- swallow the adjustment, or no scored run would carry it.
     SELECT s.task_id FROM mmx_run_score s
     WHERE s.issue_id = sqlc.arg('issue_id')::uuid
+      AND s.raw_score IS NOT NULL AND NOT s.infra_failure
     ORDER BY s.created_at DESC LIMIT 1
 ), adj AS (
     SELECT LEAST(10, GREATEST(-30, COALESCE(SUM(e.delta), 0)))::int AS value

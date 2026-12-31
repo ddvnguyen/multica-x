@@ -106,6 +106,80 @@ func TestMmxIntake_InProgressWithoutComplexityLeavesNoLockedRow(t *testing.T) {
 	}
 }
 
+// A saved profile is locked as saved: in_progress must not overwrite its tier
+// with the Complexity-derived one, nor leave the budgets of the old tier behind.
+func TestMmxIntake_SavedProfileLockedAsSaved(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	issueID := createIssueForMmxIntake(t, "mmx stage3 saved profile beats complexity")
+	setMmxIssueComplexity(t, issueID, mmxComplexityProperty(t), 7) // derives C4
+
+	if w := putMmxIntake(t, issueID, map[string]any{"complexity_tier": "C2"}); w.Code != http.StatusOK {
+		t.Fatalf("PUT intake C2: %d %s", w.Code, w.Body.String())
+	}
+	savedWorktime := readMmxWorktime(t, issueID)
+
+	setMmxIssueStatus(t, issueID, "in_progress")
+
+	rows, locked, tier := readMmxIntake(t, issueID)
+	if rows != 1 || locked != 1 || tier != "C2" {
+		t.Fatalf("rows=%d locked=%d tier=%q; want the saved C2 profile locked as saved", rows, locked, tier)
+	}
+	if got := readMmxWorktime(t, issueID); got != savedWorktime {
+		t.Fatalf("expected_worktime_min=%v after lock, want saved %v (budgets must not change)", got, savedWorktime)
+	}
+}
+
+// A saved profile with no Complexity property at all is still locked as saved.
+func TestMmxIntake_SavedProfileWithoutComplexityIsLocked(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	issueID := createIssueForMmxIntake(t, "mmx stage3 saved profile no complexity")
+
+	if w := putMmxIntake(t, issueID, map[string]any{"complexity_tier": "C3"}); w.Code != http.StatusOK {
+		t.Fatalf("PUT intake C3: %d %s", w.Code, w.Body.String())
+	}
+	setMmxIssueStatus(t, issueID, "in_progress")
+
+	rows, locked, tier := readMmxIntake(t, issueID)
+	if rows != 1 || locked != 1 || tier != "C3" {
+		t.Fatalf("rows=%d locked=%d tier=%q; want the saved C3 profile locked", rows, locked, tier)
+	}
+	// Locked: a later PUT is refused.
+	if w := putMmxIntake(t, issueID, map[string]any{"complexity_tier": "C5"}); w.Code != http.StatusConflict {
+		t.Fatalf("PUT after lock: %d, want 409", w.Code)
+	}
+}
+
+// Neither a saved profile nor a Complexity property: in_progress writes nothing.
+func TestMmxIntake_NeitherProfileNorComplexityWritesNothing(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	issueID := createIssueForMmxIntake(t, "mmx stage3 neither")
+
+	setMmxIssueStatus(t, issueID, "in_progress")
+
+	if rows, _, _ := readMmxIntake(t, issueID); rows != 0 {
+		t.Fatalf("rows=%d; want no intake row written", rows)
+	}
+}
+
+func readMmxWorktime(t *testing.T, issueID string) float64 {
+	t.Helper()
+	var v float64
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT expected_worktime_min FROM mmx_task_intake WHERE issue_id = $1::uuid`, issueID).Scan(&v); err != nil {
+		t.Fatalf("read expected_worktime_min: %v", err)
+	}
+	return v
+}
+
 func TestMmxRetro_CumulativeOnOneRowAndReadBack(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -252,5 +326,39 @@ func TestMmxRunScoreWorker_PricingRecordsRegimeAndNullsUnpricedCost(t *testing.T
 	}
 	if cost != nil {
 		t.Fatalf("cost_usd_est=%v for unpriced hour_quota tier, want NULL", *cost)
+	}
+}
+
+// skill-tool-usage reports each loaded skill by name, not only tool keys.
+func TestMmxSkillToolUsage_PerSkillNames(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	issueID := createIssueForMmxIntake(t, "mmx stage3 skill names")
+	insertMmxRunScore(t, issueID, "C2", testutil.Cols{
+		"skills_loaded_names": []string{"alpha-skill", "beta-skill"},
+		"tools_used_json":     testutil.Raw(`'{"Bash": 2}'::jsonb`),
+	})
+	insertMmxRunScore(t, issueID, "C2", testutil.Cols{
+		"skills_loaded_names": []string{"alpha-skill"},
+	})
+
+	var resp struct {
+		Usage []struct {
+			Kind string `json:"kind"`
+			Name string `json:"name"`
+			Runs int64  `json:"runs"`
+		} `json:"usage"`
+	}
+	getMmxMetrics(t, testHandler.skillToolUsage, testUserID, "", &resp)
+
+	got := map[string]int64{}
+	for _, row := range resp.Usage {
+		if row.Kind == "skill" {
+			got[row.Name] = row.Runs
+		}
+	}
+	if got["alpha-skill"] < 2 || got["beta-skill"] < 1 {
+		t.Fatalf("per-skill runs = %v; want alpha-skill >= 2 and beta-skill >= 1", got)
 	}
 }

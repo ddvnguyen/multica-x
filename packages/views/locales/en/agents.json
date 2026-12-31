@@ -936,6 +936,7 @@
     "skills_label": "Skills",
     "owner_label": "Owner",
     "unknown_runtime": "Unknown runtime",
+    "tier_label": "Tier",
     "model_label": "Model",
     "model_unset": "Runtime default"
   },
