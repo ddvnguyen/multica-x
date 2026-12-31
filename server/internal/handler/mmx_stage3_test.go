@@ -27,23 +27,20 @@ func setMmxIssueStatus(t *testing.T, issueID, status string) {
 
 // mmxComplexityProperty creates the workspace "complexity" number property the
 // intake lock derives its tier from.
+// The unique index on (workspace_id, lower(name)) covers archived and
+// non-number rows too, so upsert onto the existing row instead of inserting.
 func mmxComplexityProperty(t *testing.T) string {
 	t.Helper()
-	ctx := context.Background()
 	var id string
-	err := testPool.QueryRow(ctx,
-		`SELECT id::text FROM issue_property
-		  WHERE workspace_id = $1::uuid AND lower(name) = 'complexity'
-		    AND type = 'number' AND archived_at IS NULL
-		  ORDER BY id LIMIT 1`, testWorkspaceID).Scan(&id)
-	if err == nil {
-		return id
+	if err := testPool.QueryRow(context.Background(),
+		`INSERT INTO issue_property (workspace_id, name, type)
+		 VALUES ($1::uuid, 'complexity', 'number')
+		 ON CONFLICT (workspace_id, LOWER(name))
+		 DO UPDATE SET type = 'number', archived_at = NULL, updated_at = now()
+		 RETURNING id::text`, testWorkspaceID).Scan(&id); err != nil {
+		t.Fatalf("setup: upsert complexity property: %v", err)
 	}
-	return dbfx.Insert(t, "issue_property", testutil.Cols{
-		"workspace_id": testWorkspaceID,
-		"name":         "complexity",
-		"type":         "number",
-	})
+	return id
 }
 
 func setMmxIssueComplexity(t *testing.T, issueID, propID string, level int) {
