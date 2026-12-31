@@ -911,7 +911,7 @@ SELECT
     (avg(raw_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_raw_score,
     (avg(model_adj_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_model_adj,
     count(*) FILTER (WHERE infra_failure)::bigint AS infra_failures,
-    count(*) FILTER (WHERE NOT infra_failure AND outcome_class IS DISTINCT FROM 'cancelled')::bigint AS agent_runs,
+    count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs,
     count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_raw_runs,
     count(model_adj_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_model_adj_runs
 FROM mmx_run_score

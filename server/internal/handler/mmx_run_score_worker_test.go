@@ -26,7 +26,8 @@ func insertMmxScoreTask(t *testing.T, agentID, issueID, status, errText, reason 
 		) VALUES (
 			$1, $2, $3, $4, 0,
 			now() - interval '10 minutes', now() - interval '9 minutes',
-			now() - interval '8 minutes', now() - interval '1 minute',
+			now() - interval '8 minutes',
+			CASE WHEN $4 = 'cancelled' THEN now() - interval '10 minutes' ELSE now() - interval '1 minute' END,
 			NULLIF($5, ''), NULLIF($6, '')
 		) RETURNING id::text`,
 		agentID, testRuntimeID, issueID, status, errText, reason).Scan(&taskID)

@@ -29,6 +29,16 @@ func setMmxIssueStatus(t *testing.T, issueID, status string) {
 // intake lock derives its tier from.
 func mmxComplexityProperty(t *testing.T) string {
 	t.Helper()
+	ctx := context.Background()
+	var id string
+	err := testPool.QueryRow(ctx,
+		`SELECT id::text FROM issue_property
+		  WHERE workspace_id = $1::uuid AND lower(name) = 'complexity'
+		    AND type = 'number' AND archived_at IS NULL
+		  ORDER BY id LIMIT 1`, testWorkspaceID).Scan(&id)
+	if err == nil {
+		return id
+	}
 	return dbfx.Insert(t, "issue_property", testutil.Cols{
 		"workspace_id": testWorkspaceID,
 		"name":         "complexity",
@@ -155,17 +165,23 @@ func TestMmxRunScoreWorker_CancelledWaitsForSettleDelay(t *testing.T) {
 	agentID := dbfx.Agent(t, "mmx-stage3-settle-agent", testRuntimeID)
 	issueID := createIssueForMmxIntake(t, "mmx stage3 settle delay")
 	taskID := insertMmxScoreTask(t, agentID, issueID, "cancelled", "", "", true)
+	ctx := context.Background()
 
+	// Cancelled one minute ago: inside the 2-minute settle window, so not scored.
+	if _, err := testPool.Exec(ctx,
+		`UPDATE agent_task_queue SET completed_at = now() - interval '1 minute' WHERE id = $1::uuid`, taskID); err != nil {
+		t.Fatalf("set recent completion: %v", err)
+	}
 	wk := &service.MmxRunScoreWorker{Pool: testPool, Flags: testHandler.FeatureFlags}
-	if _, err := wk.Tick(context.Background()); err != nil {
+	if _, err := wk.Tick(ctx); err != nil {
 		t.Fatalf("tick: %v", err)
 	}
 	if got := countMmxRunScores(t, []string{taskID}); got != 0 {
 		t.Fatalf("cancelled task scored inside the settle window: %d rows", got)
 	}
 
-	// Late usage has had time to land: move completion past the settle delay.
-	if _, err := testPool.Exec(context.Background(),
+	// Past the settle delay, late usage has landed: it is scored.
+	if _, err := testPool.Exec(ctx,
 		`UPDATE agent_task_queue SET completed_at = now() - interval '10 minutes' WHERE id = $1::uuid`, taskID); err != nil {
 		t.Fatalf("age task: %v", err)
 	}
