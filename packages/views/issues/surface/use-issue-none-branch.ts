@@ -32,11 +32,18 @@ interface NoneCursorState {
   cursors: Array<string | null>;
 }
 
+export type IssueNonePageState = IssueStatusPageState & {
+  query?: IssueTableQuerySpec;
+  /** Server-hydrated ancestors and matching sub-issues when `include_hierarchy: true`.
+   *  `undefined` when hierarchy hydration is off or a settled server response omitted `related_rows`. */
+  relatedIssues?: Issue[];
+};
+
 export interface IssueNoneBranch {
   enabled: boolean;
   issues: Issue[];
   /** The one page the flat list renders and the footer loads more of. */
-  page: IssueStatusPageState & { query?: IssueTableQuerySpec };
+  page: IssueNonePageState;
   total: number;
   isTotalKnown: boolean;
   isLoading: boolean;
@@ -46,16 +53,24 @@ export interface IssueNoneBranch {
 export function useIssueNoneBranch({
   wsId,
   query,
+  includeHierarchy = false,
   enabled,
 }: {
   wsId: string;
   query: IssueTableQuerySpec;
+  includeHierarchy?: boolean;
   enabled: boolean;
 }): IssueNoneBranch {
   const queryClient = useQueryClient();
   const identity = useMemo(
-    () => JSON.stringify({ wsId, query, group: NONE_GROUP.kind }),
-    [query, wsId],
+    () =>
+      JSON.stringify({
+        wsId,
+        query,
+        group: NONE_GROUP.kind,
+        includeHierarchy,
+      }),
+    [includeHierarchy, query, wsId],
   );
   const [cursorState, setCursorState] = useState<NoneCursorState>(() => ({
     identity,
@@ -96,6 +111,7 @@ export function useIssueNoneBranch({
             group_key: null,
             hierarchy: { enabled: false },
             parent_id: null,
+            ...(includeHierarchy ? { include_hierarchy: true } : {}),
             page: { limit: 50, cursor },
           }),
           // Keep the last settled head across a filter/sort transition, the
@@ -104,7 +120,7 @@ export function useIssueNoneBranch({
           enabled,
         };
       }),
-    [enabled, pageTargets, query, wsId],
+    [enabled, includeHierarchy, pageTargets, query, wsId],
   );
   const pageResults = useQueries({ queries: pageQueries }) as Array<
     UseQueryResult<IssueTableRowsResponse, Error>
@@ -123,6 +139,9 @@ export function useIssueNoneBranch({
   const data = useMemo(() => {
     const rows: Issue[] = [];
     const seen = new Set<string>();
+    const relatedRows: Issue[] = [];
+    const seenRelated = new Set<string>();
+    let missingServerRelated = false;
     let nextCursor: string | null = null;
     let total = 0;
     let totalKnown = false;
@@ -143,6 +162,19 @@ export function useIssueNoneBranch({
           seen.add(row.issue.id);
           rows.push(row.issue);
         }
+        if (includeHierarchy) {
+          if (page.related_rows !== undefined) {
+            for (const row of page.related_rows) {
+              if (seenRelated.has(row.issue.id)) continue;
+              seenRelated.add(row.issue.id);
+              relatedRows.push(row.issue);
+            }
+          } else if (!result.isPlaceholderData) {
+            // Settled response from an older backend that does not return
+            // related_rows: allow fallback to legacy client-side hydration.
+            missingServerRelated = true;
+          }
+        }
         nextCursor = page.next_cursor;
         if (target.cursor === null) {
           total = page.total;
@@ -153,8 +185,19 @@ export function useIssueNoneBranch({
       isFetching ||= result.isFetching;
       isError ||= result.isError;
     }
-    return { rows, nextCursor, total, totalKnown, isLoading, isFetching, isError };
-  }, [headFetching, pageResults, pageTargets]);
+    const relatedIssues =
+      includeHierarchy && !missingServerRelated ? relatedRows : undefined;
+    return {
+      rows,
+      relatedIssues,
+      nextCursor,
+      total,
+      totalKnown,
+      isLoading,
+      isFetching,
+      isError,
+    };
+  }, [headFetching, includeHierarchy, pageResults, pageTargets]);
 
   const headRevisionRef = useRef<{ identity: string; revision: number }>({
     identity,
@@ -196,15 +239,19 @@ export function useIssueNoneBranch({
         null,
         false,
         null,
+        includeHierarchy,
       ),
       exact: false,
       type: "active",
     });
-  }, [query, queryClient, wsId]);
+  }, [includeHierarchy, query, queryClient, wsId]);
 
   const page = useMemo<IssueNoneBranch["page"]>(
     () => ({
       query,
+      ...(data.relatedIssues !== undefined
+        ? { relatedIssues: data.relatedIssues }
+        : {}),
       total: data.totalKnown ? data.total : data.rows.length,
       loaded: data.rows.length,
       hasMore: enabled && !!data.nextCursor,

@@ -996,3 +996,28 @@ describe("issueEnvironmentsOptions", () => {
     expect(intervalFor(undefined)).toBe(60_000);
   });
 });
+
+describe("issueKeys.tableRows includeHierarchy", () => {
+  const query = {
+    scope: { kind: "workspace" as const },
+    filters: {},
+    sort: { field: "position" as const, direction: "asc" as const },
+  };
+  const group = { kind: "none" as const };
+
+  it("keeps the existing key shape when includeHierarchy is false or omitted and isolates true", () => {
+    const omitted = issueKeys.tableRows(WS_ID, query, group, null, false, null);
+    const disabled = issueKeys.tableRows(WS_ID, query, group, null, false, null, false);
+    const enabled = issueKeys.tableRows(WS_ID, query, group, null, false, null, true);
+
+    expect(omitted).toEqual(disabled);
+    expect(omitted[omitted.length - 1]).toEqual({ hierarchy: false, parentId: null });
+    expect(enabled[enabled.length - 1]).toEqual({
+      hierarchy: false,
+      parentId: null,
+      includeHierarchy: true,
+    });
+    expect(enabled).not.toEqual(omitted);
+  });
+});
+

@@ -21,14 +21,21 @@ type issueTableRowResponse struct {
 }
 
 type issueTableRowsResponse struct {
-	QueryFingerprint string                  `json:"query_fingerprint"`
-	GroupKey         *string                 `json:"group_key"`
-	ParentID         *string                 `json:"parent_id"`
-	Total            int64                   `json:"total"`
-	Rows             []issueTableRowResponse `json:"rows"`
-	BranchTotal      int64                   `json:"branch_total"` // Current page size; retained for response compatibility.
-	NextCursor       *string                 `json:"next_cursor"`
+	QueryFingerprint string                   `json:"query_fingerprint"`
+	GroupKey         *string                  `json:"group_key"`
+	ParentID         *string                  `json:"parent_id"`
+	Total            int64                    `json:"total"`
+	Rows             []issueTableRowResponse  `json:"rows"`
+	RelatedRows      *[]issueTableRowResponse `json:"related_rows,omitempty"`
+	BranchTotal      int64                    `json:"branch_total"` // Current page size; retained for response compatibility.
+	NextCursor       *string                  `json:"next_cursor"`
 }
+
+const issueTableSelectColumns = `i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
+       i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
+       i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at,
+       i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
+       i.revision, i.duplicate_of_issue_id`
 
 type resolvedIssueTableSort struct {
 	expression string
@@ -274,6 +281,20 @@ func (h *Handler) queryIssueTableRows(w http.ResponseWriter, r *http.Request, re
 	if !ok {
 		return issueTableRowsResponse{}, false
 	}
+	if request.IncludeHierarchy {
+		if request.Group.Kind != "none" {
+			writeError(w, http.StatusBadRequest, "include_hierarchy requires group.kind=none")
+			return issueTableRowsResponse{}, false
+		}
+		if request.Hierarchy.Enabled {
+			writeError(w, http.StatusBadRequest, "include_hierarchy cannot be combined with hierarchy.enabled=true")
+			return issueTableRowsResponse{}, false
+		}
+		if request.ParentID != nil {
+			writeError(w, http.StatusBadRequest, "include_hierarchy cannot be combined with parent_id")
+			return issueTableRowsResponse{}, false
+		}
+	}
 	if !request.Hierarchy.Enabled && request.ParentID != nil {
 		writeError(w, http.StatusBadRequest, "parent_id requires hierarchy.enabled=true")
 		return issueTableRowsResponse{}, false
@@ -286,6 +307,9 @@ func (h *Handler) queryIssueTableRows(w http.ResponseWriter, r *http.Request, re
 		return issueTableRowsResponse{}, false
 	}
 	branchIdentity := issueTableGroupIdentity(request.Group) + ":hierarchy=" + strconv.FormatBool(request.Hierarchy.Enabled)
+	if request.IncludeHierarchy {
+		branchIdentity += ":include_hierarchy=true"
+	}
 	if cursor != nil && cursor.BranchIdentity != branchIdentity {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error":   "cursor_query_mismatch",
@@ -399,15 +423,125 @@ func (h *Handler) queryIssueTableRows(w http.ResponseWriter, r *http.Request, re
 		childCountExpr = "(SELECT COUNT(*)::bigint FROM membership child WHERE child.parent_issue_id = i.id)"
 	}
 
-	query := fmt.Sprintf(`%s
-SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
-       i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
-       i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at,
-	       i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
-	       i.revision, i.duplicate_of_issue_id,
-	       %s AS direct_child_count, i.table_sort_key
-	FROM page i
-	ORDER BY %s`, cte, childCountExpr, resolvedSort.orderBy())
+	var query string
+	if request.IncludeHierarchy {
+		pageLimitRef := addArg(limit)
+		maxChildrenRef := addArg(issueTableMaxRelatedChildrenPerParent)
+		maxRelatedRef := addArg(issueTableMaxRelatedRows)
+		ancestorPredicates := []string{"i.workspace_id = $1", mmxThreadExclusionPredicate}
+		if compiled.hiddenProjectsRef != "" {
+			ancestorPredicates = append(ancestorPredicates, hiddenProjectPredicate("i.project_id", compiled.hiddenProjectsRef))
+		}
+		if compiled.statusPredicate != "" {
+			ancestorPredicates = append(ancestorPredicates, compiled.statusPredicate)
+		}
+		ancestorWhere := strings.Join(ancestorPredicates, " AND ")
+		orderBy := resolvedSort.orderBy()
+		query = fmt.Sprintf(`%s,
+page_window AS MATERIALIZED (
+  SELECT %s
+  FROM page i
+  ORDER BY %s
+  LIMIT %s
+),
+ancestors_l1 AS MATERIALIZED (
+  SELECT %s
+  FROM issue i
+  WHERE i.id IN (
+    SELECT DISTINCT p.parent_issue_id
+    FROM page_window p
+    WHERE p.parent_issue_id IS NOT NULL
+      AND p.parent_issue_id <> p.id
+  )
+    AND NOT EXISTS (SELECT 1 FROM page_window pw WHERE pw.id = i.id)
+    AND (%s)
+),
+ancestors_l2 AS MATERIALIZED (
+  SELECT %s
+  FROM issue i
+  WHERE i.id IN (
+    SELECT DISTINCT a1.parent_issue_id
+    FROM ancestors_l1 a1
+    WHERE a1.parent_issue_id IS NOT NULL
+      AND a1.parent_issue_id <> a1.id
+  )
+    AND NOT EXISTS (SELECT 1 FROM page_window pw WHERE pw.id = i.id)
+    AND NOT EXISTS (SELECT 1 FROM ancestors_l1 a1 WHERE a1.id = i.id)
+    AND (%s)
+),
+related_parents AS MATERIALIZED (
+  SELECT id FROM page_window
+  UNION
+  SELECT id FROM ancestors_l1
+  UNION
+  SELECT id FROM ancestors_l2
+),
+related_children AS (
+  SELECT %s
+  FROM (
+    SELECT %s,
+           ROW_NUMBER() OVER (PARTITION BY i.parent_issue_id ORDER BY %s) AS child_rank
+    FROM issue i
+    WHERE i.parent_issue_id IN (SELECT id FROM related_parents)
+      AND (%s)
+  ) i
+  WHERE i.child_rank <= %s
+    AND NOT EXISTS (SELECT 1 FROM page_window pw WHERE pw.id = i.id)
+    AND NOT EXISTS (SELECT 1 FROM ancestors_l1 a1 WHERE a1.id = i.id)
+    AND NOT EXISTS (SELECT 1 FROM ancestors_l2 a2 WHERE a2.id = i.id)
+),
+related_all AS (
+  SELECT %s, 1 AS related_tier
+  FROM ancestors_l1 i
+  UNION ALL
+  SELECT %s, 2 AS related_tier
+  FROM ancestors_l2 i
+  UNION ALL
+  SELECT %s, 3 AS related_tier
+  FROM related_children i
+),
+related_limited AS (
+  SELECT %s,
+         ROW_NUMBER() OVER (ORDER BY i.related_tier ASC, %s) AS row_seq
+  FROM related_all i
+  ORDER BY i.related_tier ASC, %s
+  LIMIT %s
+)
+SELECT %s, i.direct_child_count, i.table_sort_key, i.is_related
+FROM (
+  SELECT %s,
+         0::bigint AS direct_child_count,
+         i.table_sort_key,
+         FALSE AS is_related,
+         ROW_NUMBER() OVER (ORDER BY %s) AS row_seq
+  FROM page i
+  UNION ALL
+  SELECT %s,
+         0::bigint AS direct_child_count,
+         NULL::text AS table_sort_key,
+         TRUE AS is_related,
+         i.row_seq
+  FROM related_limited i
+) i
+ORDER BY i.is_related ASC, i.row_seq ASC`,
+			cte,
+			issueTableSelectColumns, orderBy, pageLimitRef,
+			issueTableSelectColumns, ancestorWhere,
+			issueTableSelectColumns, ancestorWhere,
+			issueTableSelectColumns, issueTableSelectColumns, orderBy, compiled.where, maxChildrenRef,
+			issueTableSelectColumns, issueTableSelectColumns, issueTableSelectColumns,
+			issueTableSelectColumns, orderBy, orderBy, maxRelatedRef,
+			issueTableSelectColumns,
+			issueTableSelectColumns, orderBy,
+			issueTableSelectColumns,
+		)
+	} else {
+		query = fmt.Sprintf(`%s
+SELECT %s,
+       %s AS direct_child_count, i.table_sort_key, FALSE AS is_related
+FROM page i
+ORDER BY %s`, cte, issueTableSelectColumns, childCountExpr, resolvedSort.orderBy())
+	}
 
 	rows, err := h.DB.Query(r.Context(), query, args...)
 	if err != nil {
@@ -421,8 +555,10 @@ SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
 		issue      db.ListIssuesRow
 		childCount int64
 		sortKey    pgtype.Text
+		isRelated  bool
 	}
 	scanned := make([]scannedRow, 0, limit+1)
+	var scannedRelated []scannedRow
 	for rows.Next() {
 		var row scannedRow
 		if err := rows.Scan(
@@ -453,11 +589,16 @@ SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
 			&row.issue.DuplicateOfIssueID,
 			&row.childCount,
 			&row.sortKey,
+			&row.isRelated,
 		); err != nil {
 			writeIssueTableQueryFailure(w, r, "failed to list table rows")
 			return issueTableRowsResponse{}, false
 		}
-		scanned = append(scanned, row)
+		if row.isRelated {
+			scannedRelated = append(scannedRelated, row)
+		} else {
+			scanned = append(scanned, row)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		writeIssueTableQueryFailure(w, r, "failed to list table rows")
@@ -512,11 +653,17 @@ SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
 	committed = true
 
 	prefix := baseHandler.getIssuePrefix(r.Context(), compiled.workspaceID)
-	issueIDs := make([]pgtype.UUID, len(scanned))
+	totalEnriched := len(scanned) + len(scannedRelated)
+	issueIDs := make([]pgtype.UUID, 0, totalEnriched)
 	var originals []pgtype.UUID
-	var blockerPageIDs []pgtype.UUID
-	for index, row := range scanned {
-		issueIDs[index] = row.issue.ID
+	blockerPageIDs := make([]pgtype.UUID, 0, totalEnriched)
+	for _, row := range scanned {
+		issueIDs = append(issueIDs, row.issue.ID)
+		originals = appendDuplicateOriginal(originals, row.issue.Status, row.issue.DuplicateOfIssueID)
+		blockerPageIDs = append(blockerPageIDs, row.issue.ID)
+	}
+	for _, row := range scannedRelated {
+		issueIDs = append(issueIDs, row.issue.ID)
 		originals = appendDuplicateOriginal(originals, row.issue.Status, row.issue.DuplicateOfIssueID)
 		blockerPageIDs = append(blockerPageIDs, row.issue.ID)
 	}
@@ -524,8 +671,7 @@ SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
 	// One Resolver and one originals read for the page — see
 	// newStatusCategoryFiller. (MUL-6243, MUL-7349)
 	fillTableRow := baseHandler.newStatusCategoryFiller(r.Context(), compiled.workspaceID, compiled.hidden, originals, blockerPageIDs...)
-	responseRows := make([]issueTableRowResponse, len(scanned))
-	for index, row := range scanned {
+	buildRow := func(row scannedRow) issueTableRowResponse {
 		issue := issueListRowToResponse(row.issue, prefix)
 		fillTableRow(&issue)
 		labels := labelsByIssue[issue.ID]
@@ -533,19 +679,37 @@ SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
 			labels = []LabelResponse{}
 		}
 		issue.Labels = &labels
-		responseRows[index] = issueTableRowResponse{
+		return issueTableRowResponse{
 			Issue:            issue,
 			DirectChildCount: row.childCount,
 		}
+	}
+	responseRows := make([]issueTableRowResponse, len(scanned))
+	for index, row := range scanned {
+		responseRows[index] = buildRow(row)
+	}
+	var relatedRowsPtr *[]issueTableRowResponse
+	if request.IncludeHierarchy {
+		relatedRows := make([]issueTableRowResponse, len(scannedRelated))
+		for index, row := range scannedRelated {
+			relatedRows[index] = buildRow(row)
+		}
+		relatedRowsPtr = &relatedRows
 	}
 
 	// The web list and board render from this endpoint, not from GET
 	// /api/issues, so the M-907 latest-run stamp must be hydrated here too —
 	// one batched query per page, after the snapshot commit, like the list and
 	// grouped paths.
-	rowPtrs := make([]*IssueResponse, len(responseRows))
+	rowPtrs := make([]*IssueResponse, 0, totalEnriched)
 	for index := range responseRows {
-		rowPtrs[index] = &responseRows[index].Issue
+		rowPtrs = append(rowPtrs, &responseRows[index].Issue)
+	}
+	if relatedRowsPtr != nil {
+		relatedRows := *relatedRowsPtr
+		for index := range relatedRows {
+			rowPtrs = append(rowPtrs, &relatedRows[index].Issue)
+		}
 	}
 	baseHandler.hydrateIssueRunStampPtrs(r.Context(), compiled.workspaceID, rowPtrs)
 
@@ -555,6 +719,7 @@ SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
 		ParentID:         request.ParentID,
 		Total:            total,
 		Rows:             responseRows,
+		RelatedRows:      relatedRowsPtr,
 		BranchTotal:      int64(len(responseRows)),
 		NextCursor:       nextCursor,
 	}

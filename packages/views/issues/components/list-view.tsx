@@ -38,7 +38,13 @@ import { ListEpicTree } from "./list-epic-tree";
 import { useDragSettle } from "./use-drag-settle";
 import { createIssueDropAnimation, ISSUE_DRAG_OVERLAY_CLASS } from "./drag-drop-animation";
 import { ListLoadMoreFooter } from "./list-load-more-footer";
-import { buildFlatRows, buildListTreeRows, type ListTreeRow } from "./list-tree";
+import {
+  buildFlatRows,
+  buildListTreeRows,
+  withChildren,
+  withParents,
+  type ListTreeRow,
+} from "./list-tree";
 import { useTreeParents } from "./use-tree-parents";
 import {
   AnimatedListRow,
@@ -66,6 +72,7 @@ import {
 import type { BoardColumnGroup } from "./board-column";
 import { useIssuePeekActions } from "../surface/peek-context";
 import type { IssueCreateDefaults } from "../surface/types";
+import type { IssueNonePageState } from "../surface/use-issue-none-branch";
 import type {
   IssueStatusPageState,
   IssueStatusPagination,
@@ -162,7 +169,7 @@ interface ListViewProps {
   projectMap?: Map<string, Project>;
   statusPagination?: IssueStatusPagination;
   /** M-920: the single globally-sorted page backing the flat list. */
-  nonePage?: IssueStatusPageState;
+  nonePage?: IssueNonePageState;
   flatPagination?: IssueStatusPageState;
   projectId?: string;
   compact?: boolean;
@@ -1419,14 +1426,45 @@ function FlatIssueSection({
   projectMap?: Map<string, Project>;
   projectId?: string;
   /** The single globally-sorted page backing the flat list. */
-  page: IssueStatusPageState & { query?: import("@multica/core/types").IssueTableQuerySpec };
+  page: IssueNonePageState;
   registerSectionOrder: (key: string, ids: readonly string[]) => void;
   unregisterSectionOrder: (key: string) => void;
   scrollParent: HTMLElement | null;
   rowHeight: number | undefined;
 }) {
   const { t } = useT("issues");
-  const treeIssues = useTreeParents(issues, related, visibleStatuses, page.query, childProgressMap);
+  const hasServerHierarchy = page.relatedIssues !== undefined;
+  const legacyTreeIssues = useTreeParents(
+    issues,
+    related && !hasServerHierarchy,
+    visibleStatuses,
+    page.query,
+    childProgressMap,
+  );
+  const treeIssues = useMemo(() => {
+    if (!related) return issues;
+    if (!hasServerHierarchy) return legacyTreeIssues;
+    const relatedIssues = page.relatedIssues ?? [];
+    if (relatedIssues.length === 0) return issues;
+    const visibleRelated = relatedIssues.filter((issue) =>
+      visibleStatuses.includes(issue.status),
+    );
+    const withAncestors = withParents(issues, visibleRelated);
+    const ancestorIds = new Set(withAncestors.map((issue) => issue.id));
+    const relatedChildren = visibleRelated.filter(
+      (issue) =>
+        issue.parent_issue_id !== null &&
+        ancestorIds.has(issue.parent_issue_id),
+    );
+    return withChildren(withAncestors, relatedChildren);
+  }, [
+    hasServerHierarchy,
+    issues,
+    legacyTreeIssues,
+    page.relatedIssues,
+    related,
+    visibleStatuses,
+  ]);
   const rows = useMemo(
     () => related
       ? buildListTreeRows(treeIssues, collapsedParents)

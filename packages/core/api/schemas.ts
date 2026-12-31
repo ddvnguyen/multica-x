@@ -2420,6 +2420,7 @@ export const IssueTableRowsResponseSchema = z.object({
   parent_id: z.string().nullable().default(null),
   total: z.number(),
   rows: z.array(IssueTableRowSchema).default([]),
+  related_rows: z.array(IssueTableRowSchema).optional(),
   branch_total: z.number(),
   next_cursor: z.string().nullable().default(null),
 }).loose();

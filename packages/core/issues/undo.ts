@@ -44,7 +44,9 @@ export function findCachedIssue(
     }
   }
   for (const [, cache] of tableRowEntries(qc, wsId)) {
-    const match = cache.rows.find((row) => row.issue.id === issueId);
+    const match =
+      cache.rows.find((row) => row.issue.id === issueId) ??
+      cache.related_rows?.find((row) => row.issue.id === issueId);
     if (match) return match.issue;
   }
   for (const [, cache] of sidebarListEntries(qc, wsId)) {

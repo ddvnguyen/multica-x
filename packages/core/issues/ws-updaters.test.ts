@@ -1734,4 +1734,55 @@ describe("sidebar issue lists", () => {
       expect(invalidated(otherTree)).toBe(false);
     });
   });
+
+  describe("tableRows related_rows updates", () => {
+    it("patches issues inside related_rows on WebSocket updates without dropping primary rows", () => {
+      const hierKey = [
+        ...issueKeys.tableRows(
+          WS_ID,
+          {
+            scope: { kind: "workspace" },
+            filters: {},
+            sort: { field: "position", direction: "asc" },
+          },
+          { kind: "none" },
+          null,
+          false,
+          null,
+          true,
+        ),
+        "page",
+        null,
+      ] as const;
+
+      const parentIssue: Issue = {
+        ...otherIssue,
+        id: PARENT_ISSUE_ID,
+        title: "Old Parent Title",
+        revision: 1,
+      };
+      qc.setQueryData<IssueTableRowsResponse>(hierKey, {
+        query_fingerprint: "fp-1",
+        group_key: null,
+        parent_id: null,
+        total: 1,
+        branch_total: 1,
+        next_cursor: null,
+        rows: [{ issue: { ...parentedIssue, revision: 1 }, direct_child_count: 0 }],
+        related_rows: [{ issue: parentIssue, direct_child_count: 0 }],
+      });
+
+      onIssueUpdated(qc, WS_ID, {
+        id: PARENT_ISSUE_ID,
+        title: "Renamed Parent Title",
+        revision: 2,
+      });
+
+      const updated = qc.getQueryData<IssueTableRowsResponse>(hierKey);
+      expect(updated?.rows[0]?.issue.id).toBe(ISSUE_ID);
+      expect(updated?.related_rows?.[0]?.issue.title).toBe("Renamed Parent Title");
+      expect(updated?.related_rows?.[0]?.issue.revision).toBe(2);
+    });
+  });
 });
+

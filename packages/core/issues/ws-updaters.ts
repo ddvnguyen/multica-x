@@ -193,17 +193,22 @@ function patchIssueInTableCaches(
   orderRevision?: number,
 ) {
   for (const [key, page] of tableRowEntries(qc, wsId)) {
-    if (!page.rows.some((row) => row.issue.id === issueId)) continue;
+    const inRows = page.rows.some((row) => row.issue.id === issueId);
+    const inRelated = !!page.related_rows?.some((row) => row.issue.id === issueId);
+    if (!inRows && !inRelated) continue;
+    const patchRow = (row: IssueTableRowsResponse["rows"][number]) =>
+      row.issue.id === issueId
+        ? {
+            ...row,
+            issue: mergeIssuePatch(row.issue, patch, orderRevision),
+          }
+        : row;
     qc.setQueryData<IssueTableRowsResponse>(key, {
       ...page,
-      rows: page.rows.map((row) =>
-        row.issue.id === issueId
-          ? {
-              ...row,
-              issue: mergeIssuePatch(row.issue, patch, orderRevision),
-            }
-          : row,
-      ),
+      ...(inRows ? { rows: page.rows.map(patchRow) } : {}),
+      ...(inRelated && page.related_rows
+        ? { related_rows: page.related_rows.map(patchRow) }
+        : {}),
     });
   }
 }
@@ -267,6 +272,7 @@ function freshestCachedIssueRevision(
   }
   for (const [, data] of tableRowEntries(qc, wsId)) {
     consider(data.rows.find((row) => row.issue.id === issueId)?.issue);
+    consider(data.related_rows?.find((row) => row.issue.id === issueId)?.issue);
   }
   for (const prefix of [issueKeys.childrenAll(wsId), issueKeys.projectGanttAll(wsId)]) {
     for (const [, data] of issueArrayEntries(qc, prefix)) {
@@ -315,7 +321,10 @@ function invalidateIssueOwnerProjectionsWhere(
   }
   const staleTablePages = new Set<string>();
   for (const [key, data] of tableRowEntries(qc, wsId)) {
-    if (data.rows.some((row) => row.issue.id === issueId && shouldInvalidate(row.issue))) {
+    if (
+      data.rows.some((row) => row.issue.id === issueId && shouldInvalidate(row.issue)) ||
+      data.related_rows?.some((row) => row.issue.id === issueId && shouldInvalidate(row.issue))
+    ) {
       staleTablePages.add(hashKey(key));
     }
   }
@@ -449,10 +458,17 @@ function advanceIssueSnapshotsByOneRevision(
     }
   }
   for (const [key, data] of tableRowEntries(qc, wsId)) {
-    if (data.rows.some((row) => advances(row.issue)) && patchable(key)) {
+    const inRows = data.rows.some((row) => advances(row.issue));
+    const inRelated = !!data.related_rows?.some((row) => advances(row.issue));
+    if ((inRows || inRelated) && patchable(key)) {
+      const advanceRow = (row: IssueTableRowsResponse["rows"][number]) =>
+        advances(row.issue) ? { ...row, issue: advance(row.issue) } : row;
       qc.setQueryData<IssueTableRowsResponse>(key, {
         ...data,
-        rows: data.rows.map((row) => (advances(row.issue) ? { ...row, issue: advance(row.issue) } : row)),
+        ...(inRows ? { rows: data.rows.map(advanceRow) } : {}),
+        ...(inRelated && data.related_rows
+          ? { related_rows: data.related_rows.map(advanceRow) }
+          : {}),
       });
     }
   }

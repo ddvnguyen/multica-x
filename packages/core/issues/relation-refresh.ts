@@ -54,7 +54,13 @@ function issueSnapshotQueries(qc: QueryClient, wsId: string): [QueryKey, readonl
     entries.push([key, data.pages.flatMap((page) => page.issues)]);
   }
   for (const [key, data] of tableRowEntries(qc, wsId)) {
-    entries.push([key, data.rows.map((row) => row.issue)]);
+    entries.push([
+      key,
+      [
+        ...data.rows.map((row) => row.issue),
+        ...(data.related_rows?.map((row) => row.issue) ?? []),
+      ],
+    ]);
   }
   for (const [key, data] of sidebarListEntries(qc, wsId)) entries.push([key, data.issues]);
   entries.push(
