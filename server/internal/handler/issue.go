@@ -34,6 +34,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/qoderruntime"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
@@ -4992,6 +4993,31 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 	statusChanged := (req.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
 	h.lockMmxIntakeOnInProgress(r.Context(), issue.ID, statusChanged, issue.Status)
+	// M-1280: retro events for owner done / reopen.
+	if statusChanged && featureflags.MmxRunScoringEnabled(r.Context(), h.FeatureFlags) {
+		wsUUID := issue.WorkspaceID
+		issueIDStr := uuidToString(issue.ID)
+		if issue.Status == "done" {
+			_, _ = h.Queries.InsertMmxRetroEvent(r.Context(), db.InsertMmxRetroEventParams{
+				WorkspaceID:     wsUUID,
+				IssueID:         issue.ID,
+				SourceEventKey:  "issue:" + issueIDStr + ":owner_done",
+				Kind:            "owner_done",
+				Delta:           5,
+			})
+			_ = service.RecomputeMmxRetroAdjustment(r.Context(), h.Queries, issue.ID)
+		}
+		if prevIssue.Status == "done" && issue.Status != "done" {
+			_, _ = h.Queries.InsertMmxRetroEvent(r.Context(), db.InsertMmxRetroEventParams{
+				WorkspaceID:     wsUUID,
+				IssueID:         issue.ID,
+				SourceEventKey:  "issue:" + issueIDStr + ":reopen",
+				Kind:            "reopen",
+				Delta:           -20,
+			})
+			_ = service.RecomputeMmxRetroAdjustment(r.Context(), h.Queries, issue.ID)
+		}
+	}
 	priorityChanged := req.Priority != nil && prevIssue.Priority != issue.Priority
 	if priorityChanged {
 		h.syncQueuedIssueTaskPriority(r.Context(), issue)

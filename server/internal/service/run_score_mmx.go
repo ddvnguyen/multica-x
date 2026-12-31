@@ -8,7 +8,10 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
@@ -436,4 +439,22 @@ func (s *MmxRunScoringService) Enabled(ctx context.Context) bool {
 // C1 trivial runs. Minimal path still writes the row; infra leaves scores NULL.
 func FastPathFor(tier string, infra bool) bool {
 	return infra || tier == "C1"
+}
+
+// RecomputeMmxRetroAdjustment recomputes the cumulative retro adjustment for
+// all run scores on an issue from the mmx_retro_event ledger and writes it
+// back (clamped to [-30,+10]). raw_score is never touched.
+func RecomputeMmxRetroAdjustment(ctx context.Context, q *db.Queries, issueID pgtype.UUID) error {
+	if q == nil || !issueID.Valid {
+		return nil
+	}
+	delta, err := q.GetMmxRetroDeltaByIssue(ctx, issueID)
+	if err != nil {
+		return err
+	}
+	adj := RetroAdjust(0, int(delta))
+	return q.UpdateMmxRunScoreRetroByIssue(ctx, db.UpdateMmxRunScoreRetroByIssueParams{
+		IssueID:          issueID,
+		RetroAdjustment:  int32(adj),
+	})
 }

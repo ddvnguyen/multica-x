@@ -68,8 +68,9 @@ func (w *MmxRunScoreWorker) Tick(ctx context.Context) (int, error) {
 
 	q := db.New(tx)
 	cands, err := q.ListMmxRunScoreCandidates(ctx, db.ListMmxRunScoreCandidatesParams{
-		Since:   pgtype.Timestamptz{Time: since, Valid: true},
-		MaxRows: MmxRunScoreBatchSize,
+		Since:           pgtype.Timestamptz{Time: since, Valid: true},
+		CancelledBefore: pgtype.Timestamptz{Time: now.Add(-1 * time.Minute), Valid: true},
+		MaxRows:         MmxRunScoreBatchSize,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("list candidates: %w", err)
@@ -85,6 +86,14 @@ func (w *MmxRunScoreWorker) Tick(ctx context.Context) (int, error) {
 		if err := scoreMmxCandidate(ctx, db.New(sp), c, now); err != nil {
 			_ = sp.Rollback(ctx)
 			slog.Warn("mmx run score: task skipped", "task_id", mmxUUIDText(c.TaskID), "error", err)
+			if _, rerr := q.RecordMmxRunScoreFailure(ctx, db.RecordMmxRunScoreFailureParams{
+				TaskID:     c.TaskID,
+				WorkspaceID: c.WorkspaceID,
+				IssueID:    c.IssueID,
+				LastError:  err.Error(),
+			}); rerr != nil {
+				slog.Warn("mmx run score: failure record failed", "task_id", mmxUUIDText(c.TaskID), "error", rerr)
+			}
 			continue
 		}
 		if err := sp.Commit(ctx); err != nil {
@@ -220,15 +229,25 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 		if denom := usage.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens; denom > 0 {
 			cacheHit = pgtype.Float8{Float64: float64(usage.CacheReadTokens) / float64(denom), Valid: true}
 		}
-		// Priced only when every usage row carries a cost.
-		if usage.PricedRows == usage.UsageRows {
-			usd := float64(usage.CostUsdTicks) / 1e10
-			cost = pgtype.Float8{Float64: usd, Valid: true}
-			if usage.Model != "" {
-				costModel = pgtype.Text{String: usage.Model, Valid: true}
-			}
-			if hasBudget && budget.Weight > 0 {
-				costPerCx = pgtype.Float8{Float64: usd / budget.Weight, Valid: true}
+		// Priced from the tier's cost_model / cost_config (M-1280). Runtime-
+		// reported ticks are no longer the source of truth; an unpriced tier
+		// leaves cost_usd_est NULL.
+		if c.TierID.Valid {
+			tier, terr := q.GetMmxTaskTierCost(ctx, db.GetMmxTaskTierCostParams{ID: c.TierID, WorkspaceID: c.WorkspaceID})
+			if terr == nil {
+				costModel = pgtype.Text{String: tier.CostModel, Valid: true}
+				bd := ComputeSessionCost(tier.CostModel, tier.CostConfig, Usage{
+					InputTokens:     usage.InputTokens,
+					OutputTokens:    usage.OutputTokens,
+					CacheReadTokens: usage.CacheReadTokens,
+					CacheWriteTokens: usage.CacheWriteTokens,
+				}, int64(secondsOf(wallSec)), nil, nil)
+				if bd.EstimatedUSD > 0 {
+					cost = pgtype.Float8{Float64: bd.EstimatedUSD, Valid: true}
+					if hasBudget && budget.Weight > 0 {
+						costPerCx = pgtype.Float8{Float64: bd.EstimatedUSD / budget.Weight, Valid: true}
+					}
+				}
 			}
 		}
 	}
@@ -274,11 +293,6 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 			mcpSet[s] = struct{}{}
 		}
 	}
-	for _, s := range receipt.MCPServers {
-		if s != "" {
-			mcpSet[s] = struct{}{}
-		}
-	}
 	mcpServers := make([]string, 0, len(mcpSet))
 	for s := range mcpSet {
 		mcpServers = append(mcpServers, s)
@@ -294,16 +308,28 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 	var skillsInjected pgtype.Int4
 	var warm pgtype.Bool
 	var manifest []byte
+	var skillsInjectedNames []string
+	var mcpAttached []string
 	if hasReceipt {
 		n := 0
 		for _, s := range receipt.Sources {
-			if s.Kind == "skill" {
+			if s.Kind == "skill" && s.Name != "" {
 				n++
+				// only observable loads count (unverified loads excluded)
+				if s.Load != "unverified" && s.Load != "not_delivered" {
+					skillsInjectedNames = append(skillsInjectedNames, s.Name)
+				}
 			}
 		}
 		skillsInjected = pgtype.Int4{Int32: int32(n), Valid: true}
 		warm = pgtype.Bool{Bool: receipt.ResumedSession, Valid: true}
 		manifest = receipt.Raw
+		for _, s := range receipt.MCPServers {
+			if s != "" {
+				mcpAttached = append(mcpAttached, s)
+			}
+		}
+		sort.Strings(mcpAttached)
 	}
 
 	// Scoring. Components not sourced above stay nil and drop out.
@@ -363,8 +389,12 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 		CompactionCount:      compactions,
 		ToolsUsedJson:        toolsJSON,
 		McpServersUsed:       mcpServers,
+		McpServersAttached:   mcpAttached,
 		TotalToolCalls:       totalTools,
 		SkillsInjected:       skillsInjected,
+		SkillsInjectedNames:  skillsInjectedNames,
+		SkillsLoadedNames:    nil,
+		L5Tokens:             pgtype.Int8{},
 		OutcomeClass:         outcomeClass,
 		InfraFailure:         infra,
 		RawScore:             intPtrToInt4(out.Raw),
@@ -386,6 +416,8 @@ type mmxReceiptView struct {
 	MCPServers     []string `json:"mcp_servers"`
 	Sources        []struct {
 		Kind string `json:"kind"`
+		Name string `json:"name"`
+		Load string `json:"load"`
 	} `json:"sources"`
 	Raw []byte `json:"-"`
 }

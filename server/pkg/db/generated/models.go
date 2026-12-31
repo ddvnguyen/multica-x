@@ -2248,6 +2248,16 @@ type MmxOrchestratorWakeState struct {
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
 
+type MmxRetroEvent struct {
+	ID             pgtype.UUID        `json:"id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	IssueID        pgtype.UUID        `json:"issue_id"`
+	SourceEventKey string             `json:"source_event_key"`
+	Kind           string             `json:"kind"`
+	Delta          int32              `json:"delta"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+}
+
 type MmxRunScore struct {
 	ID                    pgtype.UUID        `json:"id"`
 	TaskID                pgtype.UUID        `json:"task_id"`
@@ -2316,6 +2326,18 @@ type MmxRunScore struct {
 	ScoredAt              pgtype.Timestamptz `json:"scored_at"`
 	ScoringVersion        pgtype.Int4        `json:"scoring_version"`
 	SkillsLoadedNames     []string           `json:"skills_loaded_names"`
+	SkillsInjectedNames   []string           `json:"skills_injected_names"`
+	McpServersAttached    []string           `json:"mcp_servers_attached"`
+	L5Tokens              pgtype.Int8        `json:"l5_tokens"`
+}
+
+type MmxRunScoreFailure struct {
+	TaskID       pgtype.UUID        `json:"task_id"`
+	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
+	IssueID      pgtype.UUID        `json:"issue_id"`
+	Attempts     int32              `json:"attempts"`
+	LastError    string             `json:"last_error"`
+	LastFailedAt pgtype.Timestamptz `json:"last_failed_at"`
 }
 
 type MmxTaskIntake struct {
