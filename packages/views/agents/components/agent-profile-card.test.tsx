@@ -111,7 +111,8 @@ vi.mock("@multica/core/agents", async () => {
   };
 });
 
-import { AgentProfileCard, type AgentRunStamp } from "./agent-profile-card";
+import { AgentProfileCard } from "./agent-profile-card";
+import type { AgentRunStamp } from "./mmx/agent-role-meta";
 
 function makeAgent(overrides: Record<string, unknown> = {}) {
   return {

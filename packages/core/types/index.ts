@@ -160,7 +160,7 @@ export type {
   SessionPolicy,
 } from "./agent";
 export { RUNTIME_PROFILE_PROTOCOL_FAMILIES, RUNTIME_PROFILE_RUNTIME_TYPES, DEFAULT_SESSION_POLICY } from "./agent";
-export type { Workspace, WorkspaceRepo, WorkspaceMcpServer, ModelTier, ModelTierInput, ModelTierMember, ModelTierMemberInput, TierRole, RoleCompositionPreview, RolePreviewSkill, AgentRoleRoute, AgentRoleRouteTier, AgentRoleRouteMember, AgentPreset, Member, MemberRole, User, MemberWithUser, Invitation, ShareLink, ShareLinkInfo } from "./workspace";
+export type { Workspace, WorkspaceRepo, WorkspaceMcpServer, ModelTier, ModelTierInput, ModelTierMember, ModelTierMemberInput, TierRole, RoleCompositionPreview, RolePreviewSkill, AgentPreset, Member, MemberRole, User, MemberWithUser, Invitation, ShareLink, ShareLinkInfo } from "./workspace";
 export type {
   AccountDeletionWorkspace,
   AccountDeletionBlockerKind,

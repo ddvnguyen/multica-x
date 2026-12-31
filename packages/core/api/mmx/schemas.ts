@@ -5,11 +5,11 @@ import type {
   PlanSectionVersion,
 } from "../../issues/ask-plan";
 import type {
-  AgentRoleRoute,
   ModelTier,
   ModelTierMember,
   RoleCompositionPreview,
 } from "../../types";
+import type { AgentRoleRoute } from "./role-route-types";
 import type { CloudRuntimeNode } from "../../runtimes/cloud-runtime";
 
 // Inline field bundles spliced into upstream schemas in `../schemas.ts` so

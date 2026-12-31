@@ -2,7 +2,8 @@
 
 import { useQuery, queryOptions } from "@tanstack/react-query";
 import { api } from "../api";
-import type { Agent, AgentRoleRoute, RoleCompositionPreview } from "../types";
+import type { Agent, RoleCompositionPreview } from "../types";
+import type { AgentRoleRoute } from "../api/mmx/role-route-types";
 import { workspaceKeys } from "../workspace/queries";
 
 /**

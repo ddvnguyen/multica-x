@@ -1,18 +1,9 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import {
-  isRoleAgent,
-  useAgentPresenceDetail,
-  useAgentRoleRoute,
-  useAgentRoleTypeEnabled,
-} from "@multica/core/agents";
+import { useAgentPresenceDetail } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
-import {
-  deriveRuntimeHealth,
-  runtimeDisplayLabel,
-  type RuntimeHealth,
-} from "@multica/core/runtimes";
+import type { RuntimeHealth } from "@multica/core/runtimes";
 import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
@@ -28,20 +19,7 @@ import { HealthIcon } from "../../runtimes/components/shared";
 import { availabilityConfig } from "../presence";
 import { VisibilityBadge } from "./visibility-badge";
 import { useT } from "../../i18n";
-
-/**
- * Run-context stamp passed into the agent tooltip by surfaces that know which
- * task/run the avatar belongs to (M-1284). Role agents have no static
- * runtime/model of their own — both come from the tier at enqueue time — so
- * this is what makes the tooltip show the real tier, runtime and model.
- */
-export interface AgentRunStamp {
-  tierId?: string | null;
-  tierName?: string | null;
-  modelOverride?: string | null;
-  runtimeId?: string | null;
-  runtimeName?: string | null;
-}
+import { useAgentRoleMeta, type AgentRunStamp } from "./mmx/agent-role-meta";
 
 interface AgentProfileCardProps {
   agentId: string;
@@ -62,18 +40,15 @@ export function AgentProfileCard({ agentId, runStamp }: AgentProfileCardProps) {
   });
 
   const agent = agents.find((a) => a.id === agentId);
-  const roleTypeEnabled = useAgentRoleTypeEnabled(wsId);
-  const isRole = isRoleAgent(agent);
-  // With no run context (or an incomplete one), the Role's route snapshot
-  // answers "which tier / runtime / model would it run on?".
-  const stampComplete = !!(
-    runStamp?.tierName &&
-    (runStamp?.runtimeId || runStamp?.runtimeName) &&
-    runStamp?.modelOverride
-  );
-  const needRoleRoute =
-    canOpenProfile && roleTypeEnabled && isRole && !stampComplete;
-  const { data: roleRoute } = useAgentRoleRoute(agentId, needRoleRoute);
+  const roleMeta = useAgentRoleMeta({
+    agent,
+    runStamp,
+    runtimes,
+    canOpenProfile,
+    wsId,
+    unknownRuntimeLabel: t(($) => $.profile_card.unknown_runtime),
+    cloudRuntimeLabel: t(($) => $.row.fallback_runtime_cloud),
+  });
 
   if (agentsLoading && !agent) {
     return (
@@ -96,9 +71,6 @@ export function AgentProfileCard({ agentId, runStamp }: AgentProfileCardProps) {
   const owner = agent.owner_id
     ? members.find((m) => m.user_id === agent.owner_id) ?? null
     : null;
-  const runtime = canOpenProfile
-    ? (runtimes.find((r) => r.id === agent.runtime_id) ?? null)
-    : null;
   const isArchived = !!agent.archived_at;
   const initials = agent.name
     .split(" ")
@@ -106,71 +78,6 @@ export function AgentProfileCard({ agentId, runStamp }: AgentProfileCardProps) {
     .join("")
     .toUpperCase()
     .slice(0, 2);
-
-  // Tier / runtime / model resolution (M-1284). A Role agent has no static
-  // runtime_id or model; both come from the tier at enqueue time. Prefer the
-  // run stamp, then the role-route snapshot, then the static agent fields.
-  const routeTiers = roleRoute?.tiers ?? [];
-  const routeTier =
-    (runStamp?.tierId
-      ? routeTiers.find((tier) => tier.tier_id === runStamp.tierId)
-      : undefined) ??
-    routeTiers.find((tier) => tier.enabled) ??
-    routeTiers[0];
-  let tierLabel = "";
-  let runtimeLabel: string;
-  let runtimeHealth: RuntimeHealth;
-  let modelValue = agent.model;
-  if (isRole) {
-    tierLabel = runStamp?.tierName?.trim() || routeTier?.name || "";
-    const member =
-      routeTier?.members.find((m) => m.runtime_status === "online" && m.runtime_id) ??
-      routeTier?.members.find((m) => m.runtime_id);
-    const stampRuntimeName = runStamp?.runtimeName?.trim() || "";
-    const effectiveRuntimeId =
-      runStamp?.runtimeId || member?.runtime_id || agent.runtime_id;
-    const runtimeRow = canOpenProfile
-      ? (runtimes.find((r) => r.id === effectiveRuntimeId) ?? null)
-      : null;
-    if (stampRuntimeName) {
-      runtimeLabel = stampRuntimeName;
-      runtimeHealth = runtimeRow
-        ? deriveRuntimeHealth(runtimeRow, Date.now())
-        : "online";
-    } else if (runtimeRow) {
-      runtimeLabel = runtimeDisplayLabel(runtimeRow);
-      runtimeHealth = deriveRuntimeHealth(runtimeRow, Date.now());
-    } else if (member?.runtime_name) {
-      runtimeLabel = member.runtime_name;
-      runtimeHealth =
-        member.runtime_status === "online"
-          ? "online"
-          : member.runtime_status === "unstable"
-            ? "recently_lost"
-            : "offline";
-    } else {
-      runtimeLabel = t(($) => $.profile_card.unknown_runtime);
-      runtimeHealth = "offline";
-    }
-    const modelOverride = runStamp?.modelOverride?.trim() || "";
-    modelValue = modelOverride || routeTier?.model?.trim() || "";
-  } else {
-    const isCloud = agent.runtime_mode === "cloud";
-    runtimeHealth = isCloud
-      ? "online"
-      : runtime
-        ? deriveRuntimeHealth(runtime, Date.now())
-        : agent.runtime_availability === "online"
-          ? "online"
-          : agent.runtime_availability === "unstable"
-            ? "recently_lost"
-            : "offline";
-    runtimeLabel = runtime
-      ? runtimeDisplayLabel(runtime)
-      : isCloud
-        ? t(($) => $.row.fallback_runtime_cloud)
-        : t(($) => $.profile_card.unknown_runtime);
-  }
 
   return (
     // `group` enables the hover-only Detail link on the top-right —
@@ -228,11 +135,11 @@ export function AgentProfileCard({ agentId, runStamp }: AgentProfileCardProps) {
           are surfaced here so a quick hover answers "which model is this
           agent running?" without opening the detail page. */}
       <div className="flex flex-col gap-1.5 text-caption">
-        {tierLabel && (
-          <MetaRow label={t(($) => $.profile_card.tier_label)} value={tierLabel} />
+        {roleMeta.tierLabel && (
+          <MetaRow label={t(($) => $.profile_card.tier_label)} value={roleMeta.tierLabel} />
         )}
-        <RuntimeRow label={runtimeLabel} health={runtimeHealth} />
-        <ModelRow model={modelValue} thinkingLevel={agent.thinking_level} />
+        <RuntimeRow label={roleMeta.runtimeLabel} health={roleMeta.runtimeHealth} />
+        <ModelRow model={roleMeta.modelValue} thinkingLevel={agent.thinking_level} />
         {agent.skills.length > 0 && (
           <SkillsRow skills={agent.skills.map((s) => s.name)} />
         )}

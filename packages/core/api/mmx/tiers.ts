@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type {
   AgentPreset,
-  AgentRoleRoute,
   ModelTier,
   ModelTierInput,
   ModelTierMember,
@@ -10,6 +9,7 @@ import type {
   TierRole,
 } from "../../types";
 import { parseWithFallback } from "../schema";
+import type { AgentRoleRoute } from "./role-route-types";
 import {
   AgentPresetListSchema,
   AgentPresetSchema,

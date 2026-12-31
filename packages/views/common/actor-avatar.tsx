@@ -13,10 +13,8 @@ import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { useAgentPresenceDetail } from "@multica/core/agents";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
-import {
-  AgentProfileCard,
-  type AgentRunStamp,
-} from "../agents/components/agent-profile-card";
+import { AgentProfileCard } from "../agents/components/agent-profile-card";
+import type { AgentRunStamp } from "../agents/components/mmx/agent-role-meta";
 import { AgentLivePeekCard } from "../agents/components/agent-live-peek-card";
 import { MemberProfileCard } from "../members/member-profile-card";
 import { SquadProfileCard } from "../squads/components/squad-profile-card";
