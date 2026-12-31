@@ -877,7 +877,7 @@ func routeDifficulty(ctx context.Context, database db.DBTX, issue db.Issue) (imp
 		SELECT id::text, lower(name), type, config FROM issue_property
 		 WHERE workspace_id = $1::uuid AND archived_at IS NULL AND type IN ('number', 'select')
 		   AND lower(name) IN ('important_level', 'complexity')
-		 ORDER BY id ASC`)
+		 ORDER BY id ASC`, issue.WorkspaceID)
 	if err != nil {
 		return nil, nil, false
 	}

@@ -2248,6 +2248,16 @@ type MmxOrchestratorWakeState struct {
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
 
+type MmxRetroEvent struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	Kind        string             `json:"kind"`
+	Delta       int32              `json:"delta"`
+	SourceKey   string             `json:"source_key"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
 type MmxRunScore struct {
 	ID                    pgtype.UUID        `json:"id"`
 	TaskID                pgtype.UUID        `json:"task_id"`
@@ -2318,19 +2328,26 @@ type MmxRunScore struct {
 	SkillsLoadedNames     []string           `json:"skills_loaded_names"`
 }
 
+type MmxRunScoreFailure struct {
+	TaskID    pgtype.UUID        `json:"task_id"`
+	Attempts  int32              `json:"attempts"`
+	LastError string             `json:"last_error"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
 type MmxTaskIntake struct {
 	ID                  pgtype.UUID        `json:"id"`
 	IssueID             pgtype.UUID        `json:"issue_id"`
-	ComplexityTier      string             `json:"complexity_tier"`
-	ComplexityScore     float64            `json:"complexity_score"`
+	ComplexityTier      pgtype.Text        `json:"complexity_tier"`
+	ComplexityScore     pgtype.Float8      `json:"complexity_score"`
 	ScopeRepos          []string           `json:"scope_repos"`
 	ScopeLayer          string             `json:"scope_layer"`
-	ScopeAcCount        int32              `json:"scope_ac_count"`
-	ScopeEstFiles       int32              `json:"scope_est_files"`
-	ExpectedWorktimeMin float64            `json:"expected_worktime_min"`
+	ScopeAcCount        pgtype.Int4        `json:"scope_ac_count"`
+	ScopeEstFiles       pgtype.Int4        `json:"scope_est_files"`
+	ExpectedWorktimeMin pgtype.Float8      `json:"expected_worktime_min"`
 	ExpectedEffTokens   pgtype.Int8        `json:"expected_eff_tokens"`
-	ExpectedTurns       int32              `json:"expected_turns"`
-	ExpectedHandoffs    int32              `json:"expected_handoffs"`
+	ExpectedTurns       pgtype.Int4        `json:"expected_turns"`
+	ExpectedHandoffs    pgtype.Int4        `json:"expected_handoffs"`
 	LockedAt            pgtype.Timestamptz `json:"locked_at"`
 	Source              string             `json:"source"`
 	CreatedAt           pgtype.Timestamptz `json:"created_at"`
