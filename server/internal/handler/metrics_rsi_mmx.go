@@ -241,9 +241,9 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		ModelAdjScore     pgtype.Int4
 		HarnessLift       pgtype.Int4
 		RetroAdjustment   pgtype.Int4
-		WorktimeRatio     float64
-		CostPerComplexity float64
-		TurnsRatio        float64
+		WorktimeRatio     pgtype.Float8
+		CostPerComplexity pgtype.Float8
+		TurnsRatio        pgtype.Float8
 		IdentityScore     pgtype.Int4
 		CiFirstPass       pgtype.Bool
 		McpServersUsed    []string
@@ -252,7 +252,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		SkillsLoaded      int32
 		InitContextTokens int64
 		EffectiveTokens   int64
-		DigestBypassOk    bool
+		DigestBypassOk    pgtype.Bool
 	}
 	var runs []runRow
 	q := `SELECT r.id, r.task_id, r.issue_id, r.agent_role, r.model_id, r.model_quality,
@@ -281,8 +281,8 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		var rawScore, modelAdjScore, harnessLift pgtype.Int4
 		var identityScore pgtype.Int4
 		var ciFirstPass pgtype.Bool
-		var mcp any
-		var skills any
+		var mcp []string
+		var skills []string
 		var skillsInjected, skillsLoaded pgtype.Int4
 		var initCtx, effTokens pgtype.Int8
 		var worktime, cost, turns pgtype.Float8
@@ -316,27 +316,13 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		rr.RawScore = rawScore
 		rr.ModelAdjScore = modelAdjScore
 		rr.HarnessLift = harnessLift
-		if worktime.Valid {
-			rr.WorktimeRatio = worktime.Float64
-		}
-		if cost.Valid {
-			rr.CostPerComplexity = cost.Float64
-		}
-		if turns.Valid {
-			rr.TurnsRatio = turns.Float64
-		}
+		rr.WorktimeRatio = worktime
+		rr.CostPerComplexity = cost
+		rr.TurnsRatio = turns
 		rr.IdentityScore = identityScore
 		rr.CiFirstPass = ciFirstPass
-		if mcp != nil {
-			if v, ok := mcp.([]string); ok {
-				rr.McpServersUsed = v
-			}
-		}
-		if skills != nil {
-			if v, ok := skills.([]string); ok {
-				rr.SkillsLoadedNames = v
-			}
-		}
+		rr.McpServersUsed = mcp
+		rr.SkillsLoadedNames = skills
 		if skillsInjected.Valid {
 			rr.SkillsInjected = skillsInjected.Int32
 		}
@@ -349,9 +335,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		if effTokens.Valid {
 			rr.EffectiveTokens = effTokens.Int64
 		}
-		if digest.Valid {
-			rr.DigestBypassOk = digest.Bool
-		}
+		rr.DigestBypassOk = digest
 		runs = append(runs, rr)
 	}
 	if err := rrows.Err(); err != nil {
@@ -430,8 +414,6 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		TotalRuns, InfraFailures, AgentRuns, AgentFailures, FastPathRuns                                                          int64
 		RawScore, ModelAdjScore, Lift, AdjustedScore, WorktimeRatio, CostPerComplexity, TurnsRatio, IdentityScore, FirstPassClean metric
 	}
-	cellKey := struct{ Tier, Role, Bucket string }{}
-	_ = cellKey
 	type ckey struct{ Tier, Role, Bucket string }
 	cells := map[ckey]*cellAgg{}
 	getCell := func(k ckey) *cellAgg {
@@ -441,8 +423,8 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		return cells[k]
 	}
 	// skills/mcp per role
-	skillsByRole := map[string]map[string]*struct{ Injected, Loaded int64 }{}
-	mcpByRole := map[string]map[string]*struct{ Attached, Used int64 }{}
+	skillsByRole := map[string]map[string]*struct{ Loaded int64 }{}
+	mcpByRole := map[string]map[string]*struct{ Used int64 }{}
 	contextCells := map[string]*struct {
 		ModelID, Role, InitBucket, L5Bucket string
 		Lift                                metric
@@ -526,38 +508,44 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			}
 			addMetric(&ca.AdjustedScore, int(adj))
 		}
-		addMetric(&ca.WorktimeRatio, rr.WorktimeRatio)
-		addMetric(&ca.CostPerComplexity, rr.CostPerComplexity)
-		addMetric(&ca.TurnsRatio, rr.TurnsRatio)
+		if rr.WorktimeRatio.Valid {
+			addMetric(&ca.WorktimeRatio, rr.WorktimeRatio.Float64)
+		}
+		if rr.CostPerComplexity.Valid {
+			addMetric(&ca.CostPerComplexity, rr.CostPerComplexity.Float64)
+		}
+		if rr.TurnsRatio.Valid {
+			addMetric(&ca.TurnsRatio, rr.TurnsRatio.Float64)
+		}
 		if rr.IdentityScore.Valid {
 			addMetric(&ca.IdentityScore, int(rr.IdentityScore.Int32))
 		}
 		if rr.CiFirstPass.Valid {
 			addMetric(&ca.FirstPassClean, rr.CiFirstPass.Bool)
 		}
-		addMetric(&digest, rr.DigestBypassOk)
+		if rr.DigestBypassOk.Valid {
+			addMetric(&digest, rr.DigestBypassOk.Bool)
+		}
 
 		// skills by role
 		if skillsByRole[role] == nil {
-			skillsByRole[role] = map[string]*struct{ Injected, Loaded int64 }{}
+			skillsByRole[role] = map[string]*struct{ Loaded int64 }{}
 		}
 		for _, name := range rr.SkillsLoadedNames {
 			if skillsByRole[role][name] == nil {
-				skillsByRole[role][name] = &struct{ Injected, Loaded int64 }{}
+				skillsByRole[role][name] = &struct{ Loaded int64 }{}
 			}
 			skillsByRole[role][name].Loaded++
-			skillsByRole[role][name].Injected++
 		}
 		// mcp by role
 		if mcpByRole[role] == nil {
-			mcpByRole[role] = map[string]*struct{ Attached, Used int64 }{}
+			mcpByRole[role] = map[string]*struct{ Used int64 }{}
 		}
 		for _, name := range rr.McpServersUsed {
 			if mcpByRole[role][name] == nil {
-				mcpByRole[role][name] = &struct{ Attached, Used int64 }{}
+				mcpByRole[role][name] = &struct{ Used int64 }{}
 			}
 			mcpByRole[role][name].Used++
-			mcpByRole[role][name].Attached++
 		}
 		// context cells
 		ck := rr.ModelID + "|" + role + "|" + initBucket(rr.InitContextTokens) + "|" + l5Bucket(rr.EffectiveTokens)
@@ -624,12 +612,6 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		bottomRuns = bottomRuns[:3]
 	}
 
-	// prune_set top entries
-	pruneSet := make([]string, 0, len(bottomRuns))
-	for _, b := range bottomRuns {
-		pruneSet = append(pruneSet, b["task_id"].(string))
-	}
-
 	// active WIP by role: currently queued/dispatched/running tasks, scoped to
 	// non-hidden projects. Best-effort; an empty map when the query fails.
 	activeWipByRole := map[string]any{}
@@ -642,19 +624,29 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		  AND q.status IN ('queued', 'dispatched', 'running')
 		  AND ($2::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY($2::uuid[])))
 		GROUP BY 1`, wsID, hidden.Param())
-	if awErr == nil {
+	if awErr != nil {
+		slog.Error("active wip query failed", "err", awErr)
+	} else {
 		defer awRows.Close()
 		for awRows.Next() {
 			var role string
 			var n int64
-			if err := awRows.Scan(&role, &n); err == nil {
-				activeWipByRole[role] = n
+			if err := awRows.Scan(&role, &n); err != nil {
+				slog.Error("active wip scan failed", "err", err)
+				continue
 			}
+			activeWipByRole[role] = n
+		}
+		if err := awRows.Err(); err != nil {
+			slog.Error("active wip rows failed", "err", err)
 		}
 	}
+	// Identity tags have no server-side source in this slice, so they are
+	// reported as not-checked (never passing by default) rather than
+	// invented counts.
 	violations := map[string]any{
-		"role_drift":          map[string]any{"count": int64(0), "checked": true},
-		"unnecessary_handoff": map[string]any{"count": int64(0), "checked": true},
+		"role_drift":          map[string]any{"count": int64(0), "checked": false},
+		"unnecessary_handoff": map[string]any{"count": int64(0), "checked": false},
 	}
 
 	untilOut := any(nil)
@@ -668,11 +660,11 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		for k, ca := range cells {
 			cellList = append(cellList, map[string]any{
 				"complexity_tier": k.Tier, "agent_role": k.Role, "quality_bucket": k.Bucket,
-				"total_runs": ca.TotalRuns, "runs": ca.TotalRuns,
+				"total_runs":     ca.TotalRuns,
 				"infra_failures": ca.InfraFailures,
 				"agent_runs":     ca.AgentRuns, "agent_failures": ca.AgentFailures,
-				"fast_path_runs": ca.FastPathRuns, "fast_path": ca.FastPathRuns,
-				"raw_score": ca.RawScore, "model_adj_score": ca.ModelAdjScore, "lift": ca.Lift, "harness_lift": ca.Lift,
+				"fast_path_runs": ca.FastPathRuns,
+				"raw_score":      ca.RawScore, "model_adj_score": ca.ModelAdjScore, "lift": ca.Lift,
 				"adjusted_score": ca.AdjustedScore, "worktime_ratio": ca.WorktimeRatio,
 				"cost_per_complexity": ca.CostPerComplexity, "turns_ratio": ca.TurnsRatio,
 				"identity_score": ca.IdentityScore, "first_pass_clean": ca.FirstPassClean,
@@ -684,21 +676,25 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		for role, m := range skillsByRole {
 			arr := []map[string]any{}
 			for name, v := range m {
-				arr = append(arr, map[string]any{"name": name, "injected_runs": v.Injected, "loaded_runs": v.Loaded})
+				arr = append(arr, map[string]any{"name": name, "loaded_runs": v.Loaded})
 			}
+			sort.Slice(arr, func(i, j int) bool { return arr[i]["name"].(string) < arr[j]["name"].(string) })
 			skillsOut[role] = arr
 			skillsList = append(skillsList, map[string]any{"role": role, "skills": arr})
 		}
+		sort.Slice(skillsList, func(i, j int) bool { return skillsList[i]["role"].(string) < skillsList[j]["role"].(string) })
 		mcpOut := map[string]any{}
 		mcpList := []map[string]any{}
 		for role, m := range mcpByRole {
 			arr := []map[string]any{}
 			for name, v := range m {
-				arr = append(arr, map[string]any{"name": name, "attached_runs": v.Attached, "used_runs": v.Used})
+				arr = append(arr, map[string]any{"name": name, "used_runs": v.Used})
 			}
+			sort.Slice(arr, func(i, j int) bool { return arr[i]["name"].(string) < arr[j]["name"].(string) })
 			mcpOut[role] = arr
 			mcpList = append(mcpList, map[string]any{"role": role, "mcp_servers": arr})
 		}
+		sort.Slice(mcpList, func(i, j int) bool { return mcpList[i]["role"].(string) < mcpList[j]["role"].(string) })
 		// context cells
 		ctxList := []map[string]any{}
 		for _, c := range contextCells {
@@ -708,6 +704,27 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 				"lift": c.Lift,
 			})
 		}
+		sort.Slice(ctxList, func(i, j int) bool {
+			if ctxList[i]["model_id"].(string) != ctxList[j]["model_id"].(string) {
+				return ctxList[i]["model_id"].(string) < ctxList[j]["model_id"].(string)
+			}
+			if ctxList[i]["agent_role"].(string) != ctxList[j]["agent_role"].(string) {
+				return ctxList[i]["agent_role"].(string) < ctxList[j]["agent_role"].(string)
+			}
+			if ctxList[i]["init_context_bucket"].(string) != ctxList[j]["init_context_bucket"].(string) {
+				return ctxList[i]["init_context_bucket"].(string) < ctxList[j]["init_context_bucket"].(string)
+			}
+			return ctxList[i]["l5_tokens_bucket"].(string) < ctxList[j]["l5_tokens_bucket"].(string)
+		})
+		sort.Slice(cellList, func(i, j int) bool {
+			if cellList[i]["complexity_tier"].(string) != cellList[j]["complexity_tier"].(string) {
+				return cellList[i]["complexity_tier"].(string) < cellList[j]["complexity_tier"].(string)
+			}
+			if cellList[i]["agent_role"].(string) != cellList[j]["agent_role"].(string) {
+				return cellList[i]["agent_role"].(string) < cellList[j]["agent_role"].(string)
+			}
+			return cellList[i]["quality_bucket"].(string) < cellList[j]["quality_bucket"].(string)
+		})
 		// digest bypass rate
 		digestRate := 0.0
 		if digest.N > 0 {
@@ -803,6 +820,10 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 	if agentRunsTotal > 0 {
 		agentRate = float64(agentFailures) / float64(agentRunsTotal)
 	}
+	digestRate := 0.0
+	if digest.N > 0 {
+		digestRate = float64(digest.Sum) / float64(digest.N)
+	}
 	out := map[string]any{
 		"total_runs":         total.TotalRuns,
 		"infra_failures":     total.InfraFailures,
@@ -814,12 +835,12 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		"by_quality":         byQualityOut,
 		"by_role":            byRoleOut,
 		"roles_omitted":      roleOmitted,
-		"prune_set":          pruneSet,
 		"violations":         violations,
 		"l0_infra_fail_rate": infraRate,
 		"l0_agent_fail_rate": agentRate,
+		"digest_bypass_rate": digestRate,
+		"active_wip_by_role": activeWipByRole,
 		"bottom_runs":        bottomRuns,
-		"bottom_3_runs":      bottomRuns,
 		"since":              since.Format(time.RFC3339),
 		"until":              untilOut,
 	}
