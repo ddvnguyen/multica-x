@@ -206,50 +206,6 @@ func (q *Queries) GetSquadInWorkspace(ctx context.Context, arg GetSquadInWorkspa
 	return i, err
 }
 
-const getSquadsInWorkspaceByIDs = `-- name: GetSquadsInWorkspaceByIDs :many
-SELECT id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode FROM squad
-WHERE id = ANY($1::uuid[]) AND workspace_id = $2
-`
-
-type GetSquadsInWorkspaceByIDsParams struct {
-	Ids         []pgtype.UUID `json:"ids"`
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-}
-
-func (q *Queries) GetSquadsInWorkspaceByIDs(ctx context.Context, arg GetSquadsInWorkspaceByIDsParams) ([]Squad, error) {
-	rows, err := q.db.Query(ctx, getSquadsInWorkspaceByIDs, arg.Ids, arg.WorkspaceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Squad{}
-	for rows.Next() {
-		var i Squad
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.Name,
-			&i.Description,
-			&i.LeaderID,
-			&i.CreatorID,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.ArchivedAt,
-			&i.ArchivedBy,
-			&i.AvatarUrl,
-			&i.Instructions,
-			&i.HandoffMode,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const isSquadMember = `-- name: IsSquadMember :one
 SELECT EXISTS(
     SELECT 1 FROM squad_member
