@@ -1348,7 +1348,18 @@ export function AgentTranscriptDialog({
         <header className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
           <div className="flex min-w-0 shrink-0 items-center gap-2">
             {task.agent_id ? (
-              <ActorAvatar actorType="agent" actorId={task.agent_id} size="sm" enableHoverCard />
+              <ActorAvatar
+                actorType="agent"
+                actorId={task.agent_id}
+                size="sm"
+                enableHoverCard
+                runStamp={{
+                  tierId: task.tier_id,
+                  tierName: task.tier_name,
+                  modelOverride: task.model_override,
+                  runtimeId: task.runtime_id,
+                }}
+              />
             ) : (
               <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-info/10 text-info">
                 <Bot className="h-3 w-3" />

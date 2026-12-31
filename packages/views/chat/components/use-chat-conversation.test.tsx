@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   listChatMessagesPage: vi.fn(),
   getPendingChatTask: vi.fn(),
   listChatSessionWakeups: vi.fn(),
+  listTierRoles: vi.fn(),
   toastError: vi.fn(),
   toastInfo: vi.fn(),
 }));
@@ -58,6 +59,7 @@ vi.mock("@multica/core/api", async (importOriginal) => {
       listChatMessagesPage: (...args: unknown[]) => mocks.listChatMessagesPage(...args),
       getPendingChatTask: (...args: unknown[]) => mocks.getPendingChatTask(...args),
       listChatSessionWakeups: (...args: unknown[]) => mocks.listChatSessionWakeups(...args),
+      listTierRoles: (...args: unknown[]) => mocks.listTierRoles(...args),
     },
   };
 });
@@ -243,6 +245,54 @@ describe("useChatConversation shared engine", () => {
     mocks.listChatMessagesPage.mockResolvedValue({ messages: [], limit: 50, has_more: false });
     mocks.getPendingChatTask.mockResolvedValue(null);
     mocks.listChatSessionWakeups.mockResolvedValue([]);
+    mocks.listTierRoles.mockResolvedValue({ roles: [], agentRoleType: true });
+  });
+
+  // M-1284: a Role agent has no runtime_id of its own — its tier resolver
+  // stamps runtime + model per task. The chat send gate must pass `wsId` into
+  // useAgentRoleTypeEnabled so an unbound Role is runnable when the workspace
+  // flag is on. Uses the real useAgentRoleTypeEnabled hook (only the API probe
+  // is mocked) so dropping the wsId argument fails this test.
+  it("allows an unbound Role agent to send when the workspace role flag is on", async () => {
+    const qc = makeQueryClient();
+    const roleAgent = {
+      id: "agent-role",
+      workspace_id: "ws-1",
+      name: "Engineer",
+      subtype: "role",
+      runtime_id: null,
+      runtime_bound: false,
+      owner_id: "user-1",
+      permission_mode: "private",
+      archived_at: null,
+      skills: [],
+    } as unknown as Agent;
+    mocks.sendChatMessage.mockResolvedValue({
+      message_id: "msg-role",
+      task_id: TASK_UUID,
+      created_at: "2026-12-21T00:00:00Z",
+      supports_queue: false,
+    });
+
+    const { result } = renderConversation(qc, {
+      sessionId: SESSION_ID,
+      agent: roleAgent,
+    });
+
+    await waitFor(() => expect(result.current.canSend).toBe(true));
+    expect(result.current.statusBannerKind).toBeNull();
+
+    let accepted = false;
+    await act(async () => {
+      accepted = await result.current.handleSend("run as role");
+    });
+    expect(accepted).toBe(true);
+    expect(mocks.sendChatMessage).toHaveBeenCalledWith(
+      SESSION_ID,
+      "run as role",
+      undefined,
+      { workspace: { workspaceId: "ws-1" } },
+    );
   });
 
   it("gates revoked invoke permissions up front and clears slash skills", async () => {

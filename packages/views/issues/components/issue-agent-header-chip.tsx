@@ -36,6 +36,7 @@ import { compareActiveIssueTasks } from "./active-task-order";
 import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
 import { useStatusLabel } from "./task-run-labels";
 import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
+import { TierBadge } from "./tier-badge";
 
 // Per-issue live agent status pill in the issue detail header.
 //
@@ -498,6 +499,16 @@ function SingleRunPanel({
             <span className="truncate text-label font-medium text-foreground">
               {agentName}
             </span>
+            <TierBadge
+              tierId={task.tier_id}
+              tierName={task.tier_name}
+              modelOverride={task.model_override}
+              runtimeId={task.runtime_id}
+              explicit={task.tier_explicit}
+              parked={task.tier_parked}
+              fallback={task.tier_quality_fallback}
+              unverified={task.tier_quality_unverified}
+            />
             {squadName && (
               <span className="shrink-0 text-micro text-muted-foreground">
                 · {squadName}

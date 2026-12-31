@@ -1,14 +1,9 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import type { Agent, AgentRuntime } from "@multica/core/types";
 import { useAgentPresenceDetail } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
-import {
-  deriveRuntimeHealth,
-  runtimeDisplayLabel,
-  type RuntimeHealth,
-} from "@multica/core/runtimes";
+import type { RuntimeHealth } from "@multica/core/runtimes";
 import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
@@ -24,12 +19,14 @@ import { HealthIcon } from "../../runtimes/components/shared";
 import { availabilityConfig } from "../presence";
 import { VisibilityBadge } from "./visibility-badge";
 import { useT } from "../../i18n";
+import { useAgentRoleMeta, type AgentRunStamp } from "./mmx/agent-role-meta";
 
 interface AgentProfileCardProps {
   agentId: string;
+  runStamp?: AgentRunStamp;
 }
 
-export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
+export function AgentProfileCard({ agentId, runStamp }: AgentProfileCardProps) {
   const { t } = useT("agents");
   const wsId = useWorkspaceId();
   const { role } = useCurrentMember(wsId);
@@ -43,6 +40,15 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
   });
 
   const agent = agents.find((a) => a.id === agentId);
+  const roleMeta = useAgentRoleMeta({
+    agent,
+    runStamp,
+    runtimes,
+    canOpenProfile,
+    wsId,
+    unknownRuntimeLabel: t(($) => $.profile_card.unknown_runtime),
+    cloudRuntimeLabel: t(($) => $.row.fallback_runtime_cloud),
+  });
 
   if (agentsLoading && !agent) {
     return (
@@ -64,9 +70,6 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
 
   const owner = agent.owner_id
     ? members.find((m) => m.user_id === agent.owner_id) ?? null
-    : null;
-  const runtime = canOpenProfile
-    ? (runtimes.find((r) => r.id === agent.runtime_id) ?? null)
     : null;
   const isArchived = !!agent.archived_at;
   const initials = agent.name
@@ -132,8 +135,11 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
           are surfaced here so a quick hover answers "which model is this
           agent running?" without opening the detail page. */}
       <div className="flex flex-col gap-1.5 text-caption">
-        <RuntimeRow agent={agent} runtime={runtime} />
-        <ModelRow model={agent.model} thinkingLevel={agent.thinking_level} />
+        {roleMeta.tierLabel && (
+          <MetaRow label={t(($) => $.profile_card.tier_label)} value={roleMeta.tierLabel} />
+        )}
+        <RuntimeRow label={roleMeta.runtimeLabel} health={roleMeta.runtimeHealth} />
+        <ModelRow model={roleMeta.modelValue} thinkingLevel={agent.thinking_level} />
         {agent.skills.length > 0 && (
           <SkillsRow skills={agent.skills.map((s) => s.name)} />
         )}
@@ -191,28 +197,13 @@ function AgentAvailabilityLine({
 // runtime health), and seeing the same wifi icon next to the runtime
 // name confirms WHICH runtime is the one currently in the dot's state.
 function RuntimeRow({
-  agent,
-  runtime,
+  label,
+  health,
 }: {
-  agent: Agent;
-  runtime: AgentRuntime | null;
+  label: string;
+  health: RuntimeHealth;
 }) {
   const { t } = useT("agents");
-  const isCloud = agent.runtime_mode === "cloud";
-  const health: RuntimeHealth = isCloud
-    ? "online"
-    : runtime
-      ? deriveRuntimeHealth(runtime, Date.now())
-      : agent.runtime_availability === "online"
-        ? "online"
-        : agent.runtime_availability === "unstable"
-          ? "recently_lost"
-          : "offline";
-  const label = runtime
-    ? runtimeDisplayLabel(runtime)
-    : isCloud
-      ? t(($) => $.row.fallback_runtime_cloud)
-      : t(($) => $.profile_card.unknown_runtime);
   return (
     <div className="flex items-center gap-1.5">
       <span className="w-12 shrink-0 text-muted-foreground">{t(($) => $.profile_card.runtime_label)}</span>

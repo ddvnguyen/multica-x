@@ -479,7 +479,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       ? memberRoleOverride
       : members.find((m) => m.user_id === user?.id)?.role;
 
-  const roleTypeEnabled = useAgentRoleTypeEnabled();
+  const roleTypeEnabled = useAgentRoleTypeEnabled(wsId);
   const isAgentArchived = Boolean(agent?.archived_at);
   const isAgentRuntimeBound = Boolean(agent && isAgentRunnable(agent, roleTypeEnabled));
   const isAgentAccessRevoked = Boolean(

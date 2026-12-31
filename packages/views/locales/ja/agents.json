@@ -676,6 +676,7 @@
     "skills_label": "スキル",
     "owner_label": "オーナー",
     "unknown_runtime": "不明なランタイム",
+    "tier_label": "ティア",
     "model_label": "モデル",
     "model_unset": "ランタイム既定"
   },
