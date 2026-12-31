@@ -184,7 +184,7 @@ function AssigneePickerImpl({
       searchPlaceholder={t(($) => $.pickers.assignee.search_placeholder)}
       onSearchChange={setFilter}
       triggerRender={triggerRender}
-      triggerClassName={`${PICKER_TRIGGER_CLASS} min-w-0 max-w-full`}
+      triggerClassName={`${PICKER_TRIGGER_CLASS} w-full min-w-0 max-w-full`}
       tooltip={tooltip}
       trigger={
         customTrigger ? customTrigger : assigneeType && assigneeId ? (
@@ -198,6 +198,7 @@ function AssigneePickerImpl({
             tierName={tierName}
             modelOverride={modelOverride}
             runtimeId={runtimeId}
+            collapsible={!triggerRender}
           />
         ) : (
           <span className="text-muted-foreground">{t(($) => $.pickers.assignee.trigger_unassigned)}</span>

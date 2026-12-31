@@ -239,9 +239,8 @@ describe("AssigneePicker inline tier tag", () => {
     expect(screen.queryByTestId("assignee-tier-tag")).toBeNull();
   });
 
-  // M-1284: the trigger is a container — wide shows #tier, narrow collapses
-  // to an (i) icon whose tooltip names Tier, Runtime and Model. The name span
-  // is flexible (min-w-0 flex-1 truncate) so it shrinks before the tag does.
+  // M-1284: a stretched trigger is a container — wide shows #tier, narrow
+  // collapses to an (i) icon whose tooltip names Tier, Runtime and Model.
   it("collapses the tier tag to an (i) indicator in narrow containers", () => {
     renderTrigger("role-1", "tier-a", "fast");
     const tag = screen.getByTestId("assignee-tier-tag");
@@ -271,11 +270,24 @@ describe("AssigneePicker inline tier tag", () => {
     expect(tooltip).toHaveTextContent("Model: model-a");
   });
 
-  it("keeps the assignee name flexible so it never pushes the tag into clipping", () => {
-    renderTrigger("role-1", "tier-a", "fast");
-    const label = screen.getByText("Unassigned");
-    expect(label.className).toContain("min-w-0");
-    expect(label.className).toContain("flex-1");
-    expect(label.className).toContain("truncate");
+  // A size container has no intrinsic width: inside a content-sized pill it
+  // collapses the avatar and name to nothing.
+  it("is not a size container inside a content-sized trigger", () => {
+    render(
+      <I18nProvider locale="en" resources={RESOURCES}>
+        <AssigneePicker
+          assigneeType="agent"
+          assigneeId="role-1"
+          onUpdate={vi.fn()}
+          tierId="tier-a"
+          tierName="fast"
+          triggerRender={<button type="button" />}
+        />
+      </I18nProvider>,
+    );
+    const tag = screen.getByTestId("assignee-tier-tag");
+    expect(tag.parentElement?.className).not.toContain("@container");
+    expect(tag.className).not.toContain("hidden");
+    expect(screen.queryByTestId("assignee-tier-info")).toBeNull();
   });
 });

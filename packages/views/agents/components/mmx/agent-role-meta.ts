@@ -72,12 +72,11 @@ export function useAgentRoleMeta({
   }
 
   const routeTiers = roleRoute?.tiers ?? [];
-  const routeTier =
-    (runStamp?.tierId
-      ? routeTiers.find((tier) => tier.tier_id === runStamp.tierId)
-      : undefined) ??
-    routeTiers.find((tier) => tier.enabled) ??
-    routeTiers[0];
+  // A run stamped with a tier that has left the route must not borrow another
+  // tier's model and runtime.
+  const routeTier = runStamp?.tierId
+    ? routeTiers.find((tier) => tier.tier_id === runStamp.tierId)
+    : (routeTiers.find((tier) => tier.enabled) ?? routeTiers[0]);
 
   if (isRole) {
     const tierLabel = runStamp?.tierName?.trim() || routeTier?.name || "";
