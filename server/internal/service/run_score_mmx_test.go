@@ -176,3 +176,25 @@ func TestFastPathFor(t *testing.T) {
 		t.Fatal("C3 clean run is not fast path")
 	}
 }
+
+func TestExtractSkillNamesFromInputs(t *testing.T) {
+	inputs := [][]byte{
+		[]byte(`{"skill":"zeta"}`),
+		[]byte(`{"name":"alpha"}`),
+		[]byte(`{"command":"beta"}`),
+		[]byte(`{"id":"gamma"}`),
+		[]byte(`{"skill":"alpha","name":"ignored"}`),
+		[]byte(`{"skill":"   "}`),
+		[]byte(`not-json`),
+	}
+	got := extractSkillNamesFromInputs(inputs)
+	want := []string{"alpha", "beta", "gamma", "zeta"}
+	if len(got) != len(want) {
+		t.Fatalf("extractSkillNamesFromInputs = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("extractSkillNamesFromInputs[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}

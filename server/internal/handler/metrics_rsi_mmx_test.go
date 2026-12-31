@@ -182,11 +182,117 @@ func TestRsiRollup_AveragesWeightByAgentRuns(t *testing.T) {
 	insertMmxRunScore(t, issueID, "C2", testutil.Cols{"raw_score": 50})
 
 	var rollup struct {
-		AvgRawScore float64 `json:"avg_raw_score"`
+		AvgRawScore *float64 `json:"avg_raw_score"`
+		AvgModelAdj *float64 `json:"avg_model_adj"`
 	}
 	getMmxMetrics(t, testHandler.rsiRollup, testUserID, "", &rollup)
-	if rollup.AvgRawScore != 75 {
+	if rollup.AvgRawScore == nil || *rollup.AvgRawScore != 75 {
 		t.Fatalf("avg_raw_score = %v, want 75", rollup.AvgRawScore)
+	}
+	if rollup.AvgModelAdj != nil {
+		t.Fatalf("avg_model_adj = %v, want nil for uncalibrated runs", *rollup.AvgModelAdj)
+	}
+}
+
+func TestRsiRollup_PreservesNullAveragesAndWeightsOnlyScoredRuns(t *testing.T) {
+	issueID := createIssueForMmxIntake(t, "mmx rollup null preservation")
+	// C1: 1 scored run, 1 cancelled run (NULL raw_score, not infra), 2 infra failures.
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"raw_score": 100})
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"outcome_class": "cancelled"})
+	for range 2 {
+		insertMmxRunScore(t, issueID, "C1", testutil.Cols{"infra_failure": true})
+	}
+	// C2: 1 scored run, uncalibrated model_adj_score (NULL).
+	insertMmxRunScore(t, issueID, "C2", testutil.Cols{"raw_score": 50})
+	// C3: only cancelled runs (zero scored runs).
+	insertMmxRunScore(t, issueID, "C3", testutil.Cols{"outcome_class": "cancelled"})
+	insertMmxRunScore(t, issueID, "C3", testutil.Cols{"outcome_class": "cancelled"})
+
+	var rollup struct {
+		TotalRuns     int64    `json:"total_runs"`
+		InfraFailures int64    `json:"infra_failures"`
+		AgentRuns     int64    `json:"agent_runs"`
+		AvgRawScore   *float64 `json:"avg_raw_score"`
+		AvgModelAdj   *float64 `json:"avg_model_adj"`
+		ByComplexity  []struct {
+			ComplexityTier string   `json:"complexity_tier"`
+			TotalRuns      int64    `json:"total_runs"`
+			InfraFailures  int64    `json:"infra_failures"`
+			AgentRuns      int64    `json:"agent_runs"`
+			AvgRawScore    *float64 `json:"avg_raw_score"`
+			AvgModelAdj    *float64 `json:"avg_model_adj"`
+		} `json:"by_complexity"`
+	}
+	getMmxMetrics(t, testHandler.rsiRollup, testUserID, "", &rollup)
+
+	if rollup.TotalRuns != 7 || rollup.InfraFailures != 2 || rollup.AgentRuns != 5 {
+		t.Fatalf("counts = (total=%d infra=%d agent=%d), want (7, 2, 5)", rollup.TotalRuns, rollup.InfraFailures, rollup.AgentRuns)
+	}
+	if rollup.AvgRawScore == nil || *rollup.AvgRawScore != 75 {
+		t.Fatalf("top-level avg_raw_score = %v, want 75", rollup.AvgRawScore)
+	}
+	if rollup.AvgModelAdj != nil {
+		t.Fatalf("top-level avg_model_adj = %v, want nil", *rollup.AvgModelAdj)
+	}
+
+	byTier := map[string]struct {
+		raw *float64
+		adj *float64
+	}{}
+	for _, b := range rollup.ByComplexity {
+		byTier[b.ComplexityTier] = struct {
+			raw *float64
+			adj *float64
+		}{raw: b.AvgRawScore, adj: b.AvgModelAdj}
+	}
+	if byTier["C1"].raw == nil || *byTier["C1"].raw != 100 || byTier["C1"].adj != nil {
+		t.Errorf("C1 bucket = (raw=%v adj=%v), want (100, nil)", byTier["C1"].raw, byTier["C1"].adj)
+	}
+	if byTier["C2"].raw == nil || *byTier["C2"].raw != 50 || byTier["C2"].adj != nil {
+		t.Errorf("C2 bucket = (raw=%v adj=%v), want (50, nil)", byTier["C2"].raw, byTier["C2"].adj)
+	}
+	if byTier["C3"].raw != nil || byTier["C3"].adj != nil {
+		t.Errorf("C3 bucket = (raw=%v adj=%v), want (nil, nil)", byTier["C3"].raw, byTier["C3"].adj)
+	}
+}
+
+func TestRsiRollup_AllUnscoredReturnsNull(t *testing.T) {
+	issueID := createIssueForMmxIntake(t, "mmx rollup all unscored")
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"outcome_class": "cancelled"})
+	insertMmxRunScore(t, issueID, "C2", testutil.Cols{"infra_failure": true})
+
+	var rollup struct {
+		TotalRuns     int64    `json:"total_runs"`
+		InfraFailures int64    `json:"infra_failures"`
+		AgentRuns     int64    `json:"agent_runs"`
+		AvgRawScore   *float64 `json:"avg_raw_score"`
+		AvgModelAdj   *float64 `json:"avg_model_adj"`
+	}
+	getMmxMetrics(t, testHandler.rsiRollup, testUserID, "", &rollup)
+	if rollup.TotalRuns != 2 || rollup.InfraFailures != 1 || rollup.AgentRuns != 1 {
+		t.Fatalf("counts = (total=%d infra=%d agent=%d), want (2, 1, 1)", rollup.TotalRuns, rollup.InfraFailures, rollup.AgentRuns)
+	}
+	if rollup.AvgRawScore != nil || rollup.AvgModelAdj != nil {
+		t.Fatalf("averages = (raw=%v adj=%v), want (nil, nil)", rollup.AvgRawScore, rollup.AvgModelAdj)
+	}
+}
+
+func TestRsiRollup_MixedModelAdjWeightsOnlyCalibratedRuns(t *testing.T) {
+	issueID := createIssueForMmxIntake(t, "mmx rollup mixed model_adj")
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"raw_score": 80, "model_adj_score": 90})
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"raw_score": 60})
+	insertMmxRunScore(t, issueID, "C2", testutil.Cols{"raw_score": 40})
+
+	var rollup struct {
+		AvgRawScore *float64 `json:"avg_raw_score"`
+		AvgModelAdj *float64 `json:"avg_model_adj"`
+	}
+	getMmxMetrics(t, testHandler.rsiRollup, testUserID, "", &rollup)
+	if rollup.AvgRawScore == nil || *rollup.AvgRawScore != 60 {
+		t.Fatalf("avg_raw_score = %v, want 60", rollup.AvgRawScore)
+	}
+	if rollup.AvgModelAdj == nil || *rollup.AvgModelAdj != 90 {
+		t.Fatalf("avg_model_adj = %v, want 90", rollup.AvgModelAdj)
 	}
 }
 

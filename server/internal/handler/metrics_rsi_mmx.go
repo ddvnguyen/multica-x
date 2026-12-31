@@ -162,31 +162,50 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "rollup failed")
 		return
 	}
-	var totalRuns, infraFailures, agentRuns int64
+	var totalRuns, infraFailures, agentRuns, scoredRawRuns, scoredModelAdjRuns int64
 	var rawSum, adjSum float64
 	buckets := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		totalRuns += row.TotalRuns
 		infraFailures += row.InfraFailures
 		agentRuns += row.AgentRuns
-		// M-1278: the per-tier averages exclude infra failures, so weight
-		// them by AgentRuns (not TotalRuns) — otherwise the cross-tier mean
-		// is diluted by infra-failure runs that contribute no score.
-		rawSum += row.AvgRawScore * float64(row.AgentRuns)
-		adjSum += row.AvgModelAdj * float64(row.AgentRuns)
+		// Weight cross-tier averages strictly by scored runs so infra failures,
+		// cancelled runs (NULL raw_score), and uncalibrated tiers (NULL
+		// model_adj_score) never dilute or fabricate 0.0 averages.
+		var bucketAvgRaw, bucketAvgAdj *float64
+		if row.AvgRawScore.Valid && row.ScoredRawRuns > 0 {
+			if f, err := row.AvgRawScore.Float64Value(); err == nil && f.Valid {
+				v := f.Float64
+				bucketAvgRaw = &v
+				rawSum += v * float64(row.ScoredRawRuns)
+				scoredRawRuns += row.ScoredRawRuns
+			}
+		}
+		if row.AvgModelAdj.Valid && row.ScoredModelAdjRuns > 0 {
+			if f, err := row.AvgModelAdj.Float64Value(); err == nil && f.Valid {
+				v := f.Float64
+				bucketAvgAdj = &v
+				adjSum += v * float64(row.ScoredModelAdjRuns)
+				scoredModelAdjRuns += row.ScoredModelAdjRuns
+			}
+		}
 		buckets = append(buckets, map[string]any{
 			"complexity_tier": row.ComplexityTier,
 			"total_runs":      row.TotalRuns,
-			"avg_raw_score":   row.AvgRawScore,
-			"avg_model_adj":   row.AvgModelAdj,
+			"avg_raw_score":   bucketAvgRaw,
+			"avg_model_adj":   bucketAvgAdj,
 			"infra_failures":  row.InfraFailures,
 			"agent_runs":      row.AgentRuns,
 		})
 	}
-	avgRaw, avgAdj := 0.0, 0.0
-	if agentRuns > 0 {
-		avgRaw = rawSum / float64(agentRuns)
-		avgAdj = adjSum / float64(agentRuns)
+	var avgRaw, avgAdj *float64
+	if scoredRawRuns > 0 {
+		v := rawSum / float64(scoredRawRuns)
+		avgRaw = &v
+	}
+	if scoredModelAdjRuns > 0 {
+		v := adjSum / float64(scoredModelAdjRuns)
+		avgAdj = &v
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"total_runs":     totalRuns,
