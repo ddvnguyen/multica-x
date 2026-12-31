@@ -52,16 +52,16 @@ func (h *Handler) getMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issue_id":              uuidToString(row.IssueID),
-		"complexity_tier":       row.ComplexityTier,
-		"complexity_score":      row.ComplexityScore,
+		"complexity_tier":       nullableText(row.ComplexityTier),
+		"complexity_score":      nullableFloat8(row.ComplexityScore),
 		"scope_repos":           row.ScopeRepos,
 		"scope_layer":           row.ScopeLayer,
-		"scope_ac_count":        row.ScopeAcCount,
-		"scope_est_files":       row.ScopeEstFiles,
-		"expected_worktime_min": row.ExpectedWorktimeMin,
+		"scope_ac_count":        nullableInt4(row.ScopeAcCount),
+		"scope_est_files":       nullableInt4(row.ScopeEstFiles),
+		"expected_worktime_min": nullableFloat8(row.ExpectedWorktimeMin),
 		"expected_eff_tokens":   nullableInt8(row.ExpectedEffTokens),
-		"expected_turns":        row.ExpectedTurns,
-		"expected_handoffs":     row.ExpectedHandoffs,
+		"expected_turns":        nullableInt4(row.ExpectedTurns),
+		"expected_handoffs":     nullableInt4(row.ExpectedHandoffs),
 		"locked_at":             timestamptzString(row.LockedAt),
 		"source":                row.Source,
 	})
@@ -110,16 +110,16 @@ func (h *Handler) putMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 	var unlocked pgtype.Timestamptz
 	row, err := h.Queries.UpsertMmxTaskIntake(r.Context(), db.UpsertMmxTaskIntakeParams{
 		IssueID:             issueID,
-		ComplexityTier:      in.ComplexityTier,
-		ComplexityScore:     in.ComplexityScore,
+		ComplexityTier:      pgtype.Text{String: in.ComplexityTier, Valid: true},
+		ComplexityScore:     pgtype.Float8{Float64: in.ComplexityScore, Valid: true},
 		ScopeRepos:          in.ScopeRepos,
 		ScopeLayer:          in.ScopeLayer,
-		ScopeAcCount:        int32(in.ScopeACCount),
-		ScopeEstFiles:       int32(in.ScopeEstFiles),
-		ExpectedWorktimeMin: in.ExpectedWorktimeMin,
+		ScopeAcCount:        pgtype.Int4{Int32: int32(in.ScopeACCount), Valid: true},
+		ScopeEstFiles:       pgtype.Int4{Int32: int32(in.ScopeEstFiles), Valid: true},
+		ExpectedWorktimeMin: pgtype.Float8{Float64: in.ExpectedWorktimeMin, Valid: true},
 		ExpectedEffTokens:   int8Param(in.ExpectedEffTokens),
-		ExpectedTurns:       int32(in.ExpectedTurns),
-		ExpectedHandoffs:    int32(in.ExpectedHandoffs),
+		ExpectedTurns:       pgtype.Int4{Int32: int32(in.ExpectedTurns), Valid: true},
+		ExpectedHandoffs:    pgtype.Int4{Int32: int32(in.ExpectedHandoffs), Valid: true},
 		LockedAt:            unlocked,
 		Source:              "manual",
 	})
@@ -135,7 +135,7 @@ func (h *Handler) putMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "upsert failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": uuidToString(row.ID), "complexity_tier": row.ComplexityTier})
+	writeJSON(w, http.StatusOK, map[string]any{"id": uuidToString(row.ID), "complexity_tier": nullableText(row.ComplexityTier)})
 }
 
 func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
@@ -153,40 +153,67 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			since = t
 		}
 	}
+	// Window is [since, until): until is optional and open-ended when absent.
+	until := pgtype.Timestamptz{}
+	if v := r.URL.Query().Get("until"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			until = pgtype.Timestamptz{Time: t, Valid: true}
+		}
+	}
 	rows, err := h.Queries.RsiRollup(r.Context(), db.RsiRollupParams{
 		WorkspaceID:      wsID,
 		CreatedAt:        pgtype.Timestamptz{Time: since, Valid: true},
+		Until:            until,
 		HiddenProjectIds: hidden.Param(),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "rollup failed")
 		return
 	}
-	var totalRuns, infraFailures, agentRuns int64
+	var totalRuns, infraFailures, agentRuns, scoredRawRuns, scoredModelAdjRuns int64
 	var rawSum, adjSum float64
 	buckets := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		totalRuns += row.TotalRuns
 		infraFailures += row.InfraFailures
 		agentRuns += row.AgentRuns
-		// M-1278: the per-tier averages exclude infra failures, so weight
-		// them by AgentRuns (not TotalRuns) — otherwise the cross-tier mean
-		// is diluted by infra-failure runs that contribute no score.
-		rawSum += row.AvgRawScore * float64(row.AgentRuns)
-		adjSum += row.AvgModelAdj * float64(row.AgentRuns)
+		// Weight cross-tier averages strictly by scored runs so infra failures,
+		// cancelled runs (NULL raw_score), and uncalibrated tiers (NULL
+		// model_adj_score) never dilute or fabricate 0.0 averages.
+		var bucketAvgRaw, bucketAvgAdj *float64
+		if row.AvgRawScore.Valid && row.ScoredRawRuns > 0 {
+			if f, err := row.AvgRawScore.Float64Value(); err == nil && f.Valid {
+				v := f.Float64
+				bucketAvgRaw = &v
+				rawSum += v * float64(row.ScoredRawRuns)
+				scoredRawRuns += row.ScoredRawRuns
+			}
+		}
+		if row.AvgModelAdj.Valid && row.ScoredModelAdjRuns > 0 {
+			if f, err := row.AvgModelAdj.Float64Value(); err == nil && f.Valid {
+				v := f.Float64
+				bucketAvgAdj = &v
+				adjSum += v * float64(row.ScoredModelAdjRuns)
+				scoredModelAdjRuns += row.ScoredModelAdjRuns
+			}
+		}
 		buckets = append(buckets, map[string]any{
-			"complexity_tier": row.ComplexityTier,
+			"complexity_tier": nullableText(row.ComplexityTier),
 			"total_runs":      row.TotalRuns,
-			"avg_raw_score":   row.AvgRawScore,
-			"avg_model_adj":   row.AvgModelAdj,
+			"avg_raw_score":   bucketAvgRaw,
+			"avg_model_adj":   bucketAvgAdj,
 			"infra_failures":  row.InfraFailures,
 			"agent_runs":      row.AgentRuns,
 		})
 	}
-	avgRaw, avgAdj := 0.0, 0.0
-	if agentRuns > 0 {
-		avgRaw = rawSum / float64(agentRuns)
-		avgAdj = adjSum / float64(agentRuns)
+	var avgRaw, avgAdj *float64
+	if scoredRawRuns > 0 {
+		v := rawSum / float64(scoredRawRuns)
+		avgRaw = &v
+	}
+	if scoredModelAdjRuns > 0 {
+		v := adjSum / float64(scoredModelAdjRuns)
+		avgAdj = &v
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"total_runs":     totalRuns,
@@ -299,13 +326,19 @@ func (h *Handler) listMmxRunScores(w http.ResponseWriter, r *http.Request) {
 			"model_quality":   nullableText(row.ModelQuality),
 			"complexity_tier": nullableText(row.ComplexityTier),
 			"raw_score":       nullableInt4(row.RawScore),
-			"expected_score":  nullableInt4(row.ExpectedScore),
-			"harness_lift":    nullableInt4(row.HarnessLift),
-			"model_adj_score": nullableInt4(row.ModelAdjScore),
-			"model_fit":       nullableText(row.ModelFit),
-			"infra_failure":   row.InfraFailure,
-			"identity_score":  nullableInt4(row.IdentityScore),
-			"created_at":      row.CreatedAt.Time.Format(time.RFC3339),
+			// base_score is the unadjusted score; retro_adjustment is the issue's
+			// cumulative retro value carried on this row (0 on other rows of the
+			// issue); adjusted_score is base + retro, NULL while unscored.
+			"base_score":       nullableInt4(row.RawScore),
+			"retro_adjustment": nullableInt4(row.RetroAdjustment),
+			"adjusted_score":   adjustedScore(row.RawScore, row.RetroAdjustment),
+			"expected_score":   nullableInt4(row.ExpectedScore),
+			"harness_lift":     nullableInt4(row.HarnessLift),
+			"model_adj_score":  nullableInt4(row.ModelAdjScore),
+			"model_fit":        nullableText(row.ModelFit),
+			"infra_failure":    row.InfraFailure,
+			"identity_score":   nullableInt4(row.IdentityScore),
+			"created_at":       row.CreatedAt.Time.Format(time.RFC3339),
 		}
 		if !summaryOnly {
 			// M-1278: the columns are jsonb ([]byte); emitting them raw
@@ -404,6 +437,18 @@ func nullableInt8(v pgtype.Int8) any {
 		return nil
 	}
 	return v.Int64
+}
+
+// adjustedScore is base + retro adjustment, NULL while the run is unscored.
+func adjustedScore(raw, retro pgtype.Int4) any {
+	if !raw.Valid {
+		return nil
+	}
+	adj := raw.Int32
+	if retro.Valid {
+		adj += retro.Int32
+	}
+	return adj
 }
 
 func nullableInt4(v pgtype.Int4) any {

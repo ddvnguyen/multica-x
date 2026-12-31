@@ -28,6 +28,14 @@ const MmxRunScoreBatchSize = 50
 // in this window are scored; older history is never backfilled.
 const MmxRunScoreLookback = 24 * time.Hour
 
+// MmxRunScoreSettleDelay holds a cancelled task back until its late usage rows
+// have had time to land, so its cost and tokens are counted once, complete.
+const MmxRunScoreSettleDelay = 2 * time.Minute
+
+// MmxRunScoreMaxAttempts stops retrying a task whose scoring keeps failing, so
+// it cannot occupy batch slots forever and starve newer tasks.
+const MmxRunScoreMaxAttempts = 3
+
 // mmxRunScoreAdvisoryKey serializes ticks across replicas via
 // pg_try_advisory_xact_lock.
 const mmxRunScoreAdvisoryKey int64 = 7279004939370001
@@ -68,8 +76,10 @@ func (w *MmxRunScoreWorker) Tick(ctx context.Context) (int, error) {
 
 	q := db.New(tx)
 	cands, err := q.ListMmxRunScoreCandidates(ctx, db.ListMmxRunScoreCandidatesParams{
-		Since:   pgtype.Timestamptz{Time: since, Valid: true},
-		MaxRows: MmxRunScoreBatchSize,
+		Since:        pgtype.Timestamptz{Time: since, Valid: true},
+		SettleBefore: pgtype.Timestamptz{Time: now.Add(-MmxRunScoreSettleDelay), Valid: true},
+		MaxAttempts:  MmxRunScoreMaxAttempts,
+		MaxRows:      MmxRunScoreBatchSize,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("list candidates: %w", err)
@@ -85,6 +95,14 @@ func (w *MmxRunScoreWorker) Tick(ctx context.Context) (int, error) {
 		if err := scoreMmxCandidate(ctx, db.New(sp), c, now); err != nil {
 			_ = sp.Rollback(ctx)
 			slog.Warn("mmx run score: task skipped", "task_id", mmxUUIDText(c.TaskID), "error", err)
+			// Record the failure on the outer transaction: the savepoint's
+			// work was rolled back, the attempt count must survive.
+			if ferr := q.RecordMmxRunScoreFailure(ctx, db.RecordMmxRunScoreFailureParams{
+				TaskID:    c.TaskID,
+				LastError: err.Error(),
+			}); ferr != nil {
+				slog.Warn("mmx run score: failure record failed", "task_id", mmxUUIDText(c.TaskID), "error", ferr)
+			}
 			continue
 		}
 		if err := sp.Commit(ctx); err != nil {
@@ -146,10 +164,15 @@ func classifyMmxRun(status, errText, reason string, messageCount int64) (outcome
 
 func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreCandidatesRow, now time.Time) error {
 	tier := ""
+	var expectedEffTokens *int64
 	intake, err := q.GetMmxTaskIntakeByIssue(ctx, c.IssueID)
 	switch {
 	case err == nil:
-		tier = intake.ComplexityTier
+		tier = textOf(intake.ComplexityTier)
+		if intake.ExpectedEffTokens.Valid && intake.ExpectedEffTokens.Int64 > 0 {
+			v := intake.ExpectedEffTokens.Int64
+			expectedEffTokens = &v
+		}
 	case errors.Is(err, pgx.ErrNoRows):
 	default:
 		return fmt.Errorf("intake: %w", err)
@@ -207,8 +230,7 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 
 	// Tokens and cost from task_usage.
 	var effective *int64
-	var cacheHit, cost, costPerCx pgtype.Float8
-	var costModel pgtype.Text
+	var cacheHit, costPerCx pgtype.Float8
 	var inputTok, outputTok, cacheReadTok, cacheWriteTok pgtype.Int8
 	if usage.UsageRows > 0 {
 		eff := EffectiveTokens(usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens, usage.CacheWriteTokens)
@@ -220,17 +242,13 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 		if denom := usage.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens; denom > 0 {
 			cacheHit = pgtype.Float8{Float64: float64(usage.CacheReadTokens) / float64(denom), Valid: true}
 		}
-		// Priced only when every usage row carries a cost.
-		if usage.PricedRows == usage.UsageRows {
-			usd := float64(usage.CostUsdTicks) / 1e10
-			cost = pgtype.Float8{Float64: usd, Valid: true}
-			if usage.Model != "" {
-				costModel = pgtype.Text{String: usage.Model, Valid: true}
-			}
-			if hasBudget && budget.Weight > 0 {
-				costPerCx = pgtype.Float8{Float64: usd / budget.Weight, Valid: true}
-			}
-		}
+	}
+	cost, costModel, err := mmxSessionCost(ctx, q, c.WorkspaceID, usage)
+	if err != nil {
+		return err
+	}
+	if cost.Valid && hasBudget && budget.Weight > 0 {
+		costPerCx = pgtype.Float8{Float64: cost.Float64 / budget.Weight, Valid: true}
 	}
 
 	// Model quality Q comes from the highest enabled model_tier row.
@@ -288,7 +306,10 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 	if err != nil {
 		return fmt.Errorf("tools json: %w", err)
 	}
-	totalTools := pgtype.Int4{Int32: int32(msgs.ToolCalls), Valid: true}
+	var totalTools pgtype.Int4
+	if msgs.TotalMessages > 0 {
+		totalTools = pgtype.Int4{Int32: int32(msgs.ToolCalls), Valid: true}
+	}
 
 	// Skills and receipt-derived fields are NULL when no receipt exists.
 	var skillsInjected pgtype.Int4
@@ -306,6 +327,22 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 		manifest = receipt.Raw
 	}
 
+	var skillsLoaded pgtype.Int4
+	var skillsLoadedNames []string
+	var skillUtilRatio pgtype.Float8
+	if msgs.TotalMessages > 0 {
+		skillInputs, err := q.ListMmxTaskSkillToolInputs(ctx, c.TaskID)
+		if err != nil {
+			return fmt.Errorf("skill tool inputs: %w", err)
+		}
+		skillsLoadedNames = extractSkillNamesFromInputs(skillInputs)
+		skillsLoaded = pgtype.Int4{Int32: int32(len(skillsLoadedNames)), Valid: true}
+		if skillsInjected.Valid && skillsInjected.Int32 > 0 {
+			ratio := clampFloat(float64(len(skillsLoadedNames))/float64(skillsInjected.Int32), 0, 1)
+			skillUtilRatio = pgtype.Float8{Float64: ratio, Valid: true}
+		}
+	}
+
 	// Scoring. Components not sourced above stay nil and drop out.
 	in := ScoreInput{
 		Tier:              tier,
@@ -313,6 +350,7 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 		Infra:             infra,
 		ActiveWorktimeSec: secondsOf(wallSec),
 		TurnsCount:        turnsPtr,
+		ExpectedEffTokens: expectedEffTokens,
 		EffectiveTokens:   effective,
 		ModelQuality:      modelQ,
 	}
@@ -333,52 +371,102 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 	}
 
 	params := db.UpsertMmxRunScoreParams{
-		TaskID:               c.TaskID,
-		IssueID:              c.IssueID,
-		WorkspaceID:          c.WorkspaceID,
-		AgentID:              c.AgentID,
-		AgentRole:            role,
-		RuntimeID:            c.RuntimeID,
-		ModelID:              textOrNull(modelID),
-		ModelQuality:         modelQText,
-		WarmSession:          warm,
-		ComplexityTier:       textOrNull(tier),
-		ContextManifestJson:  manifest,
-		QueueWaitSec:         queueSec,
-		WallClockSec:         wallSec,
-		ActiveWorktimeSec:    wallSec,
-		TimeToFirstOutputSec: ttfoSec,
-		InputTokens:          inputTok,
-		OutputTokens:         outputTok,
-		CacheReadTokens:      cacheReadTok,
-		CacheWriteTokens:     cacheWriteTok,
-		CacheHitRatio:        cacheHit,
-		EffectiveTokens:      int8Ptr(effective),
-		CostUsdEst:           cost,
-		CostModel:            costModel,
-		CostPerComplexity:    costPerCx,
-		TurnsCount:           turnsCount,
-		StepsCount:           stepsCount,
-		TurnsRatio:           turnsRatio,
-		CompactionCount:      compactions,
-		ToolsUsedJson:        toolsJSON,
-		McpServersUsed:       mcpServers,
-		TotalToolCalls:       totalTools,
-		SkillsInjected:       skillsInjected,
-		OutcomeClass:         outcomeClass,
-		InfraFailure:         infra,
-		RawScore:             intPtrToInt4(out.Raw),
-		ExpectedScore:        intPtrToInt4(out.Expected),
-		HarnessLift:          intPtrToInt4(out.Lift),
-		ModelAdjScore:        intPtrToInt4(out.ModelAdj),
-		ModelFit:             textOrNull(out.Fit),
-		FastPath:             FastPathFor(tier, infra),
-		ScoringVersion:       pgtype.Int4{Int32: MmxScoringVersion, Valid: true},
+		TaskID:                c.TaskID,
+		IssueID:               c.IssueID,
+		WorkspaceID:           c.WorkspaceID,
+		AgentID:               c.AgentID,
+		AgentRole:             role,
+		RuntimeID:             c.RuntimeID,
+		ModelID:               textOrNull(modelID),
+		ModelQuality:          modelQText,
+		WarmSession:           warm,
+		ComplexityTier:        textOrNull(tier),
+		ContextManifestJson:   manifest,
+		QueueWaitSec:          queueSec,
+		WallClockSec:          wallSec,
+		ActiveWorktimeSec:     wallSec,
+		TimeToFirstOutputSec:  ttfoSec,
+		InputTokens:           inputTok,
+		OutputTokens:          outputTok,
+		CacheReadTokens:       cacheReadTok,
+		CacheWriteTokens:      cacheWriteTok,
+		CacheHitRatio:         cacheHit,
+		EffectiveTokens:       int8Ptr(effective),
+		CostUsdEst:            cost,
+		CostModel:             costModel,
+		CostPerComplexity:     costPerCx,
+		TurnsCount:            turnsCount,
+		StepsCount:            stepsCount,
+		TurnsRatio:            turnsRatio,
+		CompactionCount:       compactions,
+		ToolsUsedJson:         toolsJSON,
+		McpServersUsed:        mcpServers,
+		TotalToolCalls:        totalTools,
+		SkillsInjected:        skillsInjected,
+		SkillsLoaded:          skillsLoaded,
+		SkillsLoadedNames:     skillsLoadedNames,
+		SkillUtilizationRatio: skillUtilRatio,
+		OutcomeClass:          outcomeClass,
+		InfraFailure:          infra,
+		RawScore:              intPtrToInt4(out.Raw),
+		ExpectedScore:         intPtrToInt4(out.Expected),
+		HarnessLift:           intPtrToInt4(out.Lift),
+		ModelAdjScore:         intPtrToInt4(out.ModelAdj),
+		ModelFit:              textOrNull(out.Fit),
+		FastPath:              FastPathFor(tier, infra),
+		ScoringVersion:        pgtype.Int4{Int32: MmxScoringVersion, Valid: true},
 	}
 	if _, err := q.UpsertMmxRunScore(ctx, params); err != nil {
 		return fmt.Errorf("upsert run score: %w", err)
 	}
+	// The upsert writes retro_adjustment NULL and may move the issue's latest
+	// row, so the cumulative retro value is re-placed after every upsert. A
+	// retro event that arrived before this row existed is picked up here.
+	if err := q.RecomputeMmxRetroAdjustment(ctx, c.IssueID); err != nil {
+		return fmt.Errorf("recompute retro adjustment: %w", err)
+	}
 	return nil
+}
+
+// mmxSessionCost prices a run with the cost regime of the model's tier
+// (model_tier.cost_model / cost_config). Only token_quota is sourced here:
+// hour_quota and local_power need lease or host telemetry this worker does not
+// read, so their cost stays NULL while the regime is still recorded. A
+// token_quota tier with no price configured also yields NULL, never 0.
+// costModel is the tier regime, never the model name.
+func mmxSessionCost(ctx context.Context, q *db.Queries, wsID pgtype.UUID, usage db.GetMmxTaskUsageTotalsRow) (pgtype.Float8, pgtype.Text, error) {
+	var cost pgtype.Float8
+	var costModel pgtype.Text
+	if usage.UsageRows == 0 || usage.Model == "" {
+		return cost, costModel, nil
+	}
+	pricing, err := q.GetMmxModelPricingByModel(ctx, db.GetMmxModelPricingByModelParams{
+		WorkspaceID: wsID,
+		Model:       usage.Model,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return cost, costModel, nil
+	}
+	if err != nil {
+		return cost, costModel, fmt.Errorf("model pricing: %w", err)
+	}
+	regime := CostModelFromTier(pricing.CostModel)
+	costModel = pgtype.Text{String: regime, Valid: true}
+	if regime != CostModelTokenQuota {
+		return cost, costModel, nil
+	}
+	p := TokenPricingFromConfig(ParseCostConfig(pricing.CostConfig))
+	if p.InputPer1MUso <= 0 && p.OutputPer1MUso <= 0 && p.CacheReadPer1MUso <= 0 && p.CacheWritePer1MUso <= 0 {
+		return cost, costModel, nil
+	}
+	br := ComputeSessionCost(regime, pricing.CostConfig, Usage{
+		InputTokens:      usage.InputTokens,
+		OutputTokens:     usage.OutputTokens,
+		CacheReadTokens:  usage.CacheReadTokens,
+		CacheWriteTokens: usage.CacheWriteTokens,
+	}, 0, nil, nil)
+	cost = pgtype.Float8{Float64: br.EstimatedUSD, Valid: true}
+	return cost, costModel, nil
 }
 
 type mmxReceiptView struct {
@@ -404,6 +492,37 @@ func loadMmxReceipt(ctx context.Context, q *db.Queries, taskID pgtype.UUID) (mmx
 	}
 	v.Raw = row.Receipt
 	return v, true, nil
+}
+
+// extractSkillNamesFromInputs returns sorted, deduplicated skill names from
+// Skill tool-use JSONB inputs using the same key priority as wecom.skillFragment.
+func extractSkillNamesFromInputs(inputs [][]byte) []string {
+	seen := make(map[string]struct{}, len(inputs))
+	for _, raw := range inputs {
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			continue
+		}
+		if name := skillNameFromInput(m); name != "" {
+			seen[name] = struct{}{}
+		}
+	}
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func skillNameFromInput(input map[string]any) string {
+	for _, key := range []string{"skill", "name", "command", "id"} {
+		v, _ := input[key].(string)
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 // mcpServerFromTool extracts the server from "mcp__<server>__<tool>" or

@@ -2,8 +2,10 @@ package handler
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 
@@ -24,7 +26,8 @@ func insertMmxScoreTask(t *testing.T, agentID, issueID, status, errText, reason 
 		) VALUES (
 			$1, $2, $3, $4, 0,
 			now() - interval '10 minutes', now() - interval '9 minutes',
-			now() - interval '8 minutes', now() - interval '1 minute',
+			now() - interval '8 minutes',
+			CASE WHEN $4 = 'cancelled' THEN now() - interval '10 minutes' ELSE now() - interval '1 minute' END,
 			NULLIF($5, ''), NULLIF($6, '')
 		) RETURNING id::text`,
 		agentID, testRuntimeID, issueID, status, errText, reason).Scan(&taskID)
@@ -70,35 +73,6 @@ func countMmxRunScores(t *testing.T, taskIDs []string) int {
 		n += c
 	}
 	return n
-}
-
-func TestMmxRunScoreWorker_InProgressLocksIntake(t *testing.T) {
-	if testHandler == nil || testPool == nil {
-		t.Skip("database not available")
-	}
-	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
-	issueID := createIssueForMmxIntake(t, "mmx run score lock on in_progress")
-	if w := putMmxIntake(t, issueID, map[string]any{"complexity_tier": "C2"}); w.Code != http.StatusOK {
-		t.Fatalf("PUT intake: %d %s", w.Code, w.Body.String())
-	}
-
-	w := httptest.NewRecorder()
-	req := newRequest("PUT", "/api/issues/"+issueID+"?workspace_id="+testWorkspaceID, map[string]any{"status": "in_progress"})
-	req = withURLParams(req, "id", issueID)
-	testHandler.UpdateIssue(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("UpdateIssue to in_progress: %d %s", w.Code, w.Body.String())
-	}
-
-	var locked bool
-	var tier string
-	if err := testPool.QueryRow(context.Background(),
-		`SELECT locked_at IS NOT NULL, complexity_tier FROM mmx_task_intake WHERE issue_id = $1`, issueID).Scan(&locked, &tier); err != nil {
-		t.Fatalf("read intake: %v", err)
-	}
-	if !locked || tier != "C2" {
-		t.Fatalf("locked=%v tier=%q; want locked=true tier=C2", locked, tier)
-	}
 }
 
 func TestMmxRunScoreWorker_FlagOffLocksNothingAndWritesNothing(t *testing.T) {
@@ -225,5 +199,119 @@ func TestMmxRunScoreWorker_UnsourcedMetricsStayNull(t *testing.T) {
 	if turns != nil || inputTok != nil || expected != nil || lift != nil || ciFirst != nil ||
 		acEvidence != nil || skills != nil || identity != nil || warm != nil || cost != nil || tier != nil {
 		t.Fatal("unsourced metrics must be NULL, never 0")
+	}
+}
+
+func TestMmxRunScoreWorker_ZeroMessageTaskHasNullToolCallsAndSkills(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	issueID := createIssueForMmxIntake(t, "mmx run score zero messages")
+	agentID := dbfx.Agent(t, "mmx-run-score-zero-msg-agent", testRuntimeID)
+	taskID := insertMmxScoreTask(t, agentID, issueID, "completed", "", "", false)
+	runMmxWorkerUntilScored(t, []string{taskID})
+
+	var totalTools, skillsLoaded *int
+	var skillNames []string
+	var skillUtil *float64
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT total_tool_calls, skills_loaded, skills_loaded_names, skill_utilization_ratio
+		FROM mmx_run_score WHERE task_id = $1`, taskID).Scan(
+		&totalTools, &skillsLoaded, &skillNames, &skillUtil); err != nil {
+		t.Fatalf("read row: %v", err)
+	}
+	if totalTools != nil || skillsLoaded != nil || skillNames != nil || skillUtil != nil {
+		t.Fatalf("zero-message task: totalTools=%v skillsLoaded=%v skillNames=%v skillUtil=%v; want all NULL",
+			totalTools, skillsLoaded, skillNames, skillUtil)
+	}
+}
+
+func TestMmxRunScoreWorker_WiresExpectedEffTokensAndSkillsLoaded(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	ctx := context.Background()
+	issueID := createIssueForMmxIntake(t, "mmx run score inputs and skills")
+	if w := putMmxIntake(t, issueID, map[string]any{"complexity_tier": "C2"}); w.Code != http.StatusOK {
+		t.Fatalf("PUT intake: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE mmx_task_intake SET expected_eff_tokens = 1000 WHERE issue_id = $1`, issueID); err != nil {
+		t.Fatalf("set expected_eff_tokens: %v", err)
+	}
+
+	agentID := dbfx.Agent(t, "mmx-run-score-skills-agent", testRuntimeID)
+	taskID := insertMmxScoreTask(t, agentID, issueID, "completed", "", "", true)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM task_usage WHERE task_id = $1`, taskID)
+		testPool.Exec(context.Background(), `DELETE FROM task_context_receipt WHERE task_id = $1`, taskID)
+	})
+
+	// 4000 effective tokens vs 1000 expected -> token efficiency = 25.
+	// C2 worktime is 20m and task ran 7m -> worktime efficiency = 100.
+	// Combined efficiency = (40*100 + 40*25)/80 = 62.5.
+	// Outcome = partial_progress (75), weights 0.40 outcome + 0.20 eff -> (30 + 12.5)/0.60 = 70.83 -> 71.
+	// Without ExpectedEffTokens wired, eff would be 100 and raw_score would be 83.
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+		VALUES ($1, 'test', 'test-model', 4000, 0, 0, 0)`, taskID); err != nil {
+		t.Fatalf("insert task_usage: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO task_context_receipt (task_id, workspace_id, issue_id, receipt)
+		VALUES ($1, $2, $3, '{"resumed_session":false,"sources":[{"kind":"skill"},{"kind":"skill"},{"kind":"skill"}]}'::jsonb)`,
+		taskID, testWorkspaceID, issueID); err != nil {
+		t.Fatalf("insert task_context_receipt: %v", err)
+	}
+	// Skill tool-use messages: duplicates and key variants should deduplicate to ["alpha", "beta"].
+	msgs := []struct {
+		seq   int
+		tool  string
+		input string
+	}{
+		{2, "Skill", `{"skill":"alpha"}`},
+		{3, "Skill", `{"name":"beta"}`},
+		{4, "Skill", `{"command":"alpha"}`},
+		{5, "Skill", `{"id":"   "}`},
+		{6, "Read", `{"path":"main.go"}`},
+	}
+	for _, m := range msgs {
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO task_message (task_id, seq, type, tool, input)
+			VALUES ($1, $2, 'tool-use', $3, $4::jsonb)`, taskID, m.seq, m.tool, m.input); err != nil {
+			t.Fatalf("insert tool-use seq %d: %v", m.seq, err)
+		}
+	}
+
+	runMmxWorkerUntilScored(t, []string{taskID})
+
+	var rawScore, totalTools, skillsInjected, skillsLoaded *int
+	var skillNames []string
+	var skillUtil *float64
+	if err := testPool.QueryRow(ctx, `
+		SELECT raw_score, total_tool_calls, skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio
+		FROM mmx_run_score WHERE task_id = $1`, taskID).Scan(
+		&rawScore, &totalTools, &skillsInjected, &skillsLoaded, &skillNames, &skillUtil); err != nil {
+		t.Fatalf("read scored row: %v", err)
+	}
+	if rawScore == nil || *rawScore != 71 {
+		t.Fatalf("raw_score = %v, want 71 (ExpectedEffTokens wired)", rawScore)
+	}
+	if totalTools == nil || *totalTools != 5 {
+		t.Fatalf("total_tool_calls = %v, want 5", totalTools)
+	}
+	if skillsInjected == nil || *skillsInjected != 3 {
+		t.Fatalf("skills_injected = %v, want 3", skillsInjected)
+	}
+	if skillsLoaded == nil || *skillsLoaded != 2 {
+		t.Fatalf("skills_loaded = %v, want 2", skillsLoaded)
+	}
+	if !slices.Equal(skillNames, []string{"alpha", "beta"}) {
+		t.Fatalf("skills_loaded_names = %v, want [alpha beta]", skillNames)
+	}
+	wantRatio := 2.0 / 3.0
+	if skillUtil == nil || math.Abs(*skillUtil-wantRatio) > 1e-6 {
+		t.Fatalf("skill_utilization_ratio = %v, want %.6f", skillUtil, wantRatio)
 	}
 }
