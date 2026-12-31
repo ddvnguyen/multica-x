@@ -419,6 +419,12 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 	if _, err := q.UpsertMmxRunScore(ctx, params); err != nil {
 		return fmt.Errorf("upsert run score: %w", err)
 	}
+	// The upsert writes retro_adjustment NULL and may move the issue's latest
+	// row, so the cumulative retro value is re-placed after every upsert. A
+	// retro event that arrived before this row existed is picked up here.
+	if err := q.RecomputeMmxRetroAdjustment(ctx, c.IssueID); err != nil {
+		return fmt.Errorf("recompute retro adjustment: %w", err)
+	}
 	return nil
 }
 

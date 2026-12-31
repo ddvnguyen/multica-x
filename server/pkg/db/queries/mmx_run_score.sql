@@ -235,14 +235,17 @@ DELETE FROM mmx_task_intake WHERE issue_id = $1;
 DELETE FROM mmx_task_intake WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1);
 
 -- name: LockMmxTaskIntakeForIssue :one
--- M-1279 intake lock, run on issue -> in_progress. Every issue that starts work
--- gets an intake row: with no profile yet, tier and budgets stay NULL. An
--- existing row keeps its saved values; locked_at is set once and never moved.
-INSERT INTO mmx_task_intake (issue_id, source, locked_at)
-VALUES ($1, 'auto', now())
+-- Intake lock, run on issue -> in_progress. The caller derives complexity_tier
+-- from the issue's Complexity property and passes it here; no property means
+-- the caller does not lock at all. An unlocked row takes the derived tier and
+-- is locked. An already-locked row is never changed (no row returned).
+INSERT INTO mmx_task_intake (issue_id, complexity_tier, source, locked_at)
+VALUES (sqlc.arg('issue_id')::uuid, sqlc.arg('complexity_tier')::text, 'auto', now())
 ON CONFLICT (issue_id) DO UPDATE SET
-    locked_at = COALESCE(mmx_task_intake.locked_at, EXCLUDED.locked_at),
+    complexity_tier = EXCLUDED.complexity_tier,
+    locked_at = EXCLUDED.locked_at,
     updated_at = now()
+WHERE mmx_task_intake.locked_at IS NULL
 RETURNING *;
 
 -- name: ListMmxRunScoreCandidates :many
@@ -288,19 +291,26 @@ VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (source_key) DO NOTHING;
 
 -- name: RecomputeMmxRetroAdjustment :exec
--- Cumulative retro adjustment for an issue, clamped to [-30, +10], stored on
--- its latest scored run. raw_score is never touched.
-UPDATE mmx_run_score
-SET retro_adjustment = (
-        SELECT LEAST(10, GREATEST(-30, COALESCE(SUM(e.delta), 0)))::int
-        FROM mmx_retro_event e WHERE e.issue_id = sqlc.arg('issue_id')::uuid
-    ),
-    updated_at = now()
-WHERE task_id = (
+-- Cumulative retro adjustment for an issue, clamped to [-30, +10]. It is carried
+-- on exactly one row per issue (the latest scored run); every other row of the
+-- issue holds 0, so summing retro_adjustment over rows counts it once. Rerun
+-- after every retro event and after every run-score upsert. raw_score is never
+-- touched.
+WITH anchor AS (
     SELECT s.task_id FROM mmx_run_score s
     WHERE s.issue_id = sqlc.arg('issue_id')::uuid
     ORDER BY s.created_at DESC LIMIT 1
-);
+), adj AS (
+    SELECT LEAST(10, GREATEST(-30, COALESCE(SUM(e.delta), 0)))::int AS value
+    FROM mmx_retro_event e WHERE e.issue_id = sqlc.arg('issue_id')::uuid
+)
+UPDATE mmx_run_score m
+SET retro_adjustment = CASE
+        WHEN m.task_id = (SELECT a.task_id FROM anchor a) THEN (SELECT adj.value FROM adj)
+        ELSE 0
+    END,
+    updated_at = now()
+WHERE m.issue_id = sqlc.arg('issue_id')::uuid;
 
 -- name: DeleteMmxRunScoreFailuresByWorkspace :exec
 DELETE FROM mmx_run_score_failure

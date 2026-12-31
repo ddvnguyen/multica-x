@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -18,8 +17,8 @@ const (
 )
 
 // recordMmxRetroOnStatusChange writes the retro event for an Owner done or
-// reopen and recomputes the clamped cumulative adjustment. It is flag-guarded
-// and best-effort: a failure is logged and never fails the status update.
+// reopen and re-places the clamped cumulative adjustment on the issue's latest
+// scored row. Called only from mmxOnIssueStatusChange (flag-guarded).
 func (h *Handler) recordMmxRetroOnStatusChange(ctx context.Context, issue db.Issue, prevStatus, actorType string) {
 	if prevStatus == issue.Status || actorType != "member" {
 		return
@@ -32,9 +31,6 @@ func (h *Handler) recordMmxRetroOnStatusChange(ctx context.Context, issue db.Iss
 	case prevStatus == "done":
 		kind, delta = "owner_reopen", mmxRetroOwnerReopenDelta
 	default:
-		return
-	}
-	if !featureflags.MmxRunScoringEnabled(ctx, h.FeatureFlags) {
 		return
 	}
 	// The key ties the event to this status change: replaying the same change

@@ -326,13 +326,19 @@ func (h *Handler) listMmxRunScores(w http.ResponseWriter, r *http.Request) {
 			"model_quality":   nullableText(row.ModelQuality),
 			"complexity_tier": nullableText(row.ComplexityTier),
 			"raw_score":       nullableInt4(row.RawScore),
-			"expected_score":  nullableInt4(row.ExpectedScore),
-			"harness_lift":    nullableInt4(row.HarnessLift),
-			"model_adj_score": nullableInt4(row.ModelAdjScore),
-			"model_fit":       nullableText(row.ModelFit),
-			"infra_failure":   row.InfraFailure,
-			"identity_score":  nullableInt4(row.IdentityScore),
-			"created_at":      row.CreatedAt.Time.Format(time.RFC3339),
+			// base_score is the unadjusted score; retro_adjustment is the issue's
+			// cumulative retro value carried on this row (0 on other rows of the
+			// issue); adjusted_score is base + retro, NULL while unscored.
+			"base_score":       nullableInt4(row.RawScore),
+			"retro_adjustment": nullableInt4(row.RetroAdjustment),
+			"adjusted_score":   adjustedScore(row.RawScore, row.RetroAdjustment),
+			"expected_score":   nullableInt4(row.ExpectedScore),
+			"harness_lift":     nullableInt4(row.HarnessLift),
+			"model_adj_score":  nullableInt4(row.ModelAdjScore),
+			"model_fit":        nullableText(row.ModelFit),
+			"infra_failure":    row.InfraFailure,
+			"identity_score":   nullableInt4(row.IdentityScore),
+			"created_at":       row.CreatedAt.Time.Format(time.RFC3339),
 		}
 		if !summaryOnly {
 			// M-1278: the columns are jsonb ([]byte); emitting them raw
@@ -431,6 +437,18 @@ func nullableInt8(v pgtype.Int8) any {
 		return nil
 	}
 	return v.Int64
+}
+
+// adjustedScore is base + retro adjustment, NULL while the run is unscored.
+func adjustedScore(raw, retro pgtype.Int4) any {
+	if !raw.Valid {
+		return nil
+	}
+	adj := raw.Int32
+	if retro.Valid {
+		adj += retro.Int32
+	}
+	return adj
 }
 
 func nullableInt4(v pgtype.Int4) any {

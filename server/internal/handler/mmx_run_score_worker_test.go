@@ -74,35 +74,6 @@ func countMmxRunScores(t *testing.T, taskIDs []string) int {
 	return n
 }
 
-func TestMmxRunScoreWorker_InProgressLocksIntake(t *testing.T) {
-	if testHandler == nil || testPool == nil {
-		t.Skip("database not available")
-	}
-	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
-	issueID := createIssueForMmxIntake(t, "mmx run score lock on in_progress")
-	if w := putMmxIntake(t, issueID, map[string]any{"complexity_tier": "C2"}); w.Code != http.StatusOK {
-		t.Fatalf("PUT intake: %d %s", w.Code, w.Body.String())
-	}
-
-	w := httptest.NewRecorder()
-	req := newRequest("PUT", "/api/issues/"+issueID+"?workspace_id="+testWorkspaceID, map[string]any{"status": "in_progress"})
-	req = withURLParams(req, "id", issueID)
-	testHandler.UpdateIssue(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("UpdateIssue to in_progress: %d %s", w.Code, w.Body.String())
-	}
-
-	var locked bool
-	var tier string
-	if err := testPool.QueryRow(context.Background(),
-		`SELECT locked_at IS NOT NULL, complexity_tier FROM mmx_task_intake WHERE issue_id = $1`, issueID).Scan(&locked, &tier); err != nil {
-		t.Fatalf("read intake: %v", err)
-	}
-	if !locked || tier != "C2" {
-		t.Fatalf("locked=%v tier=%q; want locked=true tier=C2", locked, tier)
-	}
-}
-
 func TestMmxRunScoreWorker_FlagOffLocksNothingAndWritesNothing(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")

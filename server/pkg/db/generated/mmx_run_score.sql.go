@@ -814,19 +814,27 @@ func (q *Queries) ListMmxTaskToolUseCounts(ctx context.Context, taskID pgtype.UU
 }
 
 const lockMmxTaskIntakeForIssue = `-- name: LockMmxTaskIntakeForIssue :one
-INSERT INTO mmx_task_intake (issue_id, source, locked_at)
-VALUES ($1, 'auto', now())
+INSERT INTO mmx_task_intake (issue_id, complexity_tier, source, locked_at)
+VALUES ($1::uuid, $2::text, 'auto', now())
 ON CONFLICT (issue_id) DO UPDATE SET
-    locked_at = COALESCE(mmx_task_intake.locked_at, EXCLUDED.locked_at),
+    complexity_tier = EXCLUDED.complexity_tier,
+    locked_at = EXCLUDED.locked_at,
     updated_at = now()
+WHERE mmx_task_intake.locked_at IS NULL
 RETURNING id, issue_id, complexity_tier, complexity_score, scope_repos, scope_layer, scope_ac_count, scope_est_files, expected_worktime_min, expected_eff_tokens, expected_turns, expected_handoffs, locked_at, source, created_at, updated_at
 `
 
-// M-1279 intake lock, run on issue -> in_progress. Every issue that starts work
-// gets an intake row: with no profile yet, tier and budgets stay NULL. An
-// existing row keeps its saved values; locked_at is set once and never moved.
-func (q *Queries) LockMmxTaskIntakeForIssue(ctx context.Context, issueID pgtype.UUID) (MmxTaskIntake, error) {
-	row := q.db.QueryRow(ctx, lockMmxTaskIntakeForIssue, issueID)
+type LockMmxTaskIntakeForIssueParams struct {
+	IssueID        pgtype.UUID `json:"issue_id"`
+	ComplexityTier string      `json:"complexity_tier"`
+}
+
+// Intake lock, run on issue -> in_progress. The caller derives complexity_tier
+// from the issue's Complexity property and passes it here; no property means
+// the caller does not lock at all. An unlocked row takes the derived tier and
+// is locked. An already-locked row is never changed (no row returned).
+func (q *Queries) LockMmxTaskIntakeForIssue(ctx context.Context, arg LockMmxTaskIntakeForIssueParams) (MmxTaskIntake, error) {
+	row := q.db.QueryRow(ctx, lockMmxTaskIntakeForIssue, arg.IssueID, arg.ComplexityTier)
 	var i MmxTaskIntake
 	err := row.Scan(
 		&i.ID,
@@ -850,21 +858,28 @@ func (q *Queries) LockMmxTaskIntakeForIssue(ctx context.Context, issueID pgtype.
 }
 
 const recomputeMmxRetroAdjustment = `-- name: RecomputeMmxRetroAdjustment :exec
-UPDATE mmx_run_score
-SET retro_adjustment = (
-        SELECT LEAST(10, GREATEST(-30, COALESCE(SUM(e.delta), 0)))::int
-        FROM mmx_retro_event e WHERE e.issue_id = $1::uuid
-    ),
-    updated_at = now()
-WHERE task_id = (
+WITH anchor AS (
     SELECT s.task_id FROM mmx_run_score s
     WHERE s.issue_id = $1::uuid
     ORDER BY s.created_at DESC LIMIT 1
+), adj AS (
+    SELECT LEAST(10, GREATEST(-30, COALESCE(SUM(e.delta), 0)))::int AS value
+    FROM mmx_retro_event e WHERE e.issue_id = $1::uuid
 )
+UPDATE mmx_run_score m
+SET retro_adjustment = CASE
+        WHEN m.task_id = (SELECT a.task_id FROM anchor a) THEN (SELECT adj.value FROM adj)
+        ELSE 0
+    END,
+    updated_at = now()
+WHERE m.issue_id = $1::uuid
 `
 
-// Cumulative retro adjustment for an issue, clamped to [-30, +10], stored on
-// its latest scored run. raw_score is never touched.
+// Cumulative retro adjustment for an issue, clamped to [-30, +10]. It is carried
+// on exactly one row per issue (the latest scored run); every other row of the
+// issue holds 0, so summing retro_adjustment over rows counts it once. Rerun
+// after every retro event and after every run-score upsert. raw_score is never
+// touched.
 func (q *Queries) RecomputeMmxRetroAdjustment(ctx context.Context, issueID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, recomputeMmxRetroAdjustment, issueID)
 	return err
