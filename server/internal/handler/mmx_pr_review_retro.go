@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"log/slog"
 
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 type ghPullRequestReviewPayload struct {
-	Action       string `json:"action"`
-	Review       struct {
+	Action string `json:"action"`
+	Review struct {
 		ID    int64  `json:"id"`
 		State string `json:"state"`
 	} `json:"review"`
@@ -32,6 +33,9 @@ type ghPullRequestReviewPayload struct {
 // CHANGES_REQUESTED) onto issues auto-linked to the PR. Best-effort: missing
 // rows or installations are skipped silently.
 func (h *Handler) handlePullRequestReviewEvent(ctx context.Context, body []byte) {
+	if !featureflags.MmxRunScoringEnabled(ctx, h.FeatureFlags) {
+		return
+	}
 	var p ghPullRequestReviewPayload
 	if err := json.Unmarshal(body, &p); err != nil {
 		slog.Warn("github: bad pull_request_review payload", "err", err)
@@ -62,6 +66,6 @@ func (h *Handler) handlePullRequestReviewEvent(ctx context.Context, body []byte)
 		if err != nil {
 			continue
 		}
-		h.recordMmxRetroOnPRReview(ctx, inst.WorkspaceID, issueIDs, p.Review.ID, state)
+		h.recordMmxRetroOnPRReview(ctx, issueIDs, p.Review.ID, state)
 	}
 }

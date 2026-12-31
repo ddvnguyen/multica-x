@@ -8,7 +8,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -65,10 +64,7 @@ const (
 // re-places the clamped cumulative adjustment. Best-effort and flag-guarded by
 // the caller. sourceKey is anchored on review.id so replaying the same review
 // never double-counts.
-func (h *Handler) recordMmxRetroOnPRReview(ctx context.Context, wsID pgtype.UUID, issueIDs []pgtype.UUID, reviewID int64, state string) {
-	if !featureflags.MmxRunScoringEnabled(ctx, h.FeatureFlags) {
-		return
-	}
+func (h *Handler) recordMmxRetroOnPRReview(ctx context.Context, issueIDs []pgtype.UUID, reviewID int64, state string) {
 	var kind string
 	var delta int32
 	switch state {
@@ -99,5 +95,4 @@ func (h *Handler) recordMmxRetroOnPRReview(ctx context.Context, wsID pgtype.UUID
 			slog.Warn("mmx retro recompute failed", "issue_id", uuidToString(issue.ID), "error", err)
 		}
 	}
-	_ = wsID
 }
