@@ -52,16 +52,16 @@ func (h *Handler) getMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issue_id":              uuidToString(row.IssueID),
-		"complexity_tier":       row.ComplexityTier,
-		"complexity_score":      row.ComplexityScore,
+		"complexity_tier":       nullableText(row.ComplexityTier),
+		"complexity_score":      nullableFloat8(row.ComplexityScore),
 		"scope_repos":           row.ScopeRepos,
 		"scope_layer":           row.ScopeLayer,
-		"scope_ac_count":        row.ScopeAcCount,
-		"scope_est_files":       row.ScopeEstFiles,
-		"expected_worktime_min": row.ExpectedWorktimeMin,
+		"scope_ac_count":        nullableInt4(row.ScopeAcCount),
+		"scope_est_files":       nullableInt4(row.ScopeEstFiles),
+		"expected_worktime_min": nullableFloat8(row.ExpectedWorktimeMin),
 		"expected_eff_tokens":   nullableInt8(row.ExpectedEffTokens),
-		"expected_turns":        row.ExpectedTurns,
-		"expected_handoffs":     row.ExpectedHandoffs,
+		"expected_turns":        nullableInt4(row.ExpectedTurns),
+		"expected_handoffs":     nullableInt4(row.ExpectedHandoffs),
 		"locked_at":             timestamptzString(row.LockedAt),
 		"source":                row.Source,
 	})
@@ -110,16 +110,16 @@ func (h *Handler) putMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 	var unlocked pgtype.Timestamptz
 	row, err := h.Queries.UpsertMmxTaskIntake(r.Context(), db.UpsertMmxTaskIntakeParams{
 		IssueID:             issueID,
-		ComplexityTier:      in.ComplexityTier,
-		ComplexityScore:     in.ComplexityScore,
+		ComplexityTier:      pgtype.Text{String: in.ComplexityTier, Valid: true},
+		ComplexityScore:     pgtype.Float8{Float64: in.ComplexityScore, Valid: true},
 		ScopeRepos:          in.ScopeRepos,
 		ScopeLayer:          in.ScopeLayer,
-		ScopeAcCount:        int32(in.ScopeACCount),
-		ScopeEstFiles:       int32(in.ScopeEstFiles),
-		ExpectedWorktimeMin: in.ExpectedWorktimeMin,
+		ScopeAcCount:        pgtype.Int4{Int32: int32(in.ScopeACCount), Valid: true},
+		ScopeEstFiles:       pgtype.Int4{Int32: int32(in.ScopeEstFiles), Valid: true},
+		ExpectedWorktimeMin: pgtype.Float8{Float64: in.ExpectedWorktimeMin, Valid: true},
 		ExpectedEffTokens:   int8Param(in.ExpectedEffTokens),
-		ExpectedTurns:       int32(in.ExpectedTurns),
-		ExpectedHandoffs:    int32(in.ExpectedHandoffs),
+		ExpectedTurns:       pgtype.Int4{Int32: int32(in.ExpectedTurns), Valid: true},
+		ExpectedHandoffs:    pgtype.Int4{Int32: int32(in.ExpectedHandoffs), Valid: true},
 		LockedAt:            unlocked,
 		Source:              "manual",
 	})
@@ -135,7 +135,7 @@ func (h *Handler) putMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "upsert failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": uuidToString(row.ID), "complexity_tier": row.ComplexityTier})
+	writeJSON(w, http.StatusOK, map[string]any{"id": uuidToString(row.ID), "complexity_tier": nullableText(row.ComplexityTier)})
 }
 
 func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
@@ -153,9 +153,17 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			since = t
 		}
 	}
+	// Window is [since, until): until is optional and open-ended when absent.
+	until := pgtype.Timestamptz{}
+	if v := r.URL.Query().Get("until"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			until = pgtype.Timestamptz{Time: t, Valid: true}
+		}
+	}
 	rows, err := h.Queries.RsiRollup(r.Context(), db.RsiRollupParams{
 		WorkspaceID:      wsID,
 		CreatedAt:        pgtype.Timestamptz{Time: since, Valid: true},
+		Until:            until,
 		HiddenProjectIds: hidden.Param(),
 	})
 	if err != nil {
@@ -190,7 +198,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		buckets = append(buckets, map[string]any{
-			"complexity_tier": row.ComplexityTier,
+			"complexity_tier": nullableText(row.ComplexityTier),
 			"total_runs":      row.TotalRuns,
 			"avg_raw_score":   bucketAvgRaw,
 			"avg_model_adj":   bucketAvgAdj,

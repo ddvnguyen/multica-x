@@ -188,12 +188,13 @@ SELECT
     (avg(raw_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_raw_score,
     (avg(model_adj_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_model_adj,
     count(*) FILTER (WHERE infra_failure)::bigint AS infra_failures,
-    count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs,
+    count(*) FILTER (WHERE NOT infra_failure AND outcome_class IS DISTINCT FROM 'cancelled')::bigint AS agent_runs,
     count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_raw_runs,
     count(model_adj_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_model_adj_runs
 FROM mmx_run_score
 WHERE mmx_run_score.workspace_id = $1
   AND mmx_run_score.created_at >= $2
+  AND (sqlc.narg('until')::timestamptz IS NULL OR mmx_run_score.created_at < sqlc.narg('until')::timestamptz)
   AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
     SELECT 1 FROM issue hidden_issue
     WHERE hidden_issue.id = mmx_run_score.issue_id
@@ -234,28 +235,89 @@ DELETE FROM mmx_task_intake WHERE issue_id = $1;
 DELETE FROM mmx_task_intake WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1);
 
 -- name: LockMmxTaskIntakeForIssue :one
--- M-1279 intake lock, run on issue -> in_progress. Only an existing intake row
--- is locked; its values are kept as saved. locked_at is set once and never moved.
-UPDATE mmx_task_intake
-SET locked_at = COALESCE(locked_at, now()), updated_at = now()
-WHERE issue_id = $1
+-- M-1279 intake lock, run on issue -> in_progress. Every issue that starts work
+-- gets an intake row: with no profile yet, tier and budgets stay NULL. An
+-- existing row keeps its saved values; locked_at is set once and never moved.
+INSERT INTO mmx_task_intake (issue_id, source, locked_at)
+VALUES ($1, 'auto', now())
+ON CONFLICT (issue_id) DO UPDATE SET
+    locked_at = COALESCE(mmx_task_intake.locked_at, EXCLUDED.locked_at),
+    updated_at = now()
 RETURNING *;
 
 -- name: ListMmxRunScoreCandidates :many
 -- Terminal, issue-bound tasks finished at or after :since that have no score
 -- row yet. Issueless tasks are excluded here: their rows would have no project
 -- to filter visibility by (see M-1278 private-project carry-over).
+-- A cancelled task waits until :settle_before so late usage rows are counted.
+-- A task that failed to score :max_attempts times leaves the queue.
 SELECT t.id AS task_id, t.issue_id, t.agent_id, t.runtime_id, t.status,
     t.error, t.failure_reason, t.created_at, t.dispatched_at, t.started_at,
     t.completed_at, i.workspace_id
 FROM agent_task_queue t
 JOIN issue i ON i.id = t.issue_id
+LEFT JOIN mmx_run_score_failure f ON f.task_id = t.id
 WHERE t.status IN ('completed', 'failed', 'cancelled')
   AND t.issue_id IS NOT NULL
   AND t.completed_at >= sqlc.arg('since')::timestamptz
+  AND (t.status <> 'cancelled' OR t.completed_at <= sqlc.arg('settle_before')::timestamptz)
+  AND (f.task_id IS NULL OR f.attempts < sqlc.arg('max_attempts')::int)
   AND NOT EXISTS (SELECT 1 FROM mmx_run_score s WHERE s.task_id = t.id)
 ORDER BY t.completed_at ASC
 LIMIT sqlc.arg('max_rows')::int;
+
+-- name: RecordMmxRunScoreFailure :exec
+INSERT INTO mmx_run_score_failure (task_id, attempts, last_error, updated_at)
+VALUES ($1, 1, $2, now())
+ON CONFLICT (task_id) DO UPDATE SET
+    attempts = mmx_run_score_failure.attempts + 1,
+    last_error = EXCLUDED.last_error,
+    updated_at = now();
+
+-- name: GetMmxModelPricingByModel :one
+-- Pricing for a model: the highest-rated enabled tier that names it. The cost
+-- regime and config come from that tier row, never from the model name.
+SELECT cost_model, cost_config FROM model_tier
+WHERE workspace_id = $1 AND model = $2 AND enabled
+ORDER BY quality DESC NULLS LAST
+LIMIT 1;
+
+-- name: InsertMmxRetroEvent :execrows
+INSERT INTO mmx_retro_event (workspace_id, issue_id, kind, delta, source_key)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (source_key) DO NOTHING;
+
+-- name: RecomputeMmxRetroAdjustment :exec
+-- Cumulative retro adjustment for an issue, clamped to [-30, +10], stored on
+-- its latest scored run. raw_score is never touched.
+UPDATE mmx_run_score
+SET retro_adjustment = (
+        SELECT LEAST(10, GREATEST(-30, COALESCE(SUM(e.delta), 0)))::int
+        FROM mmx_retro_event e WHERE e.issue_id = sqlc.arg('issue_id')::uuid
+    ),
+    updated_at = now()
+WHERE task_id = (
+    SELECT s.task_id FROM mmx_run_score s
+    WHERE s.issue_id = sqlc.arg('issue_id')::uuid
+    ORDER BY s.created_at DESC LIMIT 1
+);
+
+-- name: DeleteMmxRunScoreFailuresByWorkspace :exec
+DELETE FROM mmx_run_score_failure
+WHERE task_id IN (
+    SELECT t.id FROM agent_task_queue t JOIN issue i ON i.id = t.issue_id
+    WHERE i.workspace_id = $1
+);
+
+-- name: DeleteMmxRunScoreFailuresByIssue :exec
+DELETE FROM mmx_run_score_failure
+WHERE task_id IN (SELECT t.id FROM agent_task_queue t WHERE t.issue_id = $1);
+
+-- name: DeleteMmxRetroEventsByWorkspace :exec
+DELETE FROM mmx_retro_event WHERE workspace_id = $1;
+
+-- name: DeleteMmxRetroEventsByIssue :exec
+DELETE FROM mmx_retro_event WHERE issue_id = $1;
 
 -- name: GetMmxTaskUsageTotals :one
 SELECT COALESCE(SUM(input_tokens), 0)::bigint AS input_tokens,

@@ -28,6 +28,14 @@ const MmxRunScoreBatchSize = 50
 // in this window are scored; older history is never backfilled.
 const MmxRunScoreLookback = 24 * time.Hour
 
+// MmxRunScoreSettleDelay holds a cancelled task back until its late usage rows
+// have had time to land, so its cost and tokens are counted once, complete.
+const MmxRunScoreSettleDelay = 2 * time.Minute
+
+// MmxRunScoreMaxAttempts stops retrying a task whose scoring keeps failing, so
+// it cannot occupy batch slots forever and starve newer tasks.
+const MmxRunScoreMaxAttempts = 3
+
 // mmxRunScoreAdvisoryKey serializes ticks across replicas via
 // pg_try_advisory_xact_lock.
 const mmxRunScoreAdvisoryKey int64 = 7279004939370001
@@ -68,8 +76,10 @@ func (w *MmxRunScoreWorker) Tick(ctx context.Context) (int, error) {
 
 	q := db.New(tx)
 	cands, err := q.ListMmxRunScoreCandidates(ctx, db.ListMmxRunScoreCandidatesParams{
-		Since:   pgtype.Timestamptz{Time: since, Valid: true},
-		MaxRows: MmxRunScoreBatchSize,
+		Since:        pgtype.Timestamptz{Time: since, Valid: true},
+		SettleBefore: pgtype.Timestamptz{Time: now.Add(-MmxRunScoreSettleDelay), Valid: true},
+		MaxAttempts:  MmxRunScoreMaxAttempts,
+		MaxRows:      MmxRunScoreBatchSize,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("list candidates: %w", err)
@@ -85,6 +95,14 @@ func (w *MmxRunScoreWorker) Tick(ctx context.Context) (int, error) {
 		if err := scoreMmxCandidate(ctx, db.New(sp), c, now); err != nil {
 			_ = sp.Rollback(ctx)
 			slog.Warn("mmx run score: task skipped", "task_id", mmxUUIDText(c.TaskID), "error", err)
+			// Record the failure on the outer transaction: the savepoint's
+			// work was rolled back, the attempt count must survive.
+			if ferr := q.RecordMmxRunScoreFailure(ctx, db.RecordMmxRunScoreFailureParams{
+				TaskID:    c.TaskID,
+				LastError: err.Error(),
+			}); ferr != nil {
+				slog.Warn("mmx run score: failure record failed", "task_id", mmxUUIDText(c.TaskID), "error", ferr)
+			}
 			continue
 		}
 		if err := sp.Commit(ctx); err != nil {
@@ -150,7 +168,7 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 	intake, err := q.GetMmxTaskIntakeByIssue(ctx, c.IssueID)
 	switch {
 	case err == nil:
-		tier = intake.ComplexityTier
+		tier = textOf(intake.ComplexityTier)
 		if intake.ExpectedEffTokens.Valid && intake.ExpectedEffTokens.Int64 > 0 {
 			v := intake.ExpectedEffTokens.Int64
 			expectedEffTokens = &v
@@ -212,8 +230,7 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 
 	// Tokens and cost from task_usage.
 	var effective *int64
-	var cacheHit, cost, costPerCx pgtype.Float8
-	var costModel pgtype.Text
+	var cacheHit, costPerCx pgtype.Float8
 	var inputTok, outputTok, cacheReadTok, cacheWriteTok pgtype.Int8
 	if usage.UsageRows > 0 {
 		eff := EffectiveTokens(usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens, usage.CacheWriteTokens)
@@ -225,17 +242,13 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 		if denom := usage.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens; denom > 0 {
 			cacheHit = pgtype.Float8{Float64: float64(usage.CacheReadTokens) / float64(denom), Valid: true}
 		}
-		// Priced only when every usage row carries a cost.
-		if usage.PricedRows == usage.UsageRows {
-			usd := float64(usage.CostUsdTicks) / 1e10
-			cost = pgtype.Float8{Float64: usd, Valid: true}
-			if usage.Model != "" {
-				costModel = pgtype.Text{String: usage.Model, Valid: true}
-			}
-			if hasBudget && budget.Weight > 0 {
-				costPerCx = pgtype.Float8{Float64: usd / budget.Weight, Valid: true}
-			}
-		}
+	}
+	cost, costModel, err := mmxSessionCost(ctx, q, c.WorkspaceID, usage)
+	if err != nil {
+		return err
+	}
+	if cost.Valid && hasBudget && budget.Weight > 0 {
+		costPerCx = pgtype.Float8{Float64: cost.Float64 / budget.Weight, Valid: true}
 	}
 
 	// Model quality Q comes from the highest enabled model_tier row.
@@ -407,6 +420,47 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 		return fmt.Errorf("upsert run score: %w", err)
 	}
 	return nil
+}
+
+// mmxSessionCost prices a run with the cost regime of the model's tier
+// (model_tier.cost_model / cost_config). Only token_quota is sourced here:
+// hour_quota and local_power need lease or host telemetry this worker does not
+// read, so their cost stays NULL while the regime is still recorded. A
+// token_quota tier with no price configured also yields NULL, never 0.
+// costModel is the tier regime, never the model name.
+func mmxSessionCost(ctx context.Context, q *db.Queries, wsID pgtype.UUID, usage db.GetMmxTaskUsageTotalsRow) (pgtype.Float8, pgtype.Text, error) {
+	var cost pgtype.Float8
+	var costModel pgtype.Text
+	if usage.UsageRows == 0 || usage.Model == "" {
+		return cost, costModel, nil
+	}
+	pricing, err := q.GetMmxModelPricingByModel(ctx, db.GetMmxModelPricingByModelParams{
+		WorkspaceID: wsID,
+		Model:       usage.Model,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return cost, costModel, nil
+	}
+	if err != nil {
+		return cost, costModel, fmt.Errorf("model pricing: %w", err)
+	}
+	regime := CostModelFromTier(pricing.CostModel)
+	costModel = pgtype.Text{String: regime, Valid: true}
+	if regime != CostModelTokenQuota {
+		return cost, costModel, nil
+	}
+	p := TokenPricingFromConfig(ParseCostConfig(pricing.CostConfig))
+	if p.InputPer1MUso <= 0 && p.OutputPer1MUso <= 0 && p.CacheReadPer1MUso <= 0 && p.CacheWritePer1MUso <= 0 {
+		return cost, costModel, nil
+	}
+	br := ComputeSessionCost(regime, pricing.CostConfig, Usage{
+		InputTokens:      usage.InputTokens,
+		OutputTokens:     usage.OutputTokens,
+		CacheReadTokens:  usage.CacheReadTokens,
+		CacheWriteTokens: usage.CacheWriteTokens,
+	}, 0, nil, nil)
+	cost = pgtype.Float8{Float64: br.EstimatedUSD, Valid: true}
+	return cost, costModel, nil
 }
 
 type mmxReceiptView struct {
