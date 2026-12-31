@@ -45,7 +45,7 @@ INSERT INTO mmx_run_score (
     turns_count, steps_count, turns_ratio, compaction_count, subagent_spawns,
     tools_used_json, mcp_servers_used, total_tool_calls, tool_error_count, tool_error_rate,
     repeat_tool_loops,
-    skills_injected, skills_loaded, skill_utilization_ratio,
+    skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio,
     identity_behavior_json, identity_score,
     outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
     handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
@@ -57,9 +57,9 @@ INSERT INTO mmx_run_score (
     $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32,
     $33, $34, $35, $36, $37,
     $38, $39, $40, $41, $42, $43,
-    $44, $45, $46,
-    $47, $48,
-    $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, now(), $62
+    $44, $45, $46, $47,
+    $48, $49,
+    $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, now(), $63
 )
 ON CONFLICT (task_id) DO UPDATE SET
     issue_id = EXCLUDED.issue_id,
@@ -106,6 +106,7 @@ ON CONFLICT (task_id) DO UPDATE SET
     repeat_tool_loops = EXCLUDED.repeat_tool_loops,
     skills_injected = EXCLUDED.skills_injected,
     skills_loaded = EXCLUDED.skills_loaded,
+    skills_loaded_names = EXCLUDED.skills_loaded_names,
     skill_utilization_ratio = EXCLUDED.skill_utilization_ratio,
     identity_behavior_json = EXCLUDED.identity_behavior_json,
     identity_score = EXCLUDED.identity_score,
@@ -139,7 +140,7 @@ SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, ti
     turns_count, steps_count, turns_ratio, compaction_count, subagent_spawns,
     tools_used_json, mcp_servers_used, total_tool_calls, tool_error_count, tool_error_rate,
     repeat_tool_loops,
-    skills_injected, skills_loaded, skill_utilization_ratio,
+    skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio,
     identity_behavior_json, identity_score,
     outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
     handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
@@ -159,7 +160,7 @@ SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, ti
     turns_count, steps_count, turns_ratio, compaction_count, subagent_spawns,
     tools_used_json, mcp_servers_used, total_tool_calls, tool_error_count, tool_error_rate,
     repeat_tool_loops,
-    skills_injected, skills_loaded, skill_utilization_ratio,
+    skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio,
     identity_behavior_json, identity_score,
     outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
     handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
@@ -184,13 +185,16 @@ LIMIT sqlc.arg('limit_count')::int;
 SELECT
     complexity_tier,
     count(*)::bigint AS total_runs,
-    COALESCE(avg(raw_score) FILTER (WHERE NOT infra_failure), 0)::double precision AS avg_raw_score,
-    COALESCE(avg(model_adj_score) FILTER (WHERE NOT infra_failure), 0)::double precision AS avg_model_adj,
+    (avg(raw_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_raw_score,
+    (avg(model_adj_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_model_adj,
     count(*) FILTER (WHERE infra_failure)::bigint AS infra_failures,
-    count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs
+    count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs,
+    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_raw_runs,
+    count(model_adj_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_model_adj_runs
 FROM mmx_run_score
 WHERE mmx_run_score.workspace_id = $1
   AND mmx_run_score.created_at >= $2
+  AND (sqlc.narg('until')::timestamptz IS NULL OR mmx_run_score.created_at < sqlc.narg('until')::timestamptz)
   AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
     SELECT 1 FROM issue hidden_issue
     WHERE hidden_issue.id = mmx_run_score.issue_id
@@ -231,28 +235,99 @@ DELETE FROM mmx_task_intake WHERE issue_id = $1;
 DELETE FROM mmx_task_intake WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1);
 
 -- name: LockMmxTaskIntakeForIssue :one
--- M-1279 intake lock, run on issue -> in_progress. Only an existing intake row
--- is locked; its values are kept as saved. locked_at is set once and never moved.
-UPDATE mmx_task_intake
-SET locked_at = COALESCE(locked_at, now()), updated_at = now()
-WHERE issue_id = $1
+-- Intake lock, run on issue -> in_progress. The caller derives complexity_tier
+-- from the issue's Complexity property and passes it here; no property means
+-- the caller does not lock at all. An unlocked row takes the derived tier and
+-- is locked. An already-locked row is never changed (no row returned).
+INSERT INTO mmx_task_intake (issue_id, complexity_tier, source, locked_at)
+VALUES (sqlc.arg('issue_id')::uuid, sqlc.arg('complexity_tier')::text, 'auto', now())
+ON CONFLICT (issue_id) DO UPDATE SET
+    complexity_tier = EXCLUDED.complexity_tier,
+    locked_at = EXCLUDED.locked_at,
+    updated_at = now()
+WHERE mmx_task_intake.locked_at IS NULL
 RETURNING *;
 
 -- name: ListMmxRunScoreCandidates :many
 -- Terminal, issue-bound tasks finished at or after :since that have no score
 -- row yet. Issueless tasks are excluded here: their rows would have no project
 -- to filter visibility by (see M-1278 private-project carry-over).
+-- A cancelled task waits until :settle_before so late usage rows are counted.
+-- A task that failed to score :max_attempts times leaves the queue.
 SELECT t.id AS task_id, t.issue_id, t.agent_id, t.runtime_id, t.status,
     t.error, t.failure_reason, t.created_at, t.dispatched_at, t.started_at,
     t.completed_at, i.workspace_id
 FROM agent_task_queue t
 JOIN issue i ON i.id = t.issue_id
+LEFT JOIN mmx_run_score_failure f ON f.task_id = t.id
 WHERE t.status IN ('completed', 'failed', 'cancelled')
   AND t.issue_id IS NOT NULL
   AND t.completed_at >= sqlc.arg('since')::timestamptz
+  AND (t.status <> 'cancelled' OR t.completed_at <= sqlc.arg('settle_before')::timestamptz)
+  AND (f.task_id IS NULL OR f.attempts < sqlc.arg('max_attempts')::int)
   AND NOT EXISTS (SELECT 1 FROM mmx_run_score s WHERE s.task_id = t.id)
 ORDER BY t.completed_at ASC
 LIMIT sqlc.arg('max_rows')::int;
+
+-- name: RecordMmxRunScoreFailure :exec
+INSERT INTO mmx_run_score_failure (task_id, attempts, last_error, updated_at)
+VALUES ($1, 1, $2, now())
+ON CONFLICT (task_id) DO UPDATE SET
+    attempts = mmx_run_score_failure.attempts + 1,
+    last_error = EXCLUDED.last_error,
+    updated_at = now();
+
+-- name: GetMmxModelPricingByModel :one
+-- Pricing for a model: the highest-rated enabled tier that names it. The cost
+-- regime and config come from that tier row, never from the model name.
+SELECT cost_model, cost_config FROM model_tier
+WHERE workspace_id = $1 AND model = $2 AND enabled
+ORDER BY quality DESC NULLS LAST
+LIMIT 1;
+
+-- name: InsertMmxRetroEvent :execrows
+INSERT INTO mmx_retro_event (workspace_id, issue_id, kind, delta, source_key)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (source_key) DO NOTHING;
+
+-- name: RecomputeMmxRetroAdjustment :exec
+-- Cumulative retro adjustment for an issue, clamped to [-30, +10]. It is carried
+-- on exactly one row per issue (the latest scored run); every other row of the
+-- issue holds 0, so summing retro_adjustment over rows counts it once. Rerun
+-- after every retro event and after every run-score upsert. raw_score is never
+-- touched.
+WITH anchor AS (
+    SELECT s.task_id FROM mmx_run_score s
+    WHERE s.issue_id = sqlc.arg('issue_id')::uuid
+    ORDER BY s.created_at DESC LIMIT 1
+), adj AS (
+    SELECT LEAST(10, GREATEST(-30, COALESCE(SUM(e.delta), 0)))::int AS value
+    FROM mmx_retro_event e WHERE e.issue_id = sqlc.arg('issue_id')::uuid
+)
+UPDATE mmx_run_score m
+SET retro_adjustment = CASE
+        WHEN m.task_id = (SELECT a.task_id FROM anchor a) THEN (SELECT adj.value FROM adj)
+        ELSE 0
+    END,
+    updated_at = now()
+WHERE m.issue_id = sqlc.arg('issue_id')::uuid;
+
+-- name: DeleteMmxRunScoreFailuresByWorkspace :exec
+DELETE FROM mmx_run_score_failure
+WHERE task_id IN (
+    SELECT t.id FROM agent_task_queue t JOIN issue i ON i.id = t.issue_id
+    WHERE i.workspace_id = $1
+);
+
+-- name: DeleteMmxRunScoreFailuresByIssue :exec
+DELETE FROM mmx_run_score_failure
+WHERE task_id IN (SELECT t.id FROM agent_task_queue t WHERE t.issue_id = $1);
+
+-- name: DeleteMmxRetroEventsByWorkspace :exec
+DELETE FROM mmx_retro_event WHERE workspace_id = $1;
+
+-- name: DeleteMmxRetroEventsByIssue :exec
+DELETE FROM mmx_retro_event WHERE issue_id = $1;
 
 -- name: GetMmxTaskUsageTotals :one
 SELECT COALESCE(SUM(input_tokens), 0)::bigint AS input_tokens,
@@ -283,6 +358,15 @@ FROM task_message
 WHERE task_id = $1 AND type = 'tool-use'
 GROUP BY tool
 ORDER BY tool;
+
+-- name: ListMmxTaskSkillToolInputs :many
+SELECT input
+FROM task_message
+WHERE task_id = $1
+  AND type = 'tool-use'
+  AND tool = 'Skill'
+  AND input IS NOT NULL
+ORDER BY seq ASC;
 
 -- name: GetMmxTaskStepStats :one
 SELECT COUNT(DISTINCT step_index)::bigint AS turns,

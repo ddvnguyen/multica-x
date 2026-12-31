@@ -11,6 +11,47 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const deleteMmxRetroEventsByIssue = `-- name: DeleteMmxRetroEventsByIssue :exec
+DELETE FROM mmx_retro_event WHERE issue_id = $1
+`
+
+func (q *Queries) DeleteMmxRetroEventsByIssue(ctx context.Context, issueID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMmxRetroEventsByIssue, issueID)
+	return err
+}
+
+const deleteMmxRetroEventsByWorkspace = `-- name: DeleteMmxRetroEventsByWorkspace :exec
+DELETE FROM mmx_retro_event WHERE workspace_id = $1
+`
+
+func (q *Queries) DeleteMmxRetroEventsByWorkspace(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMmxRetroEventsByWorkspace, workspaceID)
+	return err
+}
+
+const deleteMmxRunScoreFailuresByIssue = `-- name: DeleteMmxRunScoreFailuresByIssue :exec
+DELETE FROM mmx_run_score_failure
+WHERE task_id IN (SELECT t.id FROM agent_task_queue t WHERE t.issue_id = $1)
+`
+
+func (q *Queries) DeleteMmxRunScoreFailuresByIssue(ctx context.Context, issueID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMmxRunScoreFailuresByIssue, issueID)
+	return err
+}
+
+const deleteMmxRunScoreFailuresByWorkspace = `-- name: DeleteMmxRunScoreFailuresByWorkspace :exec
+DELETE FROM mmx_run_score_failure
+WHERE task_id IN (
+    SELECT t.id FROM agent_task_queue t JOIN issue i ON i.id = t.issue_id
+    WHERE i.workspace_id = $1
+)
+`
+
+func (q *Queries) DeleteMmxRunScoreFailuresByWorkspace(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMmxRunScoreFailuresByWorkspace, workspaceID)
+	return err
+}
+
 const deleteMmxRunScoresByIssue = `-- name: DeleteMmxRunScoresByIssue :exec
 DELETE FROM mmx_run_score WHERE issue_id = $1
 `
@@ -56,6 +97,32 @@ func (q *Queries) DeleteMmxTaskIntakesByWorkspace(ctx context.Context, workspace
 	return err
 }
 
+const getMmxModelPricingByModel = `-- name: GetMmxModelPricingByModel :one
+SELECT cost_model, cost_config FROM model_tier
+WHERE workspace_id = $1 AND model = $2 AND enabled
+ORDER BY quality DESC NULLS LAST
+LIMIT 1
+`
+
+type GetMmxModelPricingByModelParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Model       string      `json:"model"`
+}
+
+type GetMmxModelPricingByModelRow struct {
+	CostModel  string `json:"cost_model"`
+	CostConfig []byte `json:"cost_config"`
+}
+
+// Pricing for a model: the highest-rated enabled tier that names it. The cost
+// regime and config come from that tier row, never from the model name.
+func (q *Queries) GetMmxModelPricingByModel(ctx context.Context, arg GetMmxModelPricingByModelParams) (GetMmxModelPricingByModelRow, error) {
+	row := q.db.QueryRow(ctx, getMmxModelPricingByModel, arg.WorkspaceID, arg.Model)
+	var i GetMmxModelPricingByModelRow
+	err := row.Scan(&i.CostModel, &i.CostConfig)
+	return i, err
+}
+
 const getMmxModelQualityByModel = `-- name: GetMmxModelQualityByModel :one
 SELECT quality FROM model_tier
 WHERE workspace_id = $1 AND model = $2 AND enabled AND quality IS NOT NULL
@@ -89,7 +156,7 @@ SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, ti
     turns_count, steps_count, turns_ratio, compaction_count, subagent_spawns,
     tools_used_json, mcp_servers_used, total_tool_calls, tool_error_count, tool_error_rate,
     repeat_tool_loops,
-    skills_injected, skills_loaded, skill_utilization_ratio,
+    skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio,
     identity_behavior_json, identity_score,
     outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
     handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
@@ -145,6 +212,7 @@ type GetMmxRunScoreByTaskRow struct {
 	RepeatToolLoops       pgtype.Int4        `json:"repeat_tool_loops"`
 	SkillsInjected        pgtype.Int4        `json:"skills_injected"`
 	SkillsLoaded          pgtype.Int4        `json:"skills_loaded"`
+	SkillsLoadedNames     []string           `json:"skills_loaded_names"`
 	SkillUtilizationRatio pgtype.Float8      `json:"skill_utilization_ratio"`
 	IdentityBehaviorJson  []byte             `json:"identity_behavior_json"`
 	IdentityScore         pgtype.Int4        `json:"identity_score"`
@@ -215,6 +283,7 @@ func (q *Queries) GetMmxRunScoreByTask(ctx context.Context, taskID pgtype.UUID) 
 		&i.RepeatToolLoops,
 		&i.SkillsInjected,
 		&i.SkillsLoaded,
+		&i.SkillsLoadedNames,
 		&i.SkillUtilizationRatio,
 		&i.IdentityBehaviorJson,
 		&i.IdentityScore,
@@ -361,23 +430,56 @@ func (q *Queries) GetMmxTaskUsageTotals(ctx context.Context, taskID pgtype.UUID)
 	return i, err
 }
 
+const insertMmxRetroEvent = `-- name: InsertMmxRetroEvent :execrows
+INSERT INTO mmx_retro_event (workspace_id, issue_id, kind, delta, source_key)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (source_key) DO NOTHING
+`
+
+type InsertMmxRetroEventParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	Kind        string      `json:"kind"`
+	Delta       int32       `json:"delta"`
+	SourceKey   string      `json:"source_key"`
+}
+
+func (q *Queries) InsertMmxRetroEvent(ctx context.Context, arg InsertMmxRetroEventParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertMmxRetroEvent,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.Kind,
+		arg.Delta,
+		arg.SourceKey,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listMmxRunScoreCandidates = `-- name: ListMmxRunScoreCandidates :many
 SELECT t.id AS task_id, t.issue_id, t.agent_id, t.runtime_id, t.status,
     t.error, t.failure_reason, t.created_at, t.dispatched_at, t.started_at,
     t.completed_at, i.workspace_id
 FROM agent_task_queue t
 JOIN issue i ON i.id = t.issue_id
+LEFT JOIN mmx_run_score_failure f ON f.task_id = t.id
 WHERE t.status IN ('completed', 'failed', 'cancelled')
   AND t.issue_id IS NOT NULL
   AND t.completed_at >= $1::timestamptz
+  AND (t.status <> 'cancelled' OR t.completed_at <= $2::timestamptz)
+  AND (f.task_id IS NULL OR f.attempts < $3::int)
   AND NOT EXISTS (SELECT 1 FROM mmx_run_score s WHERE s.task_id = t.id)
 ORDER BY t.completed_at ASC
-LIMIT $2::int
+LIMIT $4::int
 `
 
 type ListMmxRunScoreCandidatesParams struct {
-	Since   pgtype.Timestamptz `json:"since"`
-	MaxRows int32              `json:"max_rows"`
+	Since        pgtype.Timestamptz `json:"since"`
+	SettleBefore pgtype.Timestamptz `json:"settle_before"`
+	MaxAttempts  int32              `json:"max_attempts"`
+	MaxRows      int32              `json:"max_rows"`
 }
 
 type ListMmxRunScoreCandidatesRow struct {
@@ -398,8 +500,15 @@ type ListMmxRunScoreCandidatesRow struct {
 // Terminal, issue-bound tasks finished at or after :since that have no score
 // row yet. Issueless tasks are excluded here: their rows would have no project
 // to filter visibility by (see M-1278 private-project carry-over).
+// A cancelled task waits until :settle_before so late usage rows are counted.
+// A task that failed to score :max_attempts times leaves the queue.
 func (q *Queries) ListMmxRunScoreCandidates(ctx context.Context, arg ListMmxRunScoreCandidatesParams) ([]ListMmxRunScoreCandidatesRow, error) {
-	rows, err := q.db.Query(ctx, listMmxRunScoreCandidates, arg.Since, arg.MaxRows)
+	rows, err := q.db.Query(ctx, listMmxRunScoreCandidates,
+		arg.Since,
+		arg.SettleBefore,
+		arg.MaxAttempts,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -443,7 +552,7 @@ SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, ti
     turns_count, steps_count, turns_ratio, compaction_count, subagent_spawns,
     tools_used_json, mcp_servers_used, total_tool_calls, tool_error_count, tool_error_rate,
     repeat_tool_loops,
-    skills_injected, skills_loaded, skill_utilization_ratio,
+    skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio,
     identity_behavior_json, identity_score,
     outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
     handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
@@ -524,6 +633,7 @@ type ListMmxRunScoresRow struct {
 	RepeatToolLoops       pgtype.Int4        `json:"repeat_tool_loops"`
 	SkillsInjected        pgtype.Int4        `json:"skills_injected"`
 	SkillsLoaded          pgtype.Int4        `json:"skills_loaded"`
+	SkillsLoadedNames     []string           `json:"skills_loaded_names"`
 	SkillUtilizationRatio pgtype.Float8      `json:"skill_utilization_ratio"`
 	IdentityBehaviorJson  []byte             `json:"identity_behavior_json"`
 	IdentityScore         pgtype.Int4        `json:"identity_score"`
@@ -610,6 +720,7 @@ func (q *Queries) ListMmxRunScores(ctx context.Context, arg ListMmxRunScoresPara
 			&i.RepeatToolLoops,
 			&i.SkillsInjected,
 			&i.SkillsLoaded,
+			&i.SkillsLoadedNames,
 			&i.SkillUtilizationRatio,
 			&i.IdentityBehaviorJson,
 			&i.IdentityScore,
@@ -632,6 +743,36 @@ func (q *Queries) ListMmxRunScores(ctx context.Context, arg ListMmxRunScoresPara
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMmxTaskSkillToolInputs = `-- name: ListMmxTaskSkillToolInputs :many
+SELECT input
+FROM task_message
+WHERE task_id = $1
+  AND type = 'tool-use'
+  AND tool = 'Skill'
+  AND input IS NOT NULL
+ORDER BY seq ASC
+`
+
+func (q *Queries) ListMmxTaskSkillToolInputs(ctx context.Context, taskID pgtype.UUID) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listMmxTaskSkillToolInputs, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var input []byte
+		if err := rows.Scan(&input); err != nil {
+			return nil, err
+		}
+		items = append(items, input)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -673,16 +814,27 @@ func (q *Queries) ListMmxTaskToolUseCounts(ctx context.Context, taskID pgtype.UU
 }
 
 const lockMmxTaskIntakeForIssue = `-- name: LockMmxTaskIntakeForIssue :one
-UPDATE mmx_task_intake
-SET locked_at = COALESCE(locked_at, now()), updated_at = now()
-WHERE issue_id = $1
+INSERT INTO mmx_task_intake (issue_id, complexity_tier, source, locked_at)
+VALUES ($1::uuid, $2::text, 'auto', now())
+ON CONFLICT (issue_id) DO UPDATE SET
+    complexity_tier = EXCLUDED.complexity_tier,
+    locked_at = EXCLUDED.locked_at,
+    updated_at = now()
+WHERE mmx_task_intake.locked_at IS NULL
 RETURNING id, issue_id, complexity_tier, complexity_score, scope_repos, scope_layer, scope_ac_count, scope_est_files, expected_worktime_min, expected_eff_tokens, expected_turns, expected_handoffs, locked_at, source, created_at, updated_at
 `
 
-// M-1279 intake lock, run on issue -> in_progress. Only an existing intake row
-// is locked; its values are kept as saved. locked_at is set once and never moved.
-func (q *Queries) LockMmxTaskIntakeForIssue(ctx context.Context, issueID pgtype.UUID) (MmxTaskIntake, error) {
-	row := q.db.QueryRow(ctx, lockMmxTaskIntakeForIssue, issueID)
+type LockMmxTaskIntakeForIssueParams struct {
+	IssueID        pgtype.UUID `json:"issue_id"`
+	ComplexityTier string      `json:"complexity_tier"`
+}
+
+// Intake lock, run on issue -> in_progress. The caller derives complexity_tier
+// from the issue's Complexity property and passes it here; no property means
+// the caller does not lock at all. An unlocked row takes the derived tier and
+// is locked. An already-locked row is never changed (no row returned).
+func (q *Queries) LockMmxTaskIntakeForIssue(ctx context.Context, arg LockMmxTaskIntakeForIssueParams) (MmxTaskIntake, error) {
+	row := q.db.QueryRow(ctx, lockMmxTaskIntakeForIssue, arg.IssueID, arg.ComplexityTier)
 	var i MmxTaskIntake
 	err := row.Scan(
 		&i.ID,
@@ -705,21 +857,71 @@ func (q *Queries) LockMmxTaskIntakeForIssue(ctx context.Context, issueID pgtype.
 	return i, err
 }
 
+const recomputeMmxRetroAdjustment = `-- name: RecomputeMmxRetroAdjustment :exec
+WITH anchor AS (
+    SELECT s.task_id FROM mmx_run_score s
+    WHERE s.issue_id = $1::uuid
+    ORDER BY s.created_at DESC LIMIT 1
+), adj AS (
+    SELECT LEAST(10, GREATEST(-30, COALESCE(SUM(e.delta), 0)))::int AS value
+    FROM mmx_retro_event e WHERE e.issue_id = $1::uuid
+)
+UPDATE mmx_run_score m
+SET retro_adjustment = CASE
+        WHEN m.task_id = (SELECT a.task_id FROM anchor a) THEN (SELECT adj.value FROM adj)
+        ELSE 0
+    END,
+    updated_at = now()
+WHERE m.issue_id = $1::uuid
+`
+
+// Cumulative retro adjustment for an issue, clamped to [-30, +10]. It is carried
+// on exactly one row per issue (the latest scored run); every other row of the
+// issue holds 0, so summing retro_adjustment over rows counts it once. Rerun
+// after every retro event and after every run-score upsert. raw_score is never
+// touched.
+func (q *Queries) RecomputeMmxRetroAdjustment(ctx context.Context, issueID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, recomputeMmxRetroAdjustment, issueID)
+	return err
+}
+
+const recordMmxRunScoreFailure = `-- name: RecordMmxRunScoreFailure :exec
+INSERT INTO mmx_run_score_failure (task_id, attempts, last_error, updated_at)
+VALUES ($1, 1, $2, now())
+ON CONFLICT (task_id) DO UPDATE SET
+    attempts = mmx_run_score_failure.attempts + 1,
+    last_error = EXCLUDED.last_error,
+    updated_at = now()
+`
+
+type RecordMmxRunScoreFailureParams struct {
+	TaskID    pgtype.UUID `json:"task_id"`
+	LastError string      `json:"last_error"`
+}
+
+func (q *Queries) RecordMmxRunScoreFailure(ctx context.Context, arg RecordMmxRunScoreFailureParams) error {
+	_, err := q.db.Exec(ctx, recordMmxRunScoreFailure, arg.TaskID, arg.LastError)
+	return err
+}
+
 const rsiRollup = `-- name: RsiRollup :many
 SELECT
     complexity_tier,
     count(*)::bigint AS total_runs,
-    COALESCE(avg(raw_score) FILTER (WHERE NOT infra_failure), 0)::double precision AS avg_raw_score,
-    COALESCE(avg(model_adj_score) FILTER (WHERE NOT infra_failure), 0)::double precision AS avg_model_adj,
+    (avg(raw_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_raw_score,
+    (avg(model_adj_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_model_adj,
     count(*) FILTER (WHERE infra_failure)::bigint AS infra_failures,
-    count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs
+    count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs,
+    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_raw_runs,
+    count(model_adj_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_model_adj_runs
 FROM mmx_run_score
 WHERE mmx_run_score.workspace_id = $1
   AND mmx_run_score.created_at >= $2
-  AND ($3::uuid[] IS NULL OR NOT EXISTS (
+  AND ($3::timestamptz IS NULL OR mmx_run_score.created_at < $3::timestamptz)
+  AND ($4::uuid[] IS NULL OR NOT EXISTS (
     SELECT 1 FROM issue hidden_issue
     WHERE hidden_issue.id = mmx_run_score.issue_id
-      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])
+      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])
   ))
 GROUP BY complexity_tier
 ORDER BY complexity_tier
@@ -728,20 +930,28 @@ ORDER BY complexity_tier
 type RsiRollupParams struct {
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	Until            pgtype.Timestamptz `json:"until"`
 	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
 }
 
 type RsiRollupRow struct {
-	ComplexityTier pgtype.Text `json:"complexity_tier"`
-	TotalRuns      int64       `json:"total_runs"`
-	AvgRawScore    float64     `json:"avg_raw_score"`
-	AvgModelAdj    float64     `json:"avg_model_adj"`
-	InfraFailures  int64       `json:"infra_failures"`
-	AgentRuns      int64       `json:"agent_runs"`
+	ComplexityTier     pgtype.Text    `json:"complexity_tier"`
+	TotalRuns          int64          `json:"total_runs"`
+	AvgRawScore        pgtype.Numeric `json:"avg_raw_score"`
+	AvgModelAdj        pgtype.Numeric `json:"avg_model_adj"`
+	InfraFailures      int64          `json:"infra_failures"`
+	AgentRuns          int64          `json:"agent_runs"`
+	ScoredRawRuns      int64          `json:"scored_raw_runs"`
+	ScoredModelAdjRuns int64          `json:"scored_model_adj_runs"`
 }
 
 func (q *Queries) RsiRollup(ctx context.Context, arg RsiRollupParams) ([]RsiRollupRow, error) {
-	rows, err := q.db.Query(ctx, rsiRollup, arg.WorkspaceID, arg.CreatedAt, arg.HiddenProjectIds)
+	rows, err := q.db.Query(ctx, rsiRollup,
+		arg.WorkspaceID,
+		arg.CreatedAt,
+		arg.Until,
+		arg.HiddenProjectIds,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -756,6 +966,8 @@ func (q *Queries) RsiRollup(ctx context.Context, arg RsiRollupParams) ([]RsiRoll
 			&i.AvgModelAdj,
 			&i.InfraFailures,
 			&i.AgentRuns,
+			&i.ScoredRawRuns,
+			&i.ScoredModelAdjRuns,
 		); err != nil {
 			return nil, err
 		}
@@ -828,7 +1040,7 @@ INSERT INTO mmx_run_score (
     turns_count, steps_count, turns_ratio, compaction_count, subagent_spawns,
     tools_used_json, mcp_servers_used, total_tool_calls, tool_error_count, tool_error_rate,
     repeat_tool_loops,
-    skills_injected, skills_loaded, skill_utilization_ratio,
+    skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio,
     identity_behavior_json, identity_score,
     outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
     handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
@@ -840,9 +1052,9 @@ INSERT INTO mmx_run_score (
     $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32,
     $33, $34, $35, $36, $37,
     $38, $39, $40, $41, $42, $43,
-    $44, $45, $46,
-    $47, $48,
-    $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, now(), $62
+    $44, $45, $46, $47,
+    $48, $49,
+    $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, now(), $63
 )
 ON CONFLICT (task_id) DO UPDATE SET
     issue_id = EXCLUDED.issue_id,
@@ -889,6 +1101,7 @@ ON CONFLICT (task_id) DO UPDATE SET
     repeat_tool_loops = EXCLUDED.repeat_tool_loops,
     skills_injected = EXCLUDED.skills_injected,
     skills_loaded = EXCLUDED.skills_loaded,
+    skills_loaded_names = EXCLUDED.skills_loaded_names,
     skill_utilization_ratio = EXCLUDED.skill_utilization_ratio,
     identity_behavior_json = EXCLUDED.identity_behavior_json,
     identity_score = EXCLUDED.identity_score,
@@ -957,6 +1170,7 @@ type UpsertMmxRunScoreParams struct {
 	RepeatToolLoops       pgtype.Int4   `json:"repeat_tool_loops"`
 	SkillsInjected        pgtype.Int4   `json:"skills_injected"`
 	SkillsLoaded          pgtype.Int4   `json:"skills_loaded"`
+	SkillsLoadedNames     []string      `json:"skills_loaded_names"`
 	SkillUtilizationRatio pgtype.Float8 `json:"skill_utilization_ratio"`
 	IdentityBehaviorJson  []byte        `json:"identity_behavior_json"`
 	IdentityScore         pgtype.Int4   `json:"identity_score"`
@@ -1023,6 +1237,7 @@ func (q *Queries) UpsertMmxRunScore(ctx context.Context, arg UpsertMmxRunScorePa
 		arg.RepeatToolLoops,
 		arg.SkillsInjected,
 		arg.SkillsLoaded,
+		arg.SkillsLoadedNames,
 		arg.SkillUtilizationRatio,
 		arg.IdentityBehaviorJson,
 		arg.IdentityScore,
@@ -1076,16 +1291,16 @@ RETURNING id, issue_id, complexity_tier, complexity_score, scope_repos, scope_la
 
 type UpsertMmxTaskIntakeParams struct {
 	IssueID             pgtype.UUID        `json:"issue_id"`
-	ComplexityTier      string             `json:"complexity_tier"`
-	ComplexityScore     float64            `json:"complexity_score"`
+	ComplexityTier      pgtype.Text        `json:"complexity_tier"`
+	ComplexityScore     pgtype.Float8      `json:"complexity_score"`
 	ScopeRepos          []string           `json:"scope_repos"`
 	ScopeLayer          string             `json:"scope_layer"`
-	ScopeAcCount        int32              `json:"scope_ac_count"`
-	ScopeEstFiles       int32              `json:"scope_est_files"`
-	ExpectedWorktimeMin float64            `json:"expected_worktime_min"`
+	ScopeAcCount        pgtype.Int4        `json:"scope_ac_count"`
+	ScopeEstFiles       pgtype.Int4        `json:"scope_est_files"`
+	ExpectedWorktimeMin pgtype.Float8      `json:"expected_worktime_min"`
 	ExpectedEffTokens   pgtype.Int8        `json:"expected_eff_tokens"`
-	ExpectedTurns       int32              `json:"expected_turns"`
-	ExpectedHandoffs    int32              `json:"expected_handoffs"`
+	ExpectedTurns       pgtype.Int4        `json:"expected_turns"`
+	ExpectedHandoffs    pgtype.Int4        `json:"expected_handoffs"`
 	LockedAt            pgtype.Timestamptz `json:"locked_at"`
 	Source              string             `json:"source"`
 }
