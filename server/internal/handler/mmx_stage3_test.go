@@ -337,7 +337,7 @@ func TestMmxSkillToolUsage_PerSkillNames(t *testing.T) {
 	issueID := createIssueForMmxIntake(t, "mmx stage3 skill names")
 	insertMmxRunScore(t, issueID, "C2", testutil.Cols{
 		"skills_loaded_names": []string{"alpha-skill", "beta-skill"},
-		"tools_used_json":     `{"Bash": 2}`,
+		"tools_used_json":     testutil.Raw(`'{"Bash": 2}'::jsonb`),
 	})
 	insertMmxRunScore(t, issueID, "C2", testutil.Cols{
 		"skills_loaded_names": []string{"alpha-skill"},
