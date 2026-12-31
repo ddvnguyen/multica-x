@@ -366,6 +366,8 @@ type Session struct {
 	CleanupRequired bool
 	// Supplement delivers an additional human instruction to the currently
 	// active provider turn. Nil means the backend cannot safely do so.
+	// Implementations must be safe for concurrent callers (for example, human
+	// supplements and run-lease notices).
 	// Adapters bound their own transport calls; a hook-based adapter may wait
 	// for the next provider boundary until ctx or the execution is cancelled.
 	// The returned result carries a Done channel that resolves with the final

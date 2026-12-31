@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -258,5 +260,388 @@ func TestDshQueueWriterUnavailableUnregistersDeferredSlot(t *testing.T) {
 	state.mu.Unlock()
 	if remaining != 0 {
 		t.Fatalf("deferred slots left = %d, want 0", remaining)
+	}
+}
+
+func TestDshSupplementConcurrentQueueSteerAndNoticePreservesFIFO(t *testing.T) {
+	msgs := make(chan Message, 32)
+	var inFlight atomic.Int32
+	var maxInFlight atomic.Int32
+
+	state := &dshRunState{
+		requestID:    "task-q-mix",
+		steerCapable: true,
+		queueCapable: true,
+	}
+	state.writeCommand = func(cmd any) error {
+		cur := inFlight.Add(1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		var commandType string
+		switch c := cmd.(type) {
+		case dshQueueCommand:
+			commandType = c.Type
+		case dshSteerCommand:
+			commandType = c.Type
+		default:
+			inFlight.Add(-1)
+			return fmt.Errorf("unexpected command type %T", cmd)
+		}
+		go func() {
+			time.Sleep(5 * time.Millisecond)
+			inFlight.Add(-1)
+			handleDshFrame(dshFrame{
+				Version: DshProtocolVersion, Type: "inbox_state", RequestID: "task-q-mix",
+				Command: commandType, State: "accepted",
+			}, "task-q-mix", msgs, state)
+		}()
+		return nil
+	}
+
+	// Queue 1 is accepted first; its deferred Done must stay pending while the
+	// handshake gate is released for subsequent steer, notice, and queue calls.
+	q1Res, err := dshSupplement(state, "Human message:\nfirst queued", "queue", context.Background())
+	if err != nil {
+		t.Fatalf("queue 1 handshake error = %v", err)
+	}
+	select {
+	case err := <-q1Res.Done:
+		t.Fatalf("queue 1 resolved before applied/rejected: %v", err)
+	default:
+	}
+
+	var wg sync.WaitGroup
+	steerErr := make(chan error, 1)
+	noticeErr := make(chan error, 1)
+	q2ResCh := make(chan *SupplementResult, 1)
+	q2Err := make(chan error, 1)
+
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		res, err := dshSupplement(state, "lease notice", SupplementModeNotice, context.Background())
+		if err != nil {
+			noticeErr <- err
+			return
+		}
+		noticeErr <- <-res.Done
+	}()
+	go func() {
+		defer wg.Done()
+		res, err := dshSupplement(state, "Human message:\nsteer now", "steer", context.Background())
+		if err != nil {
+			steerErr <- err
+			return
+		}
+		steerErr <- <-res.Done
+	}()
+	go func() {
+		defer wg.Done()
+		res, err := dshSupplement(state, "Human message:\nsecond queued", "queue", context.Background())
+		q2ResCh <- res
+		q2Err <- err
+	}()
+	wg.Wait()
+
+	if err := <-noticeErr; err != nil {
+		t.Fatalf("concurrent notice failed while queue 1 pending: %v", err)
+	}
+	if err := <-steerErr; err != nil {
+		t.Fatalf("concurrent steer failed while queue 1 pending: %v", err)
+	}
+	if err := <-q2Err; err != nil {
+		t.Fatalf("queue 2 handshake failed: %v", err)
+	}
+	q2Res := <-q2ResCh
+	if q2Res == nil || q2Res.Done == nil {
+		t.Fatal("queue 2 returned no deferred result")
+	}
+	if got := maxInFlight.Load(); got != 1 {
+		t.Fatalf("max concurrent handshakes in flight = %d, want 1", got)
+	}
+
+	// FIFO resolution: first frame resolves queue 1 only, second resolves queue 2.
+	handleDshFrame(dshFrame{
+		Version: DshProtocolVersion, Type: "inbox_state", RequestID: "task-q-mix",
+		Command: "queue", State: "rejected", Reason: "run_finished",
+	}, "task-q-mix", msgs, state)
+	select {
+	case err := <-q1Res.Done:
+		if !errors.Is(err, ErrSupplementTurnEnded) {
+			t.Fatalf("queue 1 resolution error = %v, want ErrSupplementTurnEnded", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("queue 1 did not resolve on first queue frame")
+	}
+	select {
+	case err := <-q2Res.Done:
+		t.Fatalf("queue 2 resolved early by queue 1's frame: %v", err)
+	default:
+	}
+
+	handleDshFrame(dshFrame{
+		Version: DshProtocolVersion, Type: "inbox_state", RequestID: "task-q-mix",
+		Command: "queue", State: "applied",
+	}, "task-q-mix", msgs, state)
+	select {
+	case err := <-q2Res.Done:
+		if err != nil {
+			t.Fatalf("queue 2 applied error = %v, want nil", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("queue 2 did not resolve on second queue frame")
+	}
+
+	state.mu.Lock()
+	remaining := len(state.queueDeferred)
+	waiter := state.inboxWaiter
+	state.mu.Unlock()
+	if remaining != 0 || waiter != nil {
+		t.Fatalf("leftover state: queueDeferred=%d inboxWaiter=%#v", remaining, waiter)
+	}
+}
+
+func TestDshQueueCancelRemovesOnlyOwnDeferredSlot(t *testing.T) {
+	msgs := make(chan Message, 16)
+	var callCount atomic.Int32
+	q2Written := make(chan struct{})
+
+	state := &dshRunState{
+		requestID:    "task-q-cancel",
+		queueCapable: true,
+	}
+	state.writeCommand = func(any) error {
+		n := callCount.Add(1)
+		if n == 2 {
+			// Hold queue 2 without an ack so its context cancellation fires.
+			close(q2Written)
+			return nil
+		}
+		go func() {
+			handleDshFrame(dshFrame{
+				Version: DshProtocolVersion, Type: "inbox_state", RequestID: "task-q-cancel",
+				Command: "queue", State: "accepted",
+			}, "task-q-cancel", msgs, state)
+		}()
+		return nil
+	}
+
+	q1Res, err := dshSupplement(state, "Human message:\nfirst", "queue", context.Background())
+	if err != nil {
+		t.Fatalf("queue 1 handshake error = %v", err)
+	}
+
+	q2Ctx, cancelQ2 := context.WithCancel(context.Background())
+	q2Err := make(chan error, 1)
+	go func() {
+		_, err := dshSupplement(state, "Human message:\nsecond canceled", "queue", q2Ctx)
+		q2Err <- err
+	}()
+	select {
+	case <-q2Written:
+	case <-time.After(time.Second):
+		t.Fatal("queue 2 did not write command")
+	}
+	cancelQ2()
+	select {
+	case err := <-q2Err:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("queue 2 error = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("queue 2 did not return after cancel")
+	}
+
+	q3Res, err := dshSupplement(state, "Human message:\nthird", "queue", context.Background())
+	if err != nil {
+		t.Fatalf("queue 3 handshake error = %v", err)
+	}
+
+	// Only q1 and q3 should remain in queueDeferred, in FIFO order.
+	handleDshFrame(dshFrame{
+		Version: DshProtocolVersion, Type: "inbox_state", RequestID: "task-q-cancel",
+		Command: "queue", State: "applied",
+	}, "task-q-cancel", msgs, state)
+	select {
+	case err := <-q1Res.Done:
+		if err != nil {
+			t.Fatalf("queue 1 error = %v, want nil", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("queue 1 did not resolve first")
+	}
+	select {
+	case err := <-q3Res.Done:
+		t.Fatalf("queue 3 resolved on queue 1's applied frame: %v", err)
+	default:
+	}
+
+	handleDshFrame(dshFrame{
+		Version: DshProtocolVersion, Type: "inbox_state", RequestID: "task-q-cancel",
+		Command: "queue", State: "applied",
+	}, "task-q-cancel", msgs, state)
+	select {
+	case err := <-q3Res.Done:
+		if err != nil {
+			t.Fatalf("queue 3 error = %v, want nil", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("queue 3 did not resolve second")
+	}
+}
+
+func TestDshQueueGateAbortsOnTurnEnded(t *testing.T) {
+	msgs := make(chan Message, 8)
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var writes atomic.Int32
+
+	state := &dshRunState{
+		requestID:    "task-q-ended",
+		steerCapable: true,
+		queueCapable: true,
+	}
+	state.writeCommand = func(any) error {
+		writes.Add(1)
+		close(firstEntered)
+		go func() {
+			<-releaseFirst
+			handleDshFrame(dshFrame{
+				Version: DshProtocolVersion, Type: "inbox_state", RequestID: "task-q-ended",
+				Command: "steer", State: "accepted",
+			}, "task-q-ended", msgs, state)
+		}()
+		return nil
+	}
+
+	firstErr := make(chan error, 1)
+	go func() {
+		res, err := dshSupplement(state, "lease notice", SupplementModeNotice, context.Background())
+		if err != nil {
+			firstErr <- err
+			return
+		}
+		firstErr <- <-res.Done
+	}()
+	select {
+	case <-firstEntered:
+	case <-time.After(time.Second):
+		t.Fatal("first handshake did not enter")
+	}
+
+	queueDone := make(chan error, 1)
+	go func() {
+		res, err := dshSupplement(state, "Human message:\nqueued while gate held", "queue", context.Background())
+		if err != nil {
+			queueDone <- err
+			return
+		}
+		queueDone <- <-res.Done
+	}()
+	time.Sleep(15 * time.Millisecond)
+
+	// Ending the turn must immediately unblock the queue caller waiting on the gate.
+	markDshTurnEnded(state)
+	select {
+	case err := <-queueDone:
+		if !errors.Is(err, ErrSupplementTurnEnded) {
+			t.Fatalf("queue error on turn end = %v, want ErrSupplementTurnEnded", err)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("queue caller blocked on gate did not unblock on turn end")
+	}
+	if got := writes.Load(); got != 1 {
+		t.Fatalf("writeCommand calls = %d, want 1", got)
+	}
+	state.mu.Lock()
+	remaining := len(state.queueDeferred)
+	state.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("deferred slots left = %d, want 0", remaining)
+	}
+
+	close(releaseFirst)
+	if err := <-firstErr; err != nil {
+		t.Fatalf("first handshake error = %v, want nil", err)
+	}
+}
+
+func TestDshSupplementConcurrentLiveFixture(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	bin := writeDshFixture(t, `
+printf '%s\n' '{"v":1,"type":"ready","runtime":"dsh","plugin_version":"test","capabilities":{"steer":true,"queue":true}}'
+IFS= read -r execute
+printf '%s\n' '{"v":1,"type":"session","request_id":"task-live-race","session_id":"session-live-race","resumed":false}'
+queued=0
+for i in 1 2 3; do
+  IFS= read -r cmd
+  if printf '%s\n' "$cmd" | grep -q '"type":"queue"'; then
+    queued=$((queued + 1))
+    printf '%s\n' '{"v":1,"type":"inbox_state","request_id":"task-live-race","command":"queue","state":"accepted"}'
+  elif printf '%s\n' "$cmd" | grep -q '"type":"steer"'; then
+    printf '%s\n' '{"v":1,"type":"inbox_state","request_id":"task-live-race","command":"steer","state":"accepted"}'
+  else
+    exit 9
+  fi
+done
+while [ "$queued" -gt 0 ]; do
+  printf '%s\n' '{"v":1,"type":"inbox_state","request_id":"task-live-race","command":"queue","state":"applied"}'
+  queued=$((queued - 1))
+done
+printf '%s\n' '{"v":1,"type":"result","request_id":"task-live-race","status":"completed","session_id":"session-live-race","output":"done","resume_rejected":false}'
+`)
+	b, err := New("dsh", Config{ExecutablePath: bin, TaskID: "task-live-race", Logger: slog.Default()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := b.Execute(context.Background(), "hello", ExecOptions{Cwd: t.TempDir(), Timeout: 10 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	errs := make(chan error, 3)
+	var launched sync.Once
+	for message := range session.Messages {
+		if message.Type == MessageStatus {
+			launched.Do(func() {
+				for _, tc := range []struct {
+					text string
+					mode string
+				}{
+					{text: "Human message:\nqueued follow-up", mode: "queue"},
+					{text: "Human message:\nsteer now", mode: "steer"},
+					{text: "run lease extension notice", mode: SupplementModeNotice},
+				} {
+					go func(text, mode string) {
+						res, err := session.Supplement(context.Background(), text, mode)
+						if err != nil {
+							errs <- fmt.Errorf("%s: %w", mode, err)
+							return
+						}
+						if res != nil && res.Done != nil {
+							if derr := <-res.Done; derr != nil {
+								errs <- fmt.Errorf("%s done: %w", mode, derr)
+								return
+							}
+						}
+						errs <- nil
+					}(tc.text, tc.mode)
+				}
+			})
+		}
+	}
+	if result := <-session.Result; result.Status != "completed" {
+		t.Fatalf("fixture did not complete: %#v", result)
+	}
+	for i := 0; i < 3; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent live supplement %d failed: %v", i, err)
+		}
 	}
 }
