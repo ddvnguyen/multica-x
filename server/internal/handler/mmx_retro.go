@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -48,5 +50,49 @@ func (h *Handler) recordMmxRetroOnStatusChange(ctx context.Context, issue db.Iss
 	}
 	if err := h.Queries.RecomputeMmxRetroAdjustment(ctx, issue.ID); err != nil {
 		slog.Warn("mmx retro recompute failed", "issue_id", uuidToString(issue.ID), "error", err)
+	}
+}
+
+// Retro deltas for PR reviews (M-1258 stage 3).
+const (
+	mmxRetroPRApprovedDelta       = 5
+	mmxRetroPRRequestChangesDelta = -12
+)
+
+// recordMmxRetroOnPRReview writes retro events for a PR review (APPROVED /
+// CHANGES_REQUESTED) onto every issue currently auto-linked to that PR, then
+// re-places the clamped cumulative adjustment. Best-effort and flag-guarded by
+// the caller. sourceKey is anchored on review.id so replaying the same review
+// never double-counts.
+func (h *Handler) recordMmxRetroOnPRReview(ctx context.Context, issueIDs []pgtype.UUID, reviewID int64, state string) {
+	var kind string
+	var delta int32
+	switch state {
+	case "approved":
+		kind, delta = "pr_approved", mmxRetroPRApprovedDelta
+	case "changes_requested":
+		kind, delta = "pr_request_changes", mmxRetroPRRequestChangesDelta
+	default:
+		return
+	}
+	for _, issueID := range issueIDs {
+		issue, err := h.Queries.GetIssue(ctx, issueID)
+		if err != nil {
+			continue
+		}
+		sourceKey := fmt.Sprintf("%s:review:%d:issue:%s", kind, reviewID, uuidToString(issue.ID))
+		if _, err := h.Queries.InsertMmxRetroEvent(ctx, db.InsertMmxRetroEventParams{
+			WorkspaceID: issue.WorkspaceID,
+			IssueID:     issue.ID,
+			Kind:        kind,
+			Delta:       delta,
+			SourceKey:   sourceKey,
+		}); err != nil {
+			slog.Warn("mmx retro pr review insert failed", "issue_id", uuidToString(issue.ID), "error", err)
+			continue
+		}
+		if err := h.Queries.RecomputeMmxRetroAdjustment(ctx, issue.ID); err != nil {
+			slog.Warn("mmx retro recompute failed", "issue_id", uuidToString(issue.ID), "error", err)
+		}
 	}
 }
