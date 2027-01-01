@@ -146,12 +146,20 @@ type mmxFeatureFlagsResponse struct {
 	CanEdit bool                        `json:"can_edit"`
 }
 
+const defaultMMXFlagAdminWorkspaceID = "98a1c260-dc0a-469d-8f4f-27c35c5a56cb"
+
+func mmxFlagAdminWorkspaceID() string {
+	if v := strings.TrimSpace(os.Getenv("MMX_FLAG_ADMIN_WORKSPACE_ID")); v != "" {
+		return v
+	}
+	return defaultMMXFlagAdminWorkspaceID
+}
+
 func isMMXFlagAdminWorkspace(workspaceID string) bool {
-	adminWS := strings.TrimSpace(os.Getenv("MMX_FLAG_ADMIN_WORKSPACE_ID"))
-	if adminWS == "" || workspaceID == "" {
+	if workspaceID == "" {
 		return false
 	}
-	return strings.EqualFold(adminWS, strings.TrimSpace(workspaceID))
+	return strings.EqualFold(mmxFlagAdminWorkspaceID(), strings.TrimSpace(workspaceID))
 }
 
 func (h *Handler) resolveMMXWorkspaceID(r *http.Request) string {

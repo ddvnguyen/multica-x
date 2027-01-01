@@ -238,7 +238,9 @@ umask 077
     FF_MMX_THREADS \
     FF_MMX_SHARED_CONFIG \
     FF_MMX_RUN_SCORING \
-    FF_MMX_ORCHESTRATOR_WAKE; do
+    FF_MMX_ORCHESTRATOR_WAKE \
+    MMX_FLAG_ADMIN_WORKSPACE_ID \
+    MMX_ENV_LABEL; do
     if [ -n "${!_ff_key:-}" ]; then
       echo "$_ff_key=${!_ff_key}"
     fi

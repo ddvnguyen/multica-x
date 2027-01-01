@@ -132,12 +132,12 @@ func TestMMXFeatureFlagsForbiddenForNonOwnerAndAgentTokens(t *testing.T) {
 	}
 }
 
-func TestMMXFeatureFlagsAdminWorkspaceGateFailClosed(t *testing.T) {
+func TestMMXFeatureFlagsAdminWorkspaceGateFallbackAndOverride(t *testing.T) {
 	h := newTestMMXFlagHandler()
 	r := chi.NewRouter()
 	h.RegisterMMXFeatureFlagRoutes(r)
 
-	// Unset MMX_FLAG_ADMIN_WORKSPACE_ID fails closed even for an owner.
+	// Unset MMX_FLAG_ADMIN_WORKSPACE_ID falls back to defaultMMXFlagAdminWorkspaceID.
 	t.Setenv("MMX_FLAG_ADMIN_WORKSPACE_ID", "")
 	for _, tc := range []struct {
 		method, path string
@@ -147,14 +147,21 @@ func TestMMXFeatureFlagsAdminWorkspaceGateFailClosed(t *testing.T) {
 		{http.MethodGet, "/mmx/releases/status", nil},
 		{http.MethodGet, "/mmx/releases/queue", nil},
 	} {
+		// Default admin workspace owner is allowed.
 		w := httptest.NewRecorder()
-		r.ServeHTTP(w, reqWithWorkspaceAndRole(tc.method, tc.path, tc.body, testAdminWorkspaceID, "owner", ""))
+		r.ServeHTTP(w, reqWithWorkspaceAndRole(tc.method, tc.path, tc.body, defaultMMXFlagAdminWorkspaceID, "owner", ""))
+		if w.Code != http.StatusOK {
+			t.Fatalf("fallback admin ws %s %s: expected 200, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+		// Any other workspace owner gets 403.
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, reqWithWorkspaceAndRole(tc.method, tc.path, tc.body, testOtherWorkspaceID, "owner", ""))
 		if w.Code != http.StatusForbidden {
-			t.Fatalf("unset admin ws %s %s: expected 403, got %d", tc.method, tc.path, w.Code)
+			t.Fatalf("fallback other ws %s %s: expected 403, got %d", tc.method, tc.path, w.Code)
 		}
 	}
 
-	// Owner of a different workspace gets 403 on mutate, release status, and release queue.
+	// Explicit MMX_FLAG_ADMIN_WORKSPACE_ID overrides the default.
 	t.Setenv("MMX_FLAG_ADMIN_WORKSPACE_ID", testAdminWorkspaceID)
 	for _, tc := range []struct {
 		method, path string
@@ -164,10 +171,23 @@ func TestMMXFeatureFlagsAdminWorkspaceGateFailClosed(t *testing.T) {
 		{http.MethodGet, "/mmx/releases/status", nil},
 		{http.MethodGet, "/mmx/releases/queue", nil},
 	} {
+		// Override workspace owner is allowed.
 		w := httptest.NewRecorder()
+		r.ServeHTTP(w, reqWithWorkspaceAndRole(tc.method, tc.path, tc.body, testAdminWorkspaceID, "owner", ""))
+		if w.Code != http.StatusOK {
+			t.Fatalf("override admin ws %s %s: expected 200, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+		// Default workspace owner gets 403 once overridden.
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, reqWithWorkspaceAndRole(tc.method, tc.path, tc.body, defaultMMXFlagAdminWorkspaceID, "owner", ""))
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("override default ws %s %s: expected 403, got %d", tc.method, tc.path, w.Code)
+		}
+		// Unrelated workspace owner still gets 403.
+		w = httptest.NewRecorder()
 		r.ServeHTTP(w, reqWithWorkspaceAndRole(tc.method, tc.path, tc.body, testOtherWorkspaceID, "owner", ""))
 		if w.Code != http.StatusForbidden {
-			t.Fatalf("other ws %s %s: expected 403, got %d", tc.method, tc.path, w.Code)
+			t.Fatalf("override other ws %s %s: expected 403, got %d", tc.method, tc.path, w.Code)
 		}
 	}
 }
