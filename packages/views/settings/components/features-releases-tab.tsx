@@ -4,6 +4,14 @@ import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { clientErrorMessage } from "@multica/core/api";
+import {
+  mmxFeatureFlagsOptions,
+  mmxFeaturesReleasesKeys,
+  mmxReleaseQueueOptions,
+  mmxReleaseStatusOptions,
+  useUpdateMmxFeatureFlagMutation,
+  type MmxFlagState,
+} from "@multica/core/api/mmx/features-releases";
 import { issueRouteRef, useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
@@ -21,14 +29,6 @@ import {
 } from "@multica/ui/icons";
 import { useT } from "../../i18n";
 import { AppLink } from "../../navigation";
-import {
-  mmxFeatureFlagsOptions,
-  mmxFeaturesReleasesKeys,
-  mmxReleaseQueueOptions,
-  mmxReleaseStatusOptions,
-  useUpdateMmxFeatureFlagMutation,
-  type MmxFlagState,
-} from "@multica/core/api/mmx/features-releases";
 
 function shortCommit(sha?: string): string {
   if (!sha) return "unknown";
@@ -120,7 +120,7 @@ export function FeaturesReleasesTab() {
   const renderSourceBadge = (flag: MmxFlagState) => {
     if (flag.env_kill_switch) {
       return (
-        <Badge variant="destructive" className="gap-1 text-[11px] font-medium">
+        <Badge variant="destructive" className="gap-1 text-micro font-medium">
           <AlertTriangle className="size-3" />
           {t(($) => $.settings.features_releases.flags.source_env_kill)}
         </Badge>
@@ -128,13 +128,13 @@ export function FeaturesReleasesTab() {
     }
     if (flag.db_override !== null) {
       return (
-        <Badge variant="secondary" className="text-[11px] font-medium">
+        <Badge variant="secondary" className="text-micro font-medium">
           {t(($) => $.settings.features_releases.flags.source_db_override)}
         </Badge>
       );
     }
     return (
-      <Badge variant="outline" className="text-[11px] font-normal text-muted-foreground">
+      <Badge variant="outline" className="text-micro font-normal text-muted-foreground">
         {flag.default_enabled
           ? t(($) => $.settings.features_releases.flags.source_default_on)
           : t(($) => $.settings.features_releases.flags.source_default_off)}
@@ -145,7 +145,7 @@ export function FeaturesReleasesTab() {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-16 text-muted-foreground">
-        <Loader2 className="mr-2 size-4 animate-spin" />
+        <Loader2 className="mr-2 size-4 animate-spin motion-reduce:animate-none" />
         {t(($) => $.settings.features_releases.loading)}
       </div>
     );
@@ -159,10 +159,10 @@ export function FeaturesReleasesTab() {
     <div className="space-y-8 pb-8">
       <div className="flex items-start justify-between gap-4">
         <div className="space-y-1">
-          <h2 className="text-lg font-semibold tracking-tight">
+          <h2 className="text-title font-semibold tracking-tight">
             {t(($) => $.settings.features_releases.title)}
           </h2>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-body text-muted-foreground">
             {t(($) => $.settings.features_releases.subtitle, { code: "mmx_*" })}
           </p>
         </div>
@@ -171,15 +171,17 @@ export function FeaturesReleasesTab() {
           size="sm"
           onClick={handleRefresh}
           disabled={refreshing}
-          className="shrink-0 gap-1.5"
+          className="shrink-0 gap-2"
         >
-          <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
+          <RefreshCw
+            className={`size-3.5 ${refreshing ? "animate-spin motion-reduce:animate-none" : ""}`}
+          />
           {t(($) => $.settings.features_releases.refresh)}
         </Button>
       </div>
 
       {errorMessage && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+        <div className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-body text-destructive">
           {errorMessage}
         </div>
       )}
@@ -188,31 +190,31 @@ export function FeaturesReleasesTab() {
       <section className="space-y-3" aria-labelledby="release-status-heading">
         <div className="flex items-center gap-2">
           <Server className="size-4 text-muted-foreground" />
-          <h3 id="release-status-heading" className="text-sm font-medium">
+          <h3 id="release-status-heading" className="text-body font-medium">
             {t(($) => $.settings.features_releases.status.heading)}
           </h3>
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-lg border bg-card p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              <span className="text-caption font-medium uppercase tracking-wide text-muted-foreground">
                 {t(($) => $.settings.features_releases.status.this_server, {
                   env: currentEnvLabel,
                 })}
               </span>
               <Badge
-                variant="default"
-                className="gap-1 bg-emerald-600 text-[11px] hover:bg-emerald-600 dark:bg-emerald-500"
+                variant="outline"
+                className="gap-1 border-success/40 bg-success/10 text-micro text-success"
               >
                 <CheckCircle2 className="size-3" />
                 {t(($) => $.settings.features_releases.status.live)}
               </Badge>
             </div>
-            <div className="mt-2 font-mono text-sm font-medium">
+            <div className="mt-2 font-mono text-body font-medium">
               {releaseStatus?.version ||
                 t(($) => $.settings.features_releases.status.unstamped)}
             </div>
-            <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+            <div className="mt-1 flex items-center gap-2 text-caption text-muted-foreground">
               <span>
                 {t(($) => $.settings.features_releases.status.sha, {
                   sha: shortCommit(releaseStatus?.commit),
@@ -231,23 +233,23 @@ export function FeaturesReleasesTab() {
           {(releaseStatus?.targets ?? []).map((target) => (
             <div key={target.label} className="rounded-lg border bg-card p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                <span className="text-caption font-medium uppercase tracking-wide text-muted-foreground">
                   {target.label}
                 </span>
                 {!target.configured ? (
-                  <Badge variant="outline" className="text-[11px] font-normal text-muted-foreground">
+                  <Badge variant="outline" className="text-micro font-normal text-muted-foreground">
                     {t(($) => $.settings.features_releases.status.not_configured)}
                   </Badge>
                 ) : target.reachable ? (
                   <Badge
-                    variant="default"
-                    className="gap-1 bg-emerald-600 text-[11px] hover:bg-emerald-600 dark:bg-emerald-500"
+                    variant="outline"
+                    className="gap-1 border-success/40 bg-success/10 text-micro text-success"
                   >
                     <CheckCircle2 className="size-3" />
                     {t(($) => $.settings.features_releases.status.online)}
                   </Badge>
                 ) : (
-                  <Badge variant="destructive" className="gap-1 text-[11px]">
+                  <Badge variant="destructive" className="gap-1 text-micro">
                     <XCircle className="size-3" />
                     {t(($) => $.settings.features_releases.status.unreachable)}
                   </Badge>
@@ -255,13 +257,13 @@ export function FeaturesReleasesTab() {
               </div>
               {target.configured ? (
                 <>
-                  <div className="mt-2 font-mono text-sm font-medium">
+                  <div className="mt-2 font-mono text-body font-medium">
                     {target.version ||
                       (target.reachable
                         ? t(($) => $.settings.features_releases.status.ok)
                         : "—")}
                   </div>
-                  <div className="mt-1 truncate text-xs text-muted-foreground">
+                  <div className="mt-1 truncate text-caption text-muted-foreground">
                     {target.reachable
                       ? t(($) => $.settings.features_releases.status.sha, {
                           sha: shortCommit(target.commit),
@@ -271,7 +273,7 @@ export function FeaturesReleasesTab() {
                   </div>
                 </>
               ) : (
-                <div className="mt-2 text-xs text-muted-foreground">
+                <div className="mt-2 text-caption text-muted-foreground">
                   {t(($) => $.settings.features_releases.status.configure_hint)}
                 </div>
               )}
@@ -285,12 +287,12 @@ export function FeaturesReleasesTab() {
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Flag className="size-4 text-muted-foreground" />
-            <h3 id="feature-flags-heading" className="text-sm font-medium">
+            <h3 id="feature-flags-heading" className="text-body font-medium">
               {t(($) => $.settings.features_releases.flags.heading, { count: flags.length })}
             </h3>
           </div>
           {!canEdit && (
-            <span className="text-xs text-muted-foreground">
+            <span className="text-caption text-muted-foreground">
               {t(($) => $.settings.features_releases.flags.read_only)}
             </span>
           )}
@@ -308,8 +310,8 @@ export function FeaturesReleasesTab() {
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium">{flag.name}</span>
-                      <code className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                      <span className="text-body font-medium">{flag.name}</span>
+                      <code className="rounded-sm bg-muted px-2 py-1 text-micro text-muted-foreground">
                         {flag.key}
                       </code>
                       {renderSourceBadge(flag)}
@@ -317,8 +319,8 @@ export function FeaturesReleasesTab() {
                         variant={flag.effective_enabled ? "outline" : "secondary"}
                         className={
                           flag.effective_enabled
-                            ? "border-emerald-500/40 text-[11px] text-emerald-700 dark:text-emerald-400"
-                            : "text-[11px] text-muted-foreground"
+                            ? "border-success/40 text-micro text-success"
+                            : "text-micro text-muted-foreground"
                         }
                       >
                         {flag.effective_enabled
@@ -326,16 +328,16 @@ export function FeaturesReleasesTab() {
                           : t(($) => $.settings.features_releases.flags.effective_off)}
                       </Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground">{flag.description}</p>
+                    <p className="text-caption text-muted-foreground">{flag.description}</p>
                     {flag.env_kill_switch && (
-                      <p className="text-xs text-destructive">
+                      <p className="text-caption text-destructive">
                         {t(($) => $.settings.features_releases.flags.env_forced_off, {
                           envVar: `${flag.env_var}=false`,
                         })}
                       </p>
                     )}
                     {!flag.env_kill_switch && flag.updated_at && (
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-micro text-muted-foreground">
                         {t(($) => $.settings.features_releases.flags.override_updated, {
                           when: formatTimestamp(flag.updated_at),
                         })}
@@ -343,7 +345,7 @@ export function FeaturesReleasesTab() {
                     )}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-2.5">
+                  <div className="flex shrink-0 items-center gap-3">
                     {canEdit && flag.db_override !== null && !flag.env_kill_switch && (
                       <Button
                         variant="ghost"
@@ -351,13 +353,15 @@ export function FeaturesReleasesTab() {
                         disabled={busy}
                         onClick={() => handleMutateFlag(flag.key, null)}
                         title={t(($) => $.settings.features_releases.flags.reset_title)}
-                        className="h-7 gap-1 px-2 text-xs text-muted-foreground"
+                        className="h-7 gap-1 px-2 text-caption text-muted-foreground"
                       >
                         <RotateCcw className="size-3" />
                         {t(($) => $.settings.features_releases.flags.reset)}
                       </Button>
                     )}
-                    {busy && <Loader2 className="size-3.5 animate-spin text-muted-foreground" />}
+                    {busy && (
+                      <Loader2 className="size-3.5 animate-spin text-muted-foreground motion-reduce:animate-none" />
+                    )}
                     <Switch
                       checked={flag.effective_enabled}
                       disabled={disabled}
@@ -371,7 +375,7 @@ export function FeaturesReleasesTab() {
               );
             })}
             {flags.length === 0 && (
-              <div className="p-6 text-center text-sm text-muted-foreground">
+              <div className="p-6 text-center text-body text-muted-foreground">
                 {t(($) => $.settings.features_releases.flags.empty)}
               </div>
             )}
@@ -382,12 +386,12 @@ export function FeaturesReleasesTab() {
       {/* 3. Owner Release Queue */}
       <section className="space-y-3" aria-labelledby="release-queue-heading">
         <div className="flex items-center justify-between gap-2">
-          <h3 id="release-queue-heading" className="text-sm font-medium">
+          <h3 id="release-queue-heading" className="text-body font-medium">
             {t(($) => $.settings.features_releases.queue.heading, {
               count: releaseQueue.length,
             })}
           </h3>
-          <span className="text-xs text-muted-foreground">
+          <span className="text-caption text-muted-foreground">
             {t(($) => $.settings.features_releases.queue.subtitle, {
               status: "in_review",
               marker: "Release:",
@@ -401,28 +405,28 @@ export function FeaturesReleasesTab() {
               {releaseQueue.map((item) => (
                 <div
                   key={item.id}
-                  className="flex flex-col gap-2 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-medium text-muted-foreground">
+                      <span className="font-mono text-caption font-medium text-muted-foreground">
                         {item.identifier}
                       </span>
-                      <span className="truncate text-sm font-medium">{item.title}</span>
+                      <span className="truncate text-body font-medium">{item.title}</span>
                     </div>
                     {item.release_note && (
-                      <p className="truncate text-xs text-muted-foreground">
+                      <p className="truncate text-caption text-muted-foreground">
                         {item.release_note}
                       </p>
                     )}
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-micro text-muted-foreground">
                       {formatTimestamp(item.updated_at)}
                     </span>
                     <AppLink
                       href={paths.issueDetail(issueRouteRef({ id: item.id, identifier: item.identifier }))}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                      className="inline-flex items-center gap-1 text-caption font-medium text-primary hover:underline"
                     >
                       {t(($) => $.settings.features_releases.queue.open)}
                       <ExternalLink className="size-3" />
@@ -432,7 +436,7 @@ export function FeaturesReleasesTab() {
               ))}
             </div>
           ) : (
-            <div className="p-6 text-center text-sm text-muted-foreground">
+            <div className="p-6 text-center text-body text-muted-foreground">
               {t(($) => $.settings.features_releases.queue.empty, {
                 status: "in_review",
                 marker: "Release:",
