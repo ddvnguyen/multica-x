@@ -214,6 +214,10 @@ export function useVisibleSettingsTabs({
                 adminOnly: true,
                 wide: true,
               }),
+              entry("features-releases", "Features & Releases", SlidersHorizontal, {
+                wide: true,
+                adminOnly: true,
+              }),
               ...(secretScanning
                 ? [
                     entry(
