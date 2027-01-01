@@ -94,6 +94,7 @@ case "$cmd" in
     if [[ -e "$STUB_STATE/legacy_active" ]]; then echo "run: $target: (pid 123) 10s"; exit 0; fi
     echo "down: $target: 0s"; exit 0 ;;
   once)
+    [[ -e "$STUB_STATE/sv_denied" ]] && { echo "fail: $target: unable to open supervise/ok: access denied" >&2; exit 1; }
     [[ "$target" == /* ]] || { printf 'bare-sv-target:%s\n' "$target" >> "$STUB_LOG"; exit 1; }
     exit 0 ;;
   up|down|exit|start)
@@ -204,9 +205,57 @@ if "$SCRIPT" --flavor main --backend runit --svdir "$RUNIT_SVDIR" --sv-cmd "$SV_
   fail "runit gen retire should have failed on HTTP 500"
 fi
 [[ ! -e "$MAIN_RUNTIME_ROOT/gens/1/retired" ]] || fail "retired sentinel was not removed after failed POST"
-assert_contains "$STUB_LOG" "sv once $RUNIT_SVDIR/multica-gen-1"
-assert_contains "$STUB_LOG" "sv up $RUNIT_SVDIR/multica-gen-1"
-assert_not_contains "$STUB_LOG" "bare-sv-target"
+  assert_contains "$STUB_LOG" "sv once $RUNIT_SVDIR/multica-gen-1"
+  assert_contains "$STUB_LOG" "sv up $RUNIT_SVDIR/multica-gen-1"
+  assert_not_contains "$STUB_LOG" "bare-sv-target"
+
+# --- Scenario 3b: denied sv aborts BEFORE /drain/retire (fail closed) -----
+export MAIN_RUNTIME_ROOT="$SANDBOX/runit-rt3b"
+export RUNIT_SVDIR="$SANDBOX/svdir3b"
+LEGACY_SVDIR3B="$SANDBOX/legacy-svdir3b"
+export STUB_STATE="$SANDBOX/state3b"
+export STUB_LOG="$SANDBOX/calls3b.log"
+mkdir -p "$STUB_STATE" "$RUNIT_SVDIR" "$LEGACY_SVDIR3B/multica" "$MAIN_RUNTIME_ROOT/gens/1"
+: > "$STUB_STATE/legacy_active"
+: > "$STUB_STATE/sv_denied"
+: > "$STUB_LOG"
+printf '{"port":30001,"token":"tok-main-1","instance_id":"main-inst-1","daemon_id":"machine-daemon-id-1","generation":"1"}\n' \
+  > "$MAIN_RUNTIME_ROOT/gens/1/daemon-drain.json"
+
+if "$SCRIPT" --flavor main --backend runit --svdir "$RUNIT_SVDIR" --runit-legacy-svdir "$LEGACY_SVDIR3B" \
+    --sv-cmd "$SV_CMD" --runit-legacy-service multica \
+    --runit-user multica:ddv --env-file /etc/multica/daemon.env \
+    --daemon-args "--device-name flip5-server-03 --max-concurrent-tasks 9" \
+    rollout 1 --binary "$SANDBOX/multica-bin" --sha sha1 --wait-seconds 5 --drain-seconds 5 \
+    > "$SANDBOX/s3b.out" 2>&1; then
+  fail "rollout should fail closed when sv once is denied"
+fi
+assert_contains "$SANDBOX/s3b.out" "aborting BEFORE /drain/retire"
+assert_not_contains "$STUB_LOG" "/drain/retire"
+# Verify generated sv/run has chpst, env_file, HOME, and EXTRA_ARGS parity.
+assert_contains "$MAIN_RUNTIME_ROOT/gens/1/sv/run" "chpst -u 'multica:ddv'"
+assert_contains "$MAIN_RUNTIME_ROOT/gens/1/sv/run" ". '/etc/multica/daemon.env'"
+assert_contains "$MAIN_RUNTIME_ROOT/gens/1/sv/run" "export HOME="
+assert_contains "$MAIN_RUNTIME_ROOT/gens/1/sv/run" "--no-auto-reload --no-auto-update \$EXTRA_ARGS"
+assert_contains "$MAIN_RUNTIME_ROOT/gens/1/env" "MULTICA_DAEMON_EXTRA_ARGS=--device-name flip5-server-03 --max-concurrent-tasks 9"
+
+# Dry-run resolves and prints real svdir, legacy_svdir, user, env_file, daemon_args.
+"$SCRIPT" --flavor main --backend runit --svdir "$RUNIT_SVDIR" --runit-legacy-svdir "$LEGACY_SVDIR3B" \
+  --runit-user multica:ddv --env-file /etc/multica/daemon.env \
+  --daemon-args "--device-name flip5-server-03 --max-concurrent-tasks 9" \
+  rollout 2 --binary "$SANDBOX/multica-bin" --sha sha2 --dry-run > "$SANDBOX/s3b-dry.out" 2>&1
+assert_contains "$SANDBOX/s3b-dry.out" "svdir=$RUNIT_SVDIR legacy_svdir=$LEGACY_SVDIR3B user=multica:ddv env_file=/etc/multica/daemon.env"
+
+# Verify MULTICA_DAEMON_EXTRA_ARGS inheritance when --daemon-args is omitted.
+rm -f "$STUB_STATE/sv_denied" "$STUB_STATE/legacy_active"
+mkdir -p "$MAIN_RUNTIME_ROOT/gens/2"
+: > "$MAIN_RUNTIME_ROOT/gens/1/finished"
+printf '{"port":30002,"token":"tok-main-2","instance_id":"main-inst-2","daemon_id":"machine-daemon-id-1","generation":"2"}\n' \
+  > "$MAIN_RUNTIME_ROOT/gens/2/daemon-drain.json"
+"$SCRIPT" --flavor main --backend runit --svdir "$RUNIT_SVDIR" --sv-cmd "$SV_CMD" \
+  rollout 2 --binary "$SANDBOX/multica-bin" --sha sha2 --wait-seconds 5 --drain-seconds 5 \
+  > "$SANDBOX/s3b-inherit.out" 2>&1 || { cat "$SANDBOX/s3b-inherit.out"; fail "gen 2 inherit failed"; }
+assert_contains "$MAIN_RUNTIME_ROOT/gens/2/env" "MULTICA_DAEMON_EXTRA_ARGS=--device-name flip5-server-03 --max-concurrent-tasks 9"
 
 # --- Scenario 4: real runsv verifies NO restart after retired exit 0 -------
 if command -v runsv >/dev/null 2>&1 && command -v sv >/dev/null 2>&1; then

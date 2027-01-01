@@ -40,7 +40,7 @@ StartLimitBurst=5
 [Service]
 Type=simple
 EnvironmentFile=-%h/.multica/main-runtime/gens/%i/env
-ExecStart=%h/.multica/main-runtime/gens/%i/current/multica daemon start --foreground --profile main-gen%i --no-auto-reload
+ExecStart=%h/.multica/main-runtime/gens/%i/current/multica daemon start --foreground --profile main-gen%i --no-auto-reload --no-auto-update $MULTICA_DAEMON_EXTRA_ARGS
 Restart=on-failure
 RestartSec=10
 # A retiring generation drains its in-flight tasks before exiting 0;

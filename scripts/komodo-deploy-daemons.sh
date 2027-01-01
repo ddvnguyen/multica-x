@@ -16,19 +16,30 @@ ALL_HOSTS="ddv-server,mi12s-server-02,flip5-server-03"
 REMOTE_BIN="${MULTICA_REMOTE_BIN:-/usr/local/bin/multica}"
 MI12S_HOST="${MULTICA_MI12S_HOST:-mi12s-server-02}"
 FLIP5_HOST="${MULTICA_FLIP5_HOST:-flip5-server-03}"
-MI12S_RUNIT_SVDIR="${MULTICA_MI12S_RUNIT_SVDIR:-/var/service}"
-MI12S_RUNIT_PRIV="${MULTICA_MI12S_RUNIT_PRIV:-sudo -n}"
+FLIP5_DEPLOY_SSH="${MULTICA_FLIP5_DEPLOY_SSH:-multica@${FLIP5_HOST#*@}}"
+MI12S_RUNIT_SVDIR="${MULTICA_MI12S_RUNIT_SVDIR:-/mnt/workspace/multica/main-runtime/svdir}"
+MI12S_LEGACY_SVDIR="${MULTICA_MI12S_LEGACY_SVDIR:-/etc/svservices}"
+MI12S_RUNIT_PRIV="${MULTICA_MI12S_RUNIT_PRIV:-}"
+MI12S_LEGACY_PRIV="${MULTICA_MI12S_LEGACY_PRIV:-sudo -n}"
 MI12S_LEGACY_SERVICE="${MULTICA_MI12S_LEGACY_SERVICE:-multica}"
-MI12S_RUNTIME_ROOT="${MULTICA_MI12S_RUNTIME_ROOT:-}"
-MI12S_STAGE_DIR="${MULTICA_MI12S_STAGE_DIR:-/tmp/multica-gen-stage}"
-FLIP5_RUNIT_SVDIR="${MULTICA_FLIP5_RUNIT_SVDIR:-/mnt/workspace/runit/service}"
-FLIP5_PRIV="${MULTICA_FLIP5_PRIV:-sudo -n -u multica}"
+MI12S_RUNTIME_ROOT="${MULTICA_MI12S_RUNTIME_ROOT:-/mnt/workspace/multica/main-runtime}"
+MI12S_STAGE_DIR="${MULTICA_MI12S_STAGE_DIR:-/mnt/workspace/tmp/multica-gen-stage}"
+MI12S_RUNIT_USER="${MULTICA_MI12S_RUNIT_USER:-ddv:ddv}"
+MI12S_ENV_FILE="${MULTICA_MI12S_ENV_FILE:-/etc/multica/daemon.env}"
+MI12S_DAEMON_ARGS="${MULTICA_MI12S_DAEMON_ARGS:-}"
+FLIP5_RUNIT_SVDIR="${MULTICA_FLIP5_RUNIT_SVDIR:-/mnt/workspace/mmx/home/.multica/main-runtime/svdir}"
+FLIP5_LEGACY_SVDIR="${MULTICA_FLIP5_LEGACY_SVDIR:-/var/service}"
+FLIP5_PRIV="${MULTICA_FLIP5_PRIV:-}"
+FLIP5_LEGACY_PRIV="${MULTICA_FLIP5_LEGACY_PRIV:-}"
 FLIP5_LEGACY_SERVICE="${MULTICA_FLIP5_LEGACY_SERVICE:-multica}"
 FLIP5_RUNTIME_ROOT="${MULTICA_FLIP5_RUNTIME_ROOT:-/mnt/workspace/mmx/home/.multica/main-runtime}"
 FLIP5_STAGE_DIR="${MULTICA_FLIP5_STAGE_DIR:-/mnt/workspace/tmp/multica-gen-stage}"
+FLIP5_RUNIT_USER="${MULTICA_FLIP5_RUNIT_USER:-multica:ddv}"
+FLIP5_ENV_FILE="${MULTICA_FLIP5_ENV_FILE:-/etc/multica/daemon.env}"
+FLIP5_DAEMON_ARGS="${MULTICA_FLIP5_DAEMON_ARGS:---device-name flip5-server-03 --max-concurrent-tasks 9}"
 # flip5's drain file is 0600 for the daemon user and sudo is unusable over SSH
-# (nosuid), so it is read by logging in as that user.
-FLIP5_DRAIN_SSH="${MULTICA_FLIP5_DRAIN_SSH:-multica@${FLIP5_HOST#*@}}"
+# (nosuid), so ctl and drain reads run directly as multica@.
+FLIP5_DRAIN_SSH="${MULTICA_FLIP5_DRAIN_SSH:-$FLIP5_DEPLOY_SSH}"
 FLIP5_DRAIN_PATH="${MULTICA_FLIP5_DRAIN_PATH:-/mnt/workspace/mmx/home/.multica/profiles/z/daemon-drain.json}"
 REMOTE_DRAIN_JSON=""
 MULTICA_CLI_BIN="${MULTICA_CLI_BIN:-multica}"
@@ -148,7 +159,7 @@ probe_ddv() {
 # --- remote script ---------------------------------------------------------
 # One self-contained script streamed over SSH stdin. Target hosts (phone
 # servers) have no jq and no go, so every JSON field is read with sed/awk.
-write_remote_script() { # $1 mode, $2 svdir, $3 priv, $4 legacy_svc, $5 runtime_root, $6 stage_dir
+write_remote_script() { # $1 mode, $2 svdir, $3 priv, $4 legacy_svc, $5 runtime_root, $6 stage_dir, $7 legacy_svdir, $8 legacy_priv, $9 runit_user, $10 env_file, $11 daemon_args
   local f="$TMPDIR/remote-$1.sh"
   : > "$f"
   chmod 600 "$f" # may carry a drain token
@@ -166,6 +177,11 @@ write_remote_script() { # $1 mode, $2 svdir, $3 priv, $4 legacy_svc, $5 runtime_
     printf 'LEGACY_SVC=%q\n' "$4"
     printf 'RUNTIME_ROOT=%q\n' "$5"
     printf 'STAGE_DIR=%q\n' "$6"
+    printf 'LEGACY_SVDIR=%q\n' "${7:-}"
+    printf 'LEGACY_PRIV=%q\n' "${8:-}"
+    printf 'RUNIT_USER=%q\n' "${9:-}"
+    printf 'ENV_FILE=%q\n' "${10:-}"
+    printf 'DAEMON_ARGS=%q\n' "${11:-}"
     cat <<'REMOTE'
 set -euo pipefail
 log() { printf '[remote] %s\n' "$*"; }
@@ -213,7 +229,9 @@ if [ "$MODE" = probe ]; then
   fi
   writable=no
   [ -w "$(dirname "$BIN")" ] && writable=yes
-  printf 'version=%s port=%s active=%s cli=%s writable=%s\n' "${ver:-missing}" "${port:--}" "$active" "$cli" "$writable"
+  printf 'version=%s port=%s active=%s cli=%s writable=%s svdir=%s legacy_svdir=%s user=%s env_file=%s stage_dir=%s\n' \
+    "${ver:-missing}" "${port:--}" "$active" "$cli" "$writable" \
+    "${SVDIR:--}" "${LEGACY_SVDIR:--}" "${RUNIT_USER:-$(id -un)}" "${ENV_FILE:--}" "${STAGE_DIR:--}"
   exit 0
 fi
 if [ "$MODE" = rollout-runit-gen ]; then
@@ -222,13 +240,18 @@ if [ "$MODE" = rollout-runit-gen ]; then
   [ -f "$ctl" ] || die "staged controller $ctl missing"
   [ -x "$bin" ] || chmod 0755 "$bin"
   ctl_args=(--flavor main --backend runit --svdir "$SVDIR" --runit-legacy-service "$LEGACY_SVC")
+  [ -n "${LEGACY_SVDIR:-}" ] && ctl_args+=(--runit-legacy-svdir "$LEGACY_SVDIR")
   [ -n "${PRIV:-}" ] && ctl_args+=(--runit-priv "$PRIV")
+  [ -n "${LEGACY_PRIV:-}" ] && ctl_args+=(--runit-legacy-priv "$LEGACY_PRIV")
+  [ -n "${RUNIT_USER:-}" ] && ctl_args+=(--runit-user "$RUNIT_USER")
+  [ -n "${ENV_FILE:-}" ] && ctl_args+=(--env-file "$ENV_FILE")
+  [ -n "${DAEMON_ARGS:-}" ] && ctl_args+=(--daemon-args "$DAEMON_ARGS")
   [ -n "${RUNTIME_ROOT:-}" ] && ctl_args+=(--root "$RUNTIME_ROOT")
   [ -n "${DRAIN_JSON:-}" ] && export LEGACY_DRAIN_JSON="$DRAIN_JSON"
   next="$(bash "$ctl" "${ctl_args[@]}" next-gen)"
   rollout_args=(rollout "$next" --binary "$bin" --sha "$SHA" --wait-seconds "$WAIT_SECONDS" --drain-seconds "$DRAIN_SECONDS")
   [ "$FORCE" = 1 ] && rollout_args+=(--force)
-  log "runit generational rollout gen=$next sha=$SHA svdir=$SVDIR"
+  log "runit generational rollout gen=$next sha=$SHA svdir=$SVDIR legacy_svdir=${LEGACY_SVDIR:-$SVDIR}"
   env -u TMPDIR -u GOCACHE -u GOMODCACHE -u npm_config_cache -u BUN_INSTALL_CACHE_DIR \
     bash "$ctl" "${ctl_args[@]}" "${rollout_args[@]}"
   log "rollout complete: gen=$next sha=$SHA tag=$TAG"
@@ -240,16 +263,18 @@ REMOTE
   printf '%s' "$f"
 }
 
-probe_remote() { # $1 host
+probe_remote() { # $1 host, rest = optional config fields
+  local host="$1"; shift
   local script
-  script="$(write_remote_script probe "" "" "" "" "")"
-  ssh -o BatchMode=yes "$1" 'bash -s' < "$script"
+  script="$(write_remote_script probe "$@")"
+  ssh -o BatchMode=yes "$host" 'bash -s' < "$script"
 }
 
-rollout_remote() { # $1 host, $2 mode, $3 svdir, $4 priv, $5 legacy_svc, $6 runtime_root, $7 stage_dir
+rollout_remote() { # $1 host, $2 mode, rest = config fields
+  local host="$1" mode="$2"; shift 2
   local script
-  script="$(write_remote_script "$2" "$3" "$4" "$5" "$6" "$7")"
-  ssh -o BatchMode=yes "$1" 'bash -s' < "$script"
+  script="$(write_remote_script "$mode" "$@")"
+  ssh -o BatchMode=yes "$host" 'bash -s' < "$script"
 }
 
 load_flip5_drain() {
@@ -368,12 +393,12 @@ log "commit=$SHA tag=$TAG hosts=$HOSTS dry_run=$DRY force=$FORCE"
 if [[ "$DRY" = 1 ]]; then
   if [[ -n "${WANT[ddv-server]:-}" ]]; then probe_ddv; fi
   if [[ -n "${WANT[mi12s-server-02]:-}" ]]; then
-    out="$(probe_remote "$MI12S_HOST")" || die "mi12s-server-02: probe failed (ssh $MI12S_HOST)"
+    out="$(probe_remote "$MI12S_HOST" "$MI12S_RUNIT_SVDIR" "$MI12S_RUNIT_PRIV" "$MI12S_LEGACY_SERVICE" "$MI12S_RUNTIME_ROOT" "$MI12S_STAGE_DIR" "$MI12S_LEGACY_SVDIR" "$MI12S_LEGACY_PRIV" "$MI12S_RUNIT_USER" "$MI12S_ENV_FILE" "$MI12S_DAEMON_ARGS")" || die "mi12s-server-02: probe failed (ssh $MI12S_HOST)"
     log "mi12s-server-02: $out"
   fi
   if [[ -n "${WANT[flip5-server-03]:-}" ]]; then
     load_flip5_drain
-    out="$(probe_remote "$FLIP5_HOST")" || die "flip5-server-03: probe failed (ssh $FLIP5_HOST)"
+    out="$(probe_remote "$FLIP5_DEPLOY_SSH" "$FLIP5_RUNIT_SVDIR" "$FLIP5_PRIV" "$FLIP5_LEGACY_SERVICE" "$FLIP5_RUNTIME_ROOT" "$FLIP5_STAGE_DIR" "$FLIP5_LEGACY_SVDIR" "$FLIP5_LEGACY_PRIV" "$FLIP5_RUNIT_USER" "$FLIP5_ENV_FILE" "$FLIP5_DAEMON_ARGS")" || die "flip5-server-03: probe failed (ssh $FLIP5_DEPLOY_SSH)"
     REMOTE_DRAIN_JSON=""
     log "flip5-server-03: $out"
   fi
@@ -400,18 +425,18 @@ if [[ -n "${WANT[mi12s-server-02]:-}" ]]; then
   ssh -o BatchMode=yes "$MI12S_HOST" "mkdir -p '$MI12S_STAGE_DIR'"
   scp -q "$ARM64_BIN" "$MI12S_HOST:${MI12S_STAGE_DIR}/multica"
   scp -q scripts/multica-daemon-ctl.sh "$MI12S_HOST:${MI12S_STAGE_DIR}/multica-daemon-ctl.sh"
-  rollout_remote "$MI12S_HOST" rollout-runit-gen "$MI12S_RUNIT_SVDIR" "$MI12S_RUNIT_PRIV" "$MI12S_LEGACY_SERVICE" "$MI12S_RUNTIME_ROOT" "$MI12S_STAGE_DIR" \
+  rollout_remote "$MI12S_HOST" rollout-runit-gen "$MI12S_RUNIT_SVDIR" "$MI12S_RUNIT_PRIV" "$MI12S_LEGACY_SERVICE" "$MI12S_RUNTIME_ROOT" "$MI12S_STAGE_DIR" "$MI12S_LEGACY_SVDIR" "$MI12S_LEGACY_PRIV" "$MI12S_RUNIT_USER" "$MI12S_ENV_FILE" "$MI12S_DAEMON_ARGS" \
     || die "mi12s-server-02 rollout failed"
   log "mi12s-server-02: rollout complete"
 fi
 
 if [[ -n "${WANT[flip5-server-03]:-}" ]]; then
   [[ "$FORCE" = 1 ]] || load_flip5_drain
-  log "flip5-server-03: staging arm64 binary + controller at $FLIP5_STAGE_DIR"
-  ssh -o BatchMode=yes "$FLIP5_HOST" "mkdir -p '$FLIP5_STAGE_DIR'"
-  scp -q "$ARM64_BIN" "$FLIP5_HOST:${FLIP5_STAGE_DIR}/multica"
-  scp -q scripts/multica-daemon-ctl.sh "$FLIP5_HOST:${FLIP5_STAGE_DIR}/multica-daemon-ctl.sh"
-  rollout_remote "$FLIP5_HOST" rollout-runit-gen "$FLIP5_RUNIT_SVDIR" "$FLIP5_PRIV" "$FLIP5_LEGACY_SERVICE" "$FLIP5_RUNTIME_ROOT" "$FLIP5_STAGE_DIR" \
+  log "flip5-server-03: staging arm64 binary + controller at $FLIP5_STAGE_DIR (ssh $FLIP5_DEPLOY_SSH)"
+  ssh -o BatchMode=yes "$FLIP5_DEPLOY_SSH" "mkdir -p '$FLIP5_STAGE_DIR'"
+  scp -q "$ARM64_BIN" "$FLIP5_DEPLOY_SSH:${FLIP5_STAGE_DIR}/multica"
+  scp -q scripts/multica-daemon-ctl.sh "$FLIP5_DEPLOY_SSH:${FLIP5_STAGE_DIR}/multica-daemon-ctl.sh"
+  rollout_remote "$FLIP5_DEPLOY_SSH" rollout-runit-gen "$FLIP5_RUNIT_SVDIR" "$FLIP5_PRIV" "$FLIP5_LEGACY_SERVICE" "$FLIP5_RUNTIME_ROOT" "$FLIP5_STAGE_DIR" "$FLIP5_LEGACY_SVDIR" "$FLIP5_LEGACY_PRIV" "$FLIP5_RUNIT_USER" "$FLIP5_ENV_FILE" "$FLIP5_DAEMON_ARGS" \
     || die "flip5-server-03 rollout failed"
   log "flip5-server-03: rollout complete"
 fi

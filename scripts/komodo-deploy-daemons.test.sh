@@ -154,15 +154,16 @@ while [[ $# -gt 0 ]]; do
     *) if [[ -z "$host" ]]; then host="$1"; fi; shift ;;
   esac
 done
-if [[ "$host" == multica@* ]]; then printf '{"port":29996,"token":"tok-flip"}\n'; exit 0; fi
+if [[ "$host" == multica@* && " $orig_args " == *" -n "* ]]; then printf '{"port":29996,"token":"tok-flip"}\n'; exit 0; fi
 if [[ "$orig_args" == *"mkdir -p"* ]]; then exit 0; fi
-cat > "$STUB_STATE/remote-$host.sh"
-if grep -q '^MODE=probe' "$STUB_STATE/remote-$host.sh"; then
-  if [[ "${TEST_PROBE_FAIL_HOST:-}" == "$host" ]]; then exit 1; fi
+host_key="${host#*@}"
+cat > "$STUB_STATE/remote-$host_key.sh"
+if grep -q '^MODE=probe' "$STUB_STATE/remote-$host_key.sh"; then
+  if [[ "${TEST_PROBE_FAIL_HOST:-}" == "$host_key" ]]; then exit 1; fi
   printf 'version=old port=29999 active=0 cli=old writable=yes\n'
   exit 0
 fi
-if [[ "${TEST_FAIL_HOST:-}" == "$host" ]]; then exit 1; fi
+if [[ "${TEST_FAIL_HOST:-}" == "$host_key" ]]; then exit 1; fi
 printf '[remote] rollout complete: tag=%s\n' "$TEST_TAG"
 EOF
 cat > "$STUB_BIN/systemctl" <<'EOF'
@@ -279,14 +280,22 @@ assert_not_contains "$STUB_LOG" "systemctl --user restart multica-daemon.service
 
 # Remote hosts: both mi12s and flip5 use rollout-runit-gen and stage controller + binary.
 assert_contains "$STUB_LOG" "scp -q scripts/multica-daemon-ctl.sh mi12s-server-02:"
-assert_contains "$STUB_LOG" "scp -q scripts/multica-daemon-ctl.sh flip5-server-03:"
+assert_contains "$STUB_LOG" "scp -q scripts/multica-daemon-ctl.sh multica@flip5-server-03:"
 mi_script="$STUB_STATE/remote-mi12s-server-02.sh"
 flip_script="$STUB_STATE/remote-flip5-server-03.sh"
 assert_contains "$mi_script" "MODE=rollout-runit-gen"
 assert_not_contains "$mi_script" "rollout-systemd"
 assert_not_contains "$mi_script" "/drain/begin"
+assert_contains "$mi_script" "LEGACY_SVDIR=/etc/svservices"
+assert_contains "$mi_script" "STAGE_DIR=/mnt/workspace/tmp/multica-gen-stage"
 assert_contains "$flip_script" "MODE=rollout-runit-gen"
+assert_contains "$flip_script" "LEGACY_SVDIR=/var/service"
+assert_contains "$flip_script" "SVDIR=/mnt/workspace/mmx/home/.multica/main-runtime/svdir"
+assert_contains "$flip_script" "PRIV=''"
+assert_contains "$flip_script" "RUNIT_USER=multica:ddv"
+assert_contains "$flip_script" "ENV_FILE=/etc/multica/daemon.env"
 assert_contains "$flip_script" "DRAIN_JSON="
+assert_not_contains "$REPO_ROOT/scripts/komodo-deploy-daemons.sh" ":-/tmp/"
 
 # --- Scenario 4: deploy coupling checks -----------------------------------
 assert_not_contains "$REPO_ROOT/scripts/deploy-server01.sh" "systemctl --user restart multica-daemon.service"
