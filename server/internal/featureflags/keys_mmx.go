@@ -10,6 +10,12 @@ import (
 // so the upstream file carries only its own flags.
 
 const (
+	// AgentRoleType gates the additive agent subtype (`agent` | `role`) and the
+	// implements_role_id / tier_role fields on the agent API (M-499 slice 1).
+	// Off by default: enable it for a single workspace with an allow rule keyed
+	// on workspace_id. Existing Agents and their direct/use_tiers flows never
+	// read this flag.
+	AgentRoleType = "agent_role_type"
 	// MmxTiers gates the MMX tier picker / model-tier routing surface
 	// (mmx_tiers, incl. auto-tier). Default on.
 	MmxTiers = "mmx_tiers"
@@ -116,4 +122,16 @@ func MmxOrchestratorWakeEnabled(ctx context.Context, flags *featureflag.Service)
 		return false
 	}
 	return flags.IsEnabled(ctx, MmxOrchestratorWake, false)
+}
+
+// AgentRoleTypeEnabledForWorkspace evaluates AgentRoleType with the workspace
+// attached to the flag context, so `allow_by: workspace_id` rules can enable
+// the Role subtype for one workspace (lane z) while the default stays off.
+// An empty workspace id fails closed.
+func AgentRoleTypeEnabledForWorkspace(ctx context.Context, flags *featureflag.Service, workspaceID string) bool {
+	if workspaceID == "" || flags == nil {
+		return false
+	}
+	scoped := featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: workspaceID})
+	return flags.IsEnabled(scoped, AgentRoleType, false)
 }

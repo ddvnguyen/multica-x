@@ -28,6 +28,7 @@ import { pathToFileURL } from "node:url";
 // ancestor of multica-moct, so a CI checkout can fetch it from origin.
 export const DEFAULT_UPSTREAM_BASE = "62f74502cde24882c5cced6ee8d96310112c1274";
 export const DEFAULT_BASELINE = "docs/moct-x/fork-diff-baseline.json";
+export const ALLOWED_WAIVER_APPROVERS = new Set(["Owner", "Claude Arc"]);
 
 export function parseNumstat(output) {
   const rows = [];
@@ -77,6 +78,49 @@ export function evaluateRatchet({ baseFiles, rows, baseline }) {
   return { ok: violations.length === 0, modifiedFiles, changedLines, files, violations };
 }
 
+export function evaluateBaselineRaise({ current, base, waiver }) {
+  if (!base || typeof base !== "object") return { ok: true, violations: [], raised: false, exempt: false };
+  const baseFiles = Number(base.modified_files);
+  const baseLines = Number(base.changed_lines);
+  const curFiles = Number(current.modified_files);
+  const curLines = Number(current.changed_lines);
+  const filesRaised = Number.isFinite(baseFiles) && Number.isFinite(curFiles) && curFiles > baseFiles;
+  const linesRaised = Number.isFinite(baseLines) && Number.isFinite(curLines) && curLines > baseLines;
+  const raised = filesRaised || linesRaised;
+  if (!raised) return { ok: true, violations: [], raised: false, exempt: false };
+
+  // Upstream sync: upstream_base change is exempt.
+  if (base.upstream_base && current.upstream_base && base.upstream_base !== current.upstream_base) {
+    return { ok: true, violations: [], raised: true, exempt: true };
+  }
+
+  const reasons = [];
+  if (filesRaised) reasons.push(`modified_files raised above base branch: ${curFiles} > ${baseFiles} (+${curFiles - baseFiles})`);
+  if (linesRaised) reasons.push(`changed_lines raised above base branch: ${curLines} > ${baseLines} (+${curLines - baseLines})`);
+
+  // A waiver already on the base branch covered an earlier PR, not this one.
+  const inherited = JSON.stringify(waiver) === JSON.stringify(base.waiver);
+  const w = !inherited && waiver && typeof waiver === "object" ? waiver : null;
+  const reason = typeof w?.reason === "string" ? w.reason.trim() : "";
+  const approver = typeof w?.approver === "string" ? w.approver.trim() : "";
+  const link = typeof w?.link === "string" ? w.link.trim() : "";
+  const approverOk = ALLOWED_WAIVER_APPROVERS.has(approver);
+  const linkOk = /^https?:\/\/\S+/.test(link);
+  if (reason && approverOk && linkOk) {
+    return { ok: true, violations: [], raised: true, exempt: false, waived: true, reasons };
+  }
+
+  const missing = [];
+  if (!reason) missing.push("reason");
+  if (!approverOk) missing.push("approver (Owner or Claude Arc)");
+  if (!linkOk) missing.push("link (https://...)");
+  const violations = [
+    ...reasons,
+    `baseline raise requires a waiver (reason, approver Owner or Claude Arc, link) in ${"docs/moct-x/fork-diff-baseline.json"}; missing/invalid${inherited && waiver ? " (the waiver on the base branch cannot be reused)" : ""}: ${missing.join(", ")}`,
+  ];
+  return { ok: false, violations, raised: true, exempt: false, waived: false, reasons };
+}
+
 function git(args) {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
 }
@@ -86,6 +130,7 @@ function parseArgs(argv) {
     base: DEFAULT_UPSTREAM_BASE,
     head: "HEAD",
     baseline: DEFAULT_BASELINE,
+    baselineBaseRef: "",
     json: false,
     write: false,
   };
@@ -94,9 +139,13 @@ function parseArgs(argv) {
     if (arg === "--base") opts.base = argv[++i];
     else if (arg === "--head") opts.head = argv[++i];
     else if (arg === "--baseline") opts.baseline = argv[++i];
+    else if (arg === "--baseline-base-ref") opts.baselineBaseRef = argv[++i];
     else if (arg === "--json") opts.json = true;
     else if (arg === "--write-baseline") opts.write = true;
     else throw new Error(`unknown argument: ${arg}`);
+  }
+  if (!opts.baselineBaseRef && process.env.MMX_BASELINE_BASE_REF) {
+    opts.baselineBaseRef = process.env.MMX_BASELINE_BASE_REF;
   }
   return opts;
 }
@@ -136,6 +185,31 @@ function main(argv) {
     return 2;
   }
   const checked = evaluateRatchet({ baseFiles, rows, baseline });
+
+  // Baseline-raise guard: fail when a PR raises either baseline number above
+  // the base branch, unless the same PR adds a waiver, or upstream_base changed
+  // (an upstream sync, which is exempt).
+  if (opts.baselineBaseRef) {
+    // An unresolvable ref throws (exit 2): the guard must not pass unchecked.
+    // Only a baseline file that is absent on the base branch is skipped.
+    git(["rev-parse", "--verify", `${opts.baselineBaseRef}^{commit}`]);
+    const listed = git(["ls-tree", "--name-only", opts.baselineBaseRef, "--", opts.baseline]).trim();
+    const baseBaseline = listed ? JSON.parse(git(["show", `${opts.baselineBaseRef}:${opts.baseline}`])) : null;
+    if (baseBaseline) {
+      const raiseResult = evaluateBaselineRaise({ current: baseline, base: baseBaseline, waiver: baseline.waiver });
+      if (!raiseResult.ok) {
+        console.error("Fork diff ratchet baseline-raise guard FAILED:");
+        for (const violation of raiseResult.violations) console.error(`  - ${violation}`);
+        return 1;
+      }
+      if (raiseResult.raised && raiseResult.exempt) {
+        console.log("Baseline raise allowed: upstream_base changed (upstream sync).");
+      } else if (raiseResult.raised && raiseResult.waived) {
+        console.log("Baseline raise allowed: waiver validated.");
+      }
+    }
+  }
+
   if (opts.json) {
     console.log(JSON.stringify({ upstream_base: baseSha, head: headSha, baseline, ...checked, files: checked.files.slice(0, 20) }, null, 2));
   } else if (checked.ok) {
