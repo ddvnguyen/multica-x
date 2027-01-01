@@ -208,7 +208,9 @@ func TestDelegatedHandbackSuppressedByGuardrails(t *testing.T) {
 		f, svc, issue, _ := continueFixture(t, "in_progress")
 		worker := f.privateAgentOwnedBy(t, f.UserID, "handback-worker")
 		task := continueCompletedRun(t, f, issue, worker, "in_progress", pgtype.UUID{}, pgtype.UUID{})
-		f.Exec(t, "UPDATE issue SET updated_at=now()-interval '73 hours',last_activity_at=now()-interval '73 hours' WHERE id=$1", util.UUIDToString(issue))
+		// The card was quiet before the run; the run's own report then bumped
+		// updated_at / last_activity_at, as CreateComment does.
+		f.Exec(t, "UPDATE issue SET created_at=now()-interval '80 hours',updated_at=now(),last_activity_at=now() WHERE id=$1", util.UUIDToString(issue))
 		if d := svc.DecideContinueUnfinishedStep(ctx, task); d.Outcome != "suppressed:delegated_handback_idle" {
 			t.Fatalf("idle outcome = %q, want suppressed:delegated_handback_idle", d.Outcome)
 		}

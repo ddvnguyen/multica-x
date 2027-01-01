@@ -59,7 +59,9 @@ func (s *TaskService) delegatedHandbackInTx(ctx context.Context, qtx *db.Queries
 	}
 
 	// Stale / parked / closed cards are not handed back.
-	if delegatedHandbackIssueIdle(issue, time.Now()) {
+	if idle, err := delegatedHandbackIssueIdle(ctx, qtx, issue, task); err != nil {
+		return "", "", err
+	} else if idle {
 		return "suppressed:delegated_handback_idle", "", nil
 	}
 	if issue.ProjectID.Valid {
@@ -183,18 +185,39 @@ func (s *TaskService) delegatedHandbackInTx(ctx context.Context, qtx *db.Queries
 	return "queued:" + delegatedHandbackReason, util.UUIDToString(handed.ID), nil
 }
 
-func delegatedHandbackIssueIdle(issue db.Issue, now time.Time) bool {
-	latest := time.Time{}
-	if issue.UpdatedAt.Valid {
-		latest = issue.UpdatedAt.Time
+// delegatedHandbackIssueIdle reports whether the card had been quiet for the
+// idle window when the run started. The issue's own updated_at /
+// last_activity_at cannot answer that: CreateComment bumps both, so the run's
+// final report would always read as fresh activity.
+func delegatedHandbackIssueIdle(ctx context.Context, q *db.Queries, issue db.Issue, task db.AgentTaskQueue) (bool, error) {
+	since := task.StartedAt
+	if !since.Valid {
+		since = task.CreatedAt
 	}
-	if issue.LastActivityAt.Valid && issue.LastActivityAt.Time.After(latest) {
-		latest = issue.LastActivityAt.Time
+	if !since.Valid || !issue.CreatedAt.Valid {
+		return false, nil
 	}
-	if latest.IsZero() {
-		return false
+	latest := issue.CreatedAt.Time
+	observe := func(at pgtype.Timestamptz) {
+		if at.Valid && at.Time.Before(since.Time) && at.Time.After(latest) {
+			latest = at.Time
+		}
 	}
-	return now.Sub(latest) >= delegatedHandbackIdleWindow
+	comments, err := q.ListCommentsForIssue(ctx, db.ListCommentsForIssueParams{IssueID: issue.ID, WorkspaceID: issue.WorkspaceID, Limit: 200})
+	if err != nil {
+		return false, fmt.Errorf("load issue comments for delegated handback: %w", err)
+	}
+	for _, comment := range comments {
+		observe(comment.CreatedAt)
+	}
+	activities, err := q.ListActivitiesForIssue(ctx, db.ListActivitiesForIssueParams{IssueID: issue.ID, Limit: 200})
+	if err != nil {
+		return false, fmt.Errorf("load issue activities for delegated handback: %w", err)
+	}
+	for _, activity := range activities {
+		observe(activity.CreatedAt)
+	}
+	return since.Time.Sub(latest) >= delegatedHandbackIdleWindow, nil
 }
 
 func delegatedHandbackReassignedAfterRun(ctx context.Context, q *db.Queries, issue db.Issue, task db.AgentTaskQueue) (bool, error) {
