@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -37,7 +38,7 @@ const (
 	mmxOtelServiceName     = "multica-daemon"
 	mmxOtelProjectName     = "mmx"
 	mmxOtelTracerScopeName = "github.com/multica-ai/multica/server/internal/daemon"
-	mmxOtelTaskSpanName    = "agent task"
+	mmxOtelTaskSpanName    = "mmx.agent_run"
 	mmxOtelShutdownBudget  = 5 * time.Second
 )
 
@@ -205,6 +206,7 @@ func mmxOtelProvider() (*sdktrace.TracerProvider, error) {
 			sdktrace.WithBatcher(exporter),
 			sdktrace.WithResource(mmxOtelResourceMMX()),
 			sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.AlwaysSample())),
+			sdktrace.WithIDGenerator(mmxTaskIDGenerator{}),
 		)
 	})
 	return mmxOtelProviderState.provider, mmxOtelProviderState.err
@@ -250,18 +252,105 @@ func mmxDeterministicSpanID(taskID string, salt byte) (trace.SpanID, bool) {
 	return sid, true
 }
 
+// Child span ownership (zero-duplication contract): exactly one layer emits
+// LLM/tool spans for a task.
+const (
+	// mmxChildSourceNative: the child runtime exports its own spans; the
+	// daemon emits the root envelope only.
+	mmxChildSourceNative = "native_child"
+	// mmxChildSourceSynth: the child has no native OTel; the daemon
+	// synthesizes tool spans from the message stream.
+	mmxChildSourceSynth = "daemon_synth"
+	// mmxChildSourceNone: root envelope only (e.g. dsh until its nested
+	// guard ships).
+	mmxChildSourceNone = "root_only"
+)
+
+// mmxOtelChildSource is the otel_child_source switch, keyed by provider.
+func mmxOtelChildSource(provider string) string {
+	switch provider {
+	case "claude":
+		return mmxChildSourceNative
+	case "opencode", "antigravity", "freebuff":
+		return mmxChildSourceSynth
+	default:
+		return mmxChildSourceNone
+	}
+}
+
+// mmxOtelTokenSource names who owns token/cost attributes for the run.
+func mmxOtelTokenSource(childSource string) string {
+	if childSource == mmxChildSourceNative {
+		return "child_native"
+	}
+	return "daemon_synth"
+}
+
+// mmxOtelForcesColdStartMMX reports whether the task must skip the warm pool:
+// pooled processes strip volatile env, so a native-child runtime would never
+// see the telemetry env. Only true when export is on.
+func mmxOtelForcesColdStartMMX(provider string) bool {
+	return mmxOtelEnabled() && mmxOtelChildSource(provider) == mmxChildSourceNative
+}
+
 // mmxInjectOtelEnv publishes the W3C trace context and the OTEL_* knobs the
-// coding agents inside the task read, so child processes join the daemon's
-// trace instead of forking a new one. It mutates env in place.
-func mmxInjectOtelEnv(env map[string]string, taskID string, spanCtx trace.SpanContext) {
+// native-child runtime inside the task reads, so it joins the daemon's trace
+// instead of forking a new one. It mutates env in place. Callers only invoke
+// it for native-child providers.
+func mmxInjectOtelEnv(env map[string]string, task Task, spanCtx trace.SpanContext) {
 	env["TRACEPARENT"] = fmt.Sprintf("00-%s-%s-%02x", spanCtx.TraceID(), spanCtx.SpanID(), byte(spanCtx.TraceFlags()))
 	env["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf"
 	env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = mmxNormalizeOtelEndpoint(mmxOtelEndpoint())
-	env["OTEL_RESOURCE_ATTRIBUTES"] = fmt.Sprintf("service.name=multica-agent,mmx.task.id=%s", taskID)
+	res := []string{
+		"service.name=multica-agent",
+		"openinference.project.name=" + mmxOtelProjectName,
+		"mmx.task_id=" + task.ID,
+	}
+	if task.IssueID != "" {
+		res = append(res, "mmx.issue_id="+task.IssueID)
+	}
+	if task.AgentID != "" {
+		res = append(res, "mmx.agent_id="+task.AgentID)
+	}
+	env["OTEL_RESOURCE_ATTRIBUTES"] = strings.Join(res, ",")
+	env["OTEL_TRACES_EXPORTER"] = "otlp"
 	env["OTEL_METRICS_EXPORTER"] = "none"
 	env["OTEL_LOGS_EXPORTER"] = "none"
 	env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "1"
 	env["CLAUDE_CODE_ENHANCED_TELEMETRY_BETA"] = "1"
+}
+
+type mmxTaskIDKey struct{}
+
+// mmxTaskIDGenerator makes the root span's ids deterministic per task so the
+// root is a true root (no remote parent). Only spans started on a context
+// carrying a task id are affected; children (which have a valid parent) use
+// NewSpanID and get random ids.
+type mmxTaskIDGenerator struct{}
+
+func (mmxTaskIDGenerator) NewIDs(ctx context.Context) (trace.TraceID, trace.SpanID) {
+	if taskID, _ := ctx.Value(mmxTaskIDKey{}).(string); taskID != "" {
+		if tid, ok := mmxDeterministicTraceID(taskID); ok {
+			if sid, ok := mmxDeterministicSpanID(taskID, 0); ok {
+				return tid, sid
+			}
+		}
+	}
+	tid, sid := randomIDs()
+	return tid, sid
+}
+
+func (mmxTaskIDGenerator) NewSpanID(ctx context.Context, traceID trace.TraceID) trace.SpanID {
+	_, sid := randomIDs()
+	return sid
+}
+
+func randomIDs() (trace.TraceID, trace.SpanID) {
+	var tid trace.TraceID
+	var sid trace.SpanID
+	_, _ = rand.Read(tid[:])
+	_, _ = rand.Read(sid[:])
+	return tid, sid
 }
 
 // mmxOtelTaskRegistry maps live task ids to their open task spans. The
@@ -276,13 +365,14 @@ var mmxOtelTaskRegistry struct {
 var mmxOtelNoopFinish = func(*TaskResult, *error) {}
 
 type mmxOtelTaskSpan struct {
-	mu     sync.Mutex
-	taskID string
-	ctx    context.Context
-	span   trace.Span
-	tracer trace.Tracer
-	tools  map[string]*mmxOtelToolSpan
-	closed bool
+	mu          sync.Mutex
+	childSource string
+	taskID      string
+	ctx         context.Context
+	span        trace.Span
+	tracer      trace.Tracer
+	tools       map[string]*mmxOtelToolSpan
+	closed      bool
 }
 
 type mmxOtelToolSpan struct {
@@ -300,22 +390,18 @@ func mmxDefaultBeginTaskSpanMMX(ctx context.Context, task Task, provider string,
 	if err != nil {
 		return ctx, nil, nil, err
 	}
-	traceID, ok := mmxDeterministicTraceID(task.ID)
-	if !ok {
+	return mmxStartRootSpanMMX(tp, ctx, task)
+}
+
+// mmxStartRootSpanMMX starts the root mmx.agent_run span with deterministic
+// trace/span ids (via mmxTaskIDGenerator on tp) and NO remote parent, so it
+// exports as a true root. tp must be built with mmxTaskIDGenerator.
+func mmxStartRootSpanMMX(tp *sdktrace.TracerProvider, ctx context.Context, task Task) (context.Context, trace.Span, trace.Tracer, error) {
+	if _, ok := mmxDeterministicTraceID(task.ID); !ok {
 		return ctx, nil, nil, fmt.Errorf("otel: cannot derive trace id from task id %q", task.ID)
 	}
-	parentID, ok := mmxDeterministicSpanID(task.ID, 0)
-	if !ok {
-		return ctx, nil, nil, fmt.Errorf("otel: cannot derive span id from task id %q", task.ID)
-	}
-	remote := trace.ContextWithRemoteSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
-		TraceID:    traceID,
-		SpanID:     parentID,
-		TraceFlags: trace.FlagsSampled,
-		Remote:     true,
-	}))
 	tracer := tp.Tracer(mmxOtelTracerScopeName)
-	ctx, span := tracer.Start(remote, mmxOtelTaskSpanName)
+	ctx, span := tracer.Start(context.WithValue(ctx, mmxTaskIDKey{}, task.ID), mmxOtelTaskSpanName, trace.WithNewRoot())
 	return ctx, span, tracer, nil
 }
 
@@ -330,26 +416,31 @@ func (d *Daemon) startOtelTaskMMX(ctx context.Context, task Task, provider strin
 	if err != nil || span == nil {
 		return mmxOtelNoopFinish
 	}
+	childSource := mmxOtelChildSource(provider)
 	span.SetAttributes(
 		attribute.String("task.id", task.ID),
+		attribute.String("mmx.task_id", task.ID),
 		attribute.String("task.provider", provider),
 		attribute.Bool("warm_pool.enabled", warmPool),
+		attribute.String("mmx.otel_child_source", childSource),
+		attribute.String("mmx.token_source", mmxOtelTokenSource(childSource)),
 	)
 	if task.AgentID != "" {
 		span.SetAttributes(attribute.String("task.agent_id", task.AgentID))
 	}
 	if task.IssueID != "" {
-		span.SetAttributes(attribute.String("issue.id", task.IssueID))
+		span.SetAttributes(attribute.String("issue.id", task.IssueID), attribute.String("mmx.issue_id", task.IssueID))
 	}
-	if agentEnv != nil {
-		mmxInjectOtelEnv(agentEnv, task.ID, span.SpanContext())
+	if agentEnv != nil && childSource == mmxChildSourceNative {
+		mmxInjectOtelEnv(agentEnv, task, span.SpanContext())
 	}
 	entry := &mmxOtelTaskSpan{
-		taskID: task.ID,
-		ctx:    spanCtx,
-		span:   span,
-		tracer: tracer,
-		tools:  map[string]*mmxOtelToolSpan{},
+		childSource: childSource,
+		taskID:      task.ID,
+		ctx:         spanCtx,
+		span:        span,
+		tracer:      tracer,
+		tools:       map[string]*mmxOtelToolSpan{},
 	}
 	mmxOtelTaskRegistry.mu.Lock()
 	if mmxOtelTaskRegistry.byID == nil {
@@ -382,7 +473,8 @@ func (d *Daemon) observeOtelMessageMMX(taskID string, msg agent.Message) {
 func (e *mmxOtelTaskSpan) mmxObserve(msg agent.Message) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.closed {
+	if e.closed || e.childSource != mmxChildSourceSynth {
+		// native_child / root_only: the daemon never emits tool spans.
 		return
 	}
 	switch msg.Type {

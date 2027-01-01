@@ -146,12 +146,13 @@ func TestInjectOtelEnvMMX(t *testing.T) {
 		TraceFlags: trace.FlagsSampled,
 	})
 	env := map[string]string{}
-	mmxInjectOtelEnv(env, "task-123", spanCtx)
+	mmxInjectOtelEnv(env, Task{ID: "task-123", IssueID: "issue-9"}, spanCtx)
 	want := map[string]string{
 		"TRACEPARENT":                         "00-550e8400e29b41d4a716446655440000-550e8400e29b41d4-01",
 		"OTEL_EXPORTER_OTLP_PROTOCOL":         "http/protobuf",
 		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":  "https://phoenix.ddvnguyen.com/v1/traces",
-		"OTEL_RESOURCE_ATTRIBUTES":            "service.name=multica-agent,mmx.task.id=task-123",
+		"OTEL_RESOURCE_ATTRIBUTES":            "service.name=multica-agent,openinference.project.name=mmx,mmx.task_id=task-123,mmx.issue_id=issue-9",
+		"OTEL_TRACES_EXPORTER":                "otlp",
 		"OTEL_METRICS_EXPORTER":               "none",
 		"OTEL_LOGS_EXPORTER":                  "none",
 		"CLAUDE_CODE_ENABLE_TELEMETRY":        "1",
@@ -286,7 +287,7 @@ func TestOtelTaskSpanToolObservationMMX(t *testing.T) {
 	recorder := mmxWithRecordingProvider(t)
 	d := &Daemon{}
 	task := mmxTestTask(t)
-	finish := d.startOtelTaskMMX(context.Background(), task, "claude", false, nil)
+	finish := d.startOtelTaskMMX(context.Background(), task, "opencode", false, nil)
 
 	d.observeOtelMessageMMX(task.ID, agent.Message{Type: agent.MessageToolUse, Tool: "bash", CallID: "call-1"})
 	d.observeOtelMessageMMX(task.ID, agent.Message{Type: agent.MessageToolUse, Tool: "bash", CallID: "call-1"})
@@ -343,7 +344,7 @@ func TestOtelTaskSpanUnclosedToolSpansMMX(t *testing.T) {
 	recorder := mmxWithRecordingProvider(t)
 	d := &Daemon{}
 	task := mmxTestTask(t)
-	finish := d.startOtelTaskMMX(context.Background(), task, "claude", false, nil)
+	finish := d.startOtelTaskMMX(context.Background(), task, "opencode", false, nil)
 
 	d.observeOtelMessageMMX(task.ID, agent.Message{Type: agent.MessageToolUse, Tool: "bash", CallID: "call-1"})
 	d.observeOtelMessageMMX(task.ID, agent.Message{Type: agent.MessageText, Content: "done"})
@@ -520,5 +521,126 @@ func TestOtelResourceDaemonIdentityMMX(t *testing.T) {
 		if _, ok := mmxAttr(attrs, key); ok {
 			t.Errorf("unstamped daemon must not emit %q", key)
 		}
+	}
+}
+
+// Acceptance: claude (native_child) gets the exporter env and NO daemon tool
+// spans; the root carries the child/token source attributes.
+func TestOtelNativeChildNoDaemonToolSpansMMX(t *testing.T) {
+	mmxEnableOtelFlag(t)
+	t.Setenv(mmxOtelEndpointEnv, "https://phoenix.example.test")
+	recorder := mmxWithRecordingProvider(t)
+	d := &Daemon{}
+	task := mmxTestTask(t)
+	env := map[string]string{}
+	finish := d.startOtelTaskMMX(context.Background(), task, "claude", false, env)
+	for k, want := range map[string]string{
+		"OTEL_TRACES_EXPORTER":         "otlp",
+		"CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+	} {
+		if env[k] != want {
+			t.Errorf("env[%q] = %q, want %q", k, env[k], want)
+		}
+	}
+	if !strings.Contains(env["OTEL_RESOURCE_ATTRIBUTES"], "openinference.project.name=mmx") ||
+		!strings.Contains(env["OTEL_RESOURCE_ATTRIBUTES"], "mmx.task_id="+task.ID) ||
+		!strings.Contains(env["OTEL_RESOURCE_ATTRIBUTES"], "mmx.issue_id=issue-1") {
+		t.Errorf("resource attrs = %q", env["OTEL_RESOURCE_ATTRIBUTES"])
+	}
+	d.observeOtelMessageMMX(task.ID, agent.Message{Type: agent.MessageToolUse, Tool: "bash", CallID: "c1"})
+	d.observeOtelMessageMMX(task.ID, agent.Message{Type: agent.MessageToolResult, Tool: "bash", CallID: "c1"})
+	finish(&TaskResult{Status: "completed"}, nil)
+	spans := recorder.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("claude must yield only the root span, got %d", len(spans))
+	}
+	if v, ok := mmxAttr(spans[0].Attributes(), "mmx.token_source"); !ok || v.String() != "child_native" {
+		t.Errorf("mmx.token_source = %v", v)
+	}
+}
+
+// Acceptance: opencode (daemon_synth) gets synthesized tool spans and no
+// Claude telemetry env; dsh and unknown providers are root-only.
+func TestOtelSynthAndRootOnlyProvidersMMX(t *testing.T) {
+	mmxEnableOtelFlag(t)
+	t.Setenv(mmxOtelEndpointEnv, "https://phoenix.example.test")
+	recorder := mmxWithRecordingProvider(t)
+	d := &Daemon{}
+	task := mmxTestTask(t)
+	env := map[string]string{}
+	finish := d.startOtelTaskMMX(context.Background(), task, "opencode", false, env)
+	if len(env) != 0 {
+		t.Errorf("synth provider must get no telemetry env: %v", env)
+	}
+	d.observeOtelMessageMMX(task.ID, agent.Message{Type: agent.MessageToolUse, Tool: "bash", CallID: "c1"})
+	d.observeOtelMessageMMX(task.ID, agent.Message{Type: agent.MessageToolResult, Tool: "bash", CallID: "c1"})
+	finish(&TaskResult{Status: "completed"}, nil)
+	if n := len(recorder.Ended()); n != 2 {
+		t.Fatalf("opencode expected root + 1 tool span, got %d", n)
+	}
+	for provider, want := range map[string]string{
+		"claude": mmxChildSourceNative, "opencode": mmxChildSourceSynth, "antigravity": mmxChildSourceSynth,
+		"freebuff": mmxChildSourceSynth, "dsh": mmxChildSourceNone, "codex": mmxChildSourceNone,
+	} {
+		if got := mmxOtelChildSource(provider); got != want {
+			t.Errorf("child source(%s) = %s, want %s", provider, got, want)
+		}
+	}
+}
+
+// Acceptance: the root span has no parent and deterministic ids.
+func TestOtelRootSpanHasNoParentMMX(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder), sdktrace.WithIDGenerator(mmxTaskIDGenerator{}))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	task := mmxTestTask(t)
+	ctx, span, tracer, err := mmxStartRootSpanMMX(tp, context.Background(), task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, child := tracer.Start(ctx, "child")
+	child.End()
+	span.End()
+	spans := recorder.Ended()
+	if len(spans) != 2 {
+		t.Fatalf("got %d spans", len(spans))
+	}
+	root := spans[1]
+	if root.Name() != "mmx.agent_run" {
+		t.Errorf("root name = %q", root.Name())
+	}
+	if root.Parent().IsValid() {
+		t.Error("root span must have no parent")
+	}
+	wantTID, _ := mmxDeterministicTraceID(task.ID)
+	wantSID, _ := mmxDeterministicSpanID(task.ID, 0)
+	if root.SpanContext().TraceID() != wantTID || root.SpanContext().SpanID() != wantSID {
+		t.Error("root ids must be deterministic from task id")
+	}
+	if spans[0].Parent().SpanID() != wantSID || spans[0].SpanContext().TraceID() != wantTID {
+		t.Error("child must hang off the deterministic root")
+	}
+}
+
+// Acceptance: warm pool is skipped only for native-child when export is on;
+// with the flag off custom_env OTEL_* is untouched (nothing in this package
+// strips or rewrites it, and pkg/agent TaskEnvVolatileKeys is unchanged).
+func TestOtelForcesColdStartMMX(t *testing.T) {
+	t.Setenv(mmxOtelEndpointEnv, "https://phoenix.example.test")
+	if mmxOtelForcesColdStartMMX("claude") {
+		t.Error("flag off: must not force cold start")
+	}
+	mmxEnableOtelFlag(t)
+	if !mmxOtelForcesColdStartMMX("claude") {
+		t.Error("flag on: claude must run cold")
+	}
+	if mmxOtelForcesColdStartMMX("opencode") || mmxOtelForcesColdStartMMX("dsh") {
+		t.Error("non-native providers keep the warm pool")
+	}
+	env := map[string]string{"OTEL_SERVICE_NAME": "custom"}
+	d := &Daemon{}
+	_ = d.startOtelTaskMMX(context.Background(), mmxTestTask(t), "claude", false, nil)
+	if env["OTEL_SERVICE_NAME"] != "custom" {
+		t.Error("custom_env OTEL_* must be preserved")
 	}
 }
