@@ -360,15 +360,15 @@ WHERE task_id = $1;
 -- name: GetMmxTaskMessageStats :one
 SELECT COUNT(*)::bigint AS total_messages,
     COUNT(*) FILTER (WHERE type = 'text')::bigint AS text_messages,
-    COUNT(*) FILTER (WHERE type = 'tool-use')::bigint AS tool_calls,
-    MIN(created_at) FILTER (WHERE type IN ('text', 'thinking', 'tool-use'))::timestamptz AS first_output_at
+    COUNT(*) FILTER (WHERE type = 'tool_use')::bigint AS tool_calls,
+    MIN(created_at) FILTER (WHERE type IN ('text', 'thinking', 'tool_use'))::timestamptz AS first_output_at
 FROM task_message
 WHERE task_id = $1;
 
 -- name: ListMmxTaskToolUseCounts :many
 SELECT COALESCE(tool, '')::text AS tool, COUNT(*)::bigint AS calls
 FROM task_message
-WHERE task_id = $1 AND type = 'tool-use'
+WHERE task_id = $1 AND type = 'tool_use'
 GROUP BY tool
 ORDER BY tool;
 
@@ -376,7 +376,7 @@ ORDER BY tool;
 SELECT input
 FROM task_message
 WHERE task_id = $1
-  AND type = 'tool-use'
+  AND type = 'tool_use'
   AND tool = 'Skill'
   AND input IS NOT NULL
 ORDER BY seq ASC;
