@@ -279,7 +279,7 @@ func TestMmxRunScoreWorker_WiresExpectedEffTokensAndSkillsLoaded(t *testing.T) {
 	for _, m := range msgs {
 		if _, err := testPool.Exec(ctx, `
 			INSERT INTO task_message (task_id, seq, type, tool, input)
-			VALUES ($1, $2, 'tool-use', $3, $4::jsonb)`, taskID, m.seq, m.tool, m.input); err != nil {
+			VALUES ($1, $2, 'tool_use', $3, $4::jsonb)`, taskID, m.seq, m.tool, m.input); err != nil {
 			t.Fatalf("insert tool-use seq %d: %v", m.seq, err)
 		}
 	}

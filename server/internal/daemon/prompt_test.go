@@ -1278,6 +1278,33 @@ func TestBuildPromptWakeupLeavesExpansionToWorkflow(t *testing.T) {
 	}
 }
 
+// TestBuildPromptWakeupAssigneeHandbackInstruction pins M-1300: a wakeup /
+// delegated run carries the explicit handback rule so a non-assignee worker
+// returns the card to its assignee instead of stalling silently.
+func TestBuildPromptWakeupAssigneeHandbackInstruction(t *testing.T) {
+	for name, task := range map[string]Task{
+		"wakeup":         {IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI"},
+		"wakeup comment": {IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI", TriggerCommentID: "c1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := BuildPrompt(task, "claude")
+			if !strings.Contains(out, assigneeHandbackInstruction) {
+				t.Errorf("wakeup prompt missing assignee handback instruction:\n%s", out)
+			}
+		})
+	}
+	for name, task := range map[string]Task{
+		"assignment": {IssueID: "issue-1"},
+		"comment":    {IssueID: "issue-1", TriggerCommentID: "c1", TriggerCommentContent: "look"},
+	} {
+		t.Run(name+" without rule", func(t *testing.T) {
+			if out := BuildPrompt(task, "claude"); strings.Contains(out, assigneeHandbackInstruction) {
+				t.Errorf("%s prompt unexpectedly carries the wakeup handback instruction:\n%s", name, out)
+			}
+		})
+	}
+}
+
 // TestBuildPromptThreadExpansionIsCompact pins MUL-10559: every per-turn
 // thread expansion carries --compact, matching workflow step 2's
 // `--thread <id> --tail 30 --compact`. The only bare `--tail 30` allowed is the

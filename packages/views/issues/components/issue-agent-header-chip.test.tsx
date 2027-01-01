@@ -283,6 +283,13 @@ describe("IssueAgentHeaderChip", () => {
     expect(screen.getByText("Walt[fast] is working")).toBeInTheDocument();
   });
 
+  it("gives a tiered run a wider chip so the tier name is not cut (M-1284)", () => {
+    mockState.tasks = [makeTask({ tier_id: "tier-fast", tier_name: "fast" })];
+    renderChip();
+
+    expect(screen.getByTestId("agent-header-chip").className).toContain("md:max-w-[min(28rem,40vw)]");
+  });
+
   it("shows the tier badge inside the expanded single-run panel while the Role is running", () => {
     mockState.popoverOpen = true;
     mockState.tasks = [

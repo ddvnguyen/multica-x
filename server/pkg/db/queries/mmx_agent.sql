@@ -629,3 +629,26 @@ SELECT id, session_id, model_override, tier_id, tier_member_id,
        tier_explicit, tier_parked, tier_quality_fallback, tier_quality_unverified
 FROM agent_task_queue
 WHERE id = ANY(sqlc.arg('task_ids')::uuid[]);
+
+-- name: HasActiveTaskForAgentOnIssue :one
+-- M-1300 bounded delegated-run handback: true when the agent already has a
+-- live run on the issue (queued/deferred/dispatched/running/waiting). Handing
+-- the card back to a busy agent would only stack work, so the router
+-- suppresses the handback instead.
+SELECT EXISTS (
+    SELECT 1 FROM agent_task_queue
+    WHERE issue_id = sqlc.arg('issue_id')
+      AND agent_id = sqlc.arg('agent_id')
+      AND status IN ('queued','deferred','dispatched','running','waiting_local_directory')
+) AS exists;
+
+-- name: DelegatedHandbackStatsForIssue :one
+-- M-1300: cooldown + 24h-cap stats for delegated handbacks on this issue.
+-- last_at is the newest delegated_handback run's created_at (NULL when none);
+-- recent_count counts delegated_handback runs created in the last 24 hours.
+SELECT max(created_at)::timestamptz AS last_at,
+       count(*) FILTER (WHERE created_at >= now() - interval '24 hours')::bigint AS recent_count
+FROM agent_task_queue
+WHERE issue_id = sqlc.arg('issue_id')
+  AND context -> 'turn_end_router' ->> 'origin' = 'derived'
+  AND context -> 'turn_end_router' ->> 'reason' = 'delegated_handback';

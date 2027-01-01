@@ -259,6 +259,8 @@ func routerHandoffNote(destination, reason string, issue db.Issue, step string) 
 		return fmt.Sprintf("Turn-end router: issue %d remains unresolved after the Orchestrator run at step %q. Make one final routing decision; if no progress is possible, leave a concise audit comment and stop.", issue.Number, step)
 	case "architect":
 		return fmt.Sprintf("Turn-end router: review the linked pull request for issue %d at its current head. Reason: %s. Check the head SHA and verdict before reviewing.", issue.Number, reason)
+	case "assignee":
+		return fmt.Sprintf("Turn-end router: the delegated run on issue %d finished at step %q without handing back. Resume the card as its assignee and decide the next step. %s", issue.Number, step, delegatedHandbackAssigneeNote)
 	default:
 		return "Turn-end router follow-up: inspect the issue's current state and take the next valid action."
 	}

@@ -191,14 +191,20 @@ func TestContinueUnfinishedSuppressedOnMoveReassignWakeup(t *testing.T) {
 		t.Fatalf("moved step queued %d, want 0", got)
 	}
 
-	// Reassigned: nothing queued.
+	// Reassigned: the old agent is still not continued. M-1300 hands the card
+	// back once to the current assignee instead of queueing for the old agent.
 	f2, svc2, issue2, agent2 := continueFixture(t, "in_progress")
 	other := f2.privateAgentOwnedBy(t, f2.UserID, "cont-other")
 	f2.Exec(t, "UPDATE issue SET assignee_id=$1 WHERE id=$2", other, util.UUIDToString(issue2))
 	reassigned := continueCompletedRun(t, f2, issue2, agent2, "in_progress", pgtype.UUID{}, pgtype.UUID{})
 	svc2.MaybeContinueUnfinishedStep(context.Background(), reassigned)
-	if got := continuePendingCount(t, f2, issue2); got != 0 {
-		t.Fatalf("reassigned issue queued %d, want 0", got)
+	if got := f2.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1
+		AND status IN ('queued','dispatched','deferred') AND agent_id=$2`, issue2, other); got != 1 {
+		t.Fatalf("reassigned issue queued %d assignee handbacks, want 1", got)
+	}
+	if got := f2.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1
+		AND status IN ('queued','dispatched','deferred') AND agent_id=$2`, issue2, agent2); got != 0 {
+		t.Fatalf("reassigned issue queued %d continuations for the old agent, want 0", got)
 	}
 
 	// Waiting wakeup: nothing queued.
@@ -485,8 +491,10 @@ func TestCommentsDoNotResetSilentContinuationCap(t *testing.T) {
 	}
 }
 
-// M-938 U3: a consulted agent's run carries no workflow_step; the reassignment
-// guard must still stop it from queueing a continuation for the assignee.
+// M-938 U3 + M-1300: a consulted agent's run carries no workflow_step. On an
+// active in_progress card with an agent assignee it now hands back once to the
+// assignee (bounded delegated handback); outside in_progress the reassignment
+// guard still suppresses a continuation for the assignee.
 func TestRunWithoutWorkflowStepSuppressesReassigned(t *testing.T) {
 	f, svc, issue, agent := continueFixture(t, "in_progress")
 	other := f.privateAgentOwnedBy(t, f.UserID, "cont-assignee")
@@ -495,11 +503,24 @@ func TestRunWithoutWorkflowStepSuppressesReassigned(t *testing.T) {
 	task.WorkflowStep = pgtype.Text{}
 
 	d := svc.DecideContinueUnfinishedStep(context.Background(), task)
-	if d.Outcome != "suppressed:reassigned" {
-		t.Fatalf("consulted-agent no-step outcome = %q, want suppressed:reassigned", d.Outcome)
+	if d.Outcome != "queued:delegated_handback" {
+		t.Fatalf("consulted-agent no-step outcome = %q, want queued:delegated_handback", d.Outcome)
 	}
-	if got := continuePendingCount(t, f, issue); got != 0 {
-		t.Fatalf("reassigned no-step run queued %d tasks, want 0", got)
+	if got := continuePendingCount(t, f, issue); got != 1 {
+		t.Fatalf("reassigned no-step run queued %d tasks, want 1 delegated handback", got)
+	}
+
+	// Outside in_progress the reassignment guard still suppresses.
+	f2, svc2, issue2, agent2 := continueFixture(t, "agent_review_deploy")
+	other2 := f2.privateAgentOwnedBy(t, f2.UserID, "cont-assignee")
+	f2.Exec(t, "UPDATE issue SET assignee_id=$1 WHERE id=$2", other2, util.UUIDToString(issue2))
+	blocked := continueCompletedRun(t, f2, issue2, agent2, "agent_review_deploy", pgtype.UUID{}, pgtype.UUID{})
+	blocked.WorkflowStep = pgtype.Text{}
+	if d2 := svc2.DecideContinueUnfinishedStep(context.Background(), blocked); d2.Outcome != "suppressed:reassigned" {
+		t.Fatalf("non-in_progress no-step outcome = %q, want suppressed:reassigned", d2.Outcome)
+	}
+	if got := continuePendingCount(t, f2, issue2); got != 0 {
+		t.Fatalf("non-in_progress reassigned run queued %d tasks, want 0", got)
 	}
 }
 
