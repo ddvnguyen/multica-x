@@ -30,6 +30,7 @@ import { VoiceInputTab } from "./voice-input-tab";
 import { PluginsTab } from "./plugins-tab";
 import { McpTab } from "./mcp-tab";
 import { TiersTab } from "./tiers-tab";
+import { FeaturesReleasesTab } from "./features-releases-tab";
 import { BillingTab } from "./billing-tab";
 import {
   SETTINGS_ANCHOR_ATTR,
@@ -184,6 +185,8 @@ function renderTabContent(
       return <McpTab />;
     case "tiers":
       return <TiersTab />;
+    case "features-releases":
+      return <FeaturesReleasesTab />;
     case "plugins":
       return <PluginsTab />;
     default: {

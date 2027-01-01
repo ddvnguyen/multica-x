@@ -2201,6 +2201,13 @@ type MmxContextSummary struct {
 	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
 
+type MmxFeatureFlagOverride struct {
+	FlagKey   string             `json:"flag_key"`
+	Enabled   bool               `json:"enabled"`
+	UpdatedBy pgtype.UUID        `json:"updated_by"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
 type MmxOrchestratorConfig struct {
 	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
 	OrchestratorAgentID pgtype.UUID        `json:"orchestrator_agent_id"`

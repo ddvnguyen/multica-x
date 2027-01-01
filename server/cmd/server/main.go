@@ -494,6 +494,7 @@ func main() {
 	}
 	stopStartup()
 	slog.Info("connected to database")
+	flags = handler.InitMMXFeatureFlags(context.Background(), pool, flags, version, commit)
 	logPoolConfig("primary", pool)
 
 	// The replica is an optional capacity optimization, never a startup
