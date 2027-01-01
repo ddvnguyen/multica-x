@@ -126,6 +126,7 @@ const TONES: Record<Tone, string> = {
 function useLatestCheckin(project: Project, { run, running, status, start }: Checkin) {
   const { t } = useT("projects");
   const { t: agents } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const locale = useLocale();
   // An error belongs to the run that was on screen when it was asked for.
   const error = running || start.context?.previousRunAt !== run?.at ? null : start.error;
@@ -158,7 +159,7 @@ function useLatestCheckin(project: Project, { run, running, status, start }: Che
     case "failed":
       return result(
         run.failure_reason && Object.hasOwn(FAILURE_REASON_I18N_KEYS, run.failure_reason)
-          ? t(($) => $.wakeup.failed_reason, { reason: failureReasonLabel(run.failure_reason, agents) })
+          ? t(($) => $.wakeup.failed_reason, { reason: failureReasonLabel(run.failure_reason, agents, tMoct) })
           : t(($) => $.wakeup.failed),
         "destructive",
       );

@@ -73,6 +73,7 @@ export function FeedbackModal({
   const sendShortcut = useShortcut("send");
   const { t } = useT("modals");
   const { t: tEditor } = useT("editor");
+  const { t: tMoct } = useT("moct");
   const workspace = useCurrentWorkspace();
   const p = useWorkspacePaths();
   const navigation = useOptionalNavigation();
@@ -191,7 +192,7 @@ export function FeedbackModal({
       if (issueIdentifier && navigation) {
         toast.success(t(($) => $.feedback.toast_sent), {
           action: {
-            label: t(($) => $.feedback.toast_open_issue, { identifier: issueIdentifier }),
+            label: tMoct(($) => $.modals.feedback.toast_open_issue, { identifier: issueIdentifier }),
             onClick: () => {
               navigation.push(p.issueDetail(issueRouteRef({ id: "", identifier: issueIdentifier })));
             },
@@ -234,12 +235,12 @@ export function FeedbackModal({
         {reportMode && (
           <div className="flex items-center gap-3 px-5 pb-2 shrink-0">
             <label className="flex items-center gap-2 text-caption text-muted-foreground">
-              <span>{t(($) => $.feedback.report_type)}</span>
+              <span>{tMoct(($) => $.modals.feedback.report_type)}</span>
               <select
                 value={reportType}
                 onChange={(e) => setReportType(e.target.value as FeedbackReportType)}
                 className="rounded-md border-1 border-border bg-background px-2 py-1 text-body"
-                aria-label={t(($) => $.feedback.report_type_aria)}
+                aria-label={tMoct(($) => $.modals.feedback.report_type_aria)}
               >
                 {FEEDBACK_REPORT_TYPES.map((v) => (
                   <option key={v} value={v}>
@@ -249,12 +250,12 @@ export function FeedbackModal({
               </select>
             </label>
             <label className="flex items-center gap-2 text-caption text-muted-foreground">
-              <span>{t(($) => $.feedback.report_severity)}</span>
+              <span>{tMoct(($) => $.modals.feedback.report_severity)}</span>
               <select
                 value={severity}
                 onChange={(e) => setSeverity(e.target.value as FeedbackReportSeverity | "")}
                 className="rounded-md border-1 border-border bg-background px-2 py-1 text-body"
-                aria-label={t(($) => $.feedback.report_severity_aria)}
+                aria-label={tMoct(($) => $.modals.feedback.report_severity_aria)}
               >
                 <option value="">—</option>
                 {FEEDBACK_REPORT_SEVERITIES.map((v) => (
@@ -273,17 +274,17 @@ export function FeedbackModal({
                 checked={includeScreenshot}
                 onCheckedChange={(v) => setIncludeScreenshot(v === true)}
               />
-              <span>{t(($) => $.feedback.report_include_screenshot)}</span>
+              <span>{tMoct(($) => $.modals.feedback.report_include_screenshot)}</span>
             </label>
             <p className="pl-6 text-caption text-muted-foreground">
-              {t(($) => $.feedback.report_include_screenshot_hint)}
+              {tMoct(($) => $.modals.feedback.report_include_screenshot_hint)}
             </p>
             <label className="flex items-center gap-2 text-caption text-muted-foreground">
               <Checkbox
                 checked={includeLogs}
                 onCheckedChange={(v) => setIncludeLogs(v === true)}
               />
-              <span>{t(($) => $.feedback.report_include_logs)}</span>
+              <span>{tMoct(($) => $.modals.feedback.report_include_logs)}</span>
             </label>
           </div>
         )}

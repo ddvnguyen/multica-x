@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enEditor from "../../locales/en/editor.json";
+import enMoct from "../../locales/en/moct.json";
 import { TierPickList, type TierPickItem } from "./mention-suggestion";
 
 // The popup never needs a runtime list: rows fall back to the provider name
@@ -48,7 +49,7 @@ function renderList(items: TierPickItem[] = ITEMS, command = vi.fn()) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <I18nProvider locale="en" resources={{ en: { editor: enEditor } }}>
+      <I18nProvider locale="en" resources={{ en: { editor: enEditor, moct: enMoct } }}>
         <TierPickList items={items} command={command} />
       </I18nProvider>
     </QueryClientProvider>,

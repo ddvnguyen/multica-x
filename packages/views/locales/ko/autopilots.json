@@ -15,14 +15,6 @@
     },
     "no_matches": "일치하는 자동화가 없습니다",
     "retry": "다시 시도",
-    "last_run_empty": "--",
-    "title": "오토파일럿",
-    "start_blank": "처음부터 시작",
-    "empty": {
-      "title": "아직 오토파일럿이 없습니다",
-      "hint": "AI 에이전트의 반복 작업을 예약하세요. 템플릿을 고르거나 처음부터 시작할 수 있습니다."
-    },
-    "scope_all": "전체",
     "next_run_after": "{{date}} 이후"
   },
   "status": {
@@ -124,10 +116,7 @@
       "confirm": "삭제",
       "deleting": "삭제하는 중..."
     },
-    "paused_project_archived": "프로젝트가 보관되어 자동화가 일시 중지되었습니다. 프로젝트를 복원한 후 다시 활성화하세요.",
-    "run_blocked_issue_limit_reached": "실행되지 않음 — 워크스페이스가 태스크 수 한도에 도달했습니다",
-    "section_properties": "속성",
-    "section_danger": "위험 영역"
+    "paused_project_archived": "프로젝트가 보관되어 자동화가 일시 중지되었습니다. 프로젝트를 복원한 후 다시 활성화하세요."
   },
   "access": {
     "title": "접근 권한 관리",
@@ -404,11 +393,7 @@
         "description": "태스크를 만들지 않고 조용히 실행합니다"
       }
     },
-    "event_filter_condition_all": "본문이 모든 조건을 충족해야 함",
-    "section_agent": "에이전트",
-    "subscribers_empty": "구독자가 없습니다. 팀원을 추가하면 매번 알림을 받습니다",
-    "subscribers_no_results": "일치하는 멤버가 없습니다",
-    "event_filter_add": "추가"
+    "event_filter_condition_all": "본문이 모든 조건을 충족해야 함"
   },
   "schedule_editor": {
     "time_label": "시간",
@@ -513,16 +498,7 @@
     "section_assignee": "담당",
     "section_mode": "모드",
     "section_trigger": "트리거",
-    "section_creator": "생성자",
-    "result_count_title": "일치하는 자동화 / 전체 자동화",
-    "filter_label": "필터",
-    "filter_active_count_other": "필터 {{count}}개",
-    "clear_filters": "필터 지우기",
-    "display": "표시",
-    "sort_by": "정렬",
-    "direction_asc": "오름차순",
-    "direction_desc": "내림차순",
-    "section_columns": "열"
+    "section_creator": "생성자"
   },
   "actions": {
     "row_menu": "자동화 작업",
@@ -538,9 +514,7 @@
       "deleting": "삭제 중…",
       "title_multiple": "오토파일럿 {{count}}개를 삭제하시겠습니까?",
       "description_single": "\"{{name}}\" 및 실행 기록을 영구적으로 삭제합니다."
-    },
-    "selected_other": "{{count}}개 선택됨",
-    "clear_selection": "선택 해제"
+    }
   },
   "wakeups": {
     "title": "작업 깨우기",
@@ -639,17 +613,7 @@
       "edit_instruction": "기본 지시 편집",
       "view_instruction": "기본 지시 보기"
     },
-    "banner_single": "1개의 웨이크업이 자동 일시 중지되었습니다: {{issue}} \"{{condition}}\" — {{reason}}",
-    "batch_result": "꺼짐: {{succeeded}}개. 실패: {{failed}}개.",
-    "scope": "범위",
-    "search": "작업 또는 에이전트 검색",
-    "empty": "깨우기 규칙이 없습니다",
-    "selected": "{{count}}개 선택됨",
-    "clear": "선택 해제",
-    "results": "{{page}}페이지 · {{count}}개",
-    "previous": "이전",
-    "next_page": "다음",
-    "clear_filters": "필터 지우기"
+    "banner_single": "1개의 웨이크업이 자동 일시 중지되었습니다: {{issue}} \"{{condition}}\" — {{reason}}"
   },
   "intro": {
     "label": "오토파일럿",

@@ -15,14 +15,6 @@
     },
     "no_matches": "No autopilots match",
     "retry": "Retry",
-    "last_run_empty": "--",
-    "title": "Autopilot",
-    "start_blank": "Start from scratch",
-    "empty": {
-      "title": "No autopilots yet",
-      "hint": "Schedule recurring work for your AI agents. Pick a template or start from scratch."
-    },
-    "scope_all": "All",
     "next_run_after": "After {{date}}"
   },
   "status": {
@@ -124,10 +116,7 @@
       "confirm": "Delete",
       "deleting": "Deleting..."
     },
-    "paused_project_archived": "Paused because its project was archived. Restore the project, then reactivate this autopilot.",
-    "run_blocked_issue_limit_reached": "Not triggered — the workspace has reached its issue limit",
-    "section_properties": "Properties",
-    "section_danger": "Danger Zone"
+    "paused_project_archived": "Paused because its project was archived. Restore the project, then reactivate this autopilot."
   },
   "access": {
     "title": "Manage access",
@@ -405,11 +394,7 @@
         "description": "Silent run, no issue created"
       }
     },
-    "event_filter_condition_all": "And payload matches all conditions",
-    "section_agent": "Agent",
-    "subscribers_empty": "No subscribers — add a teammate to notify them on every run",
-    "subscribers_no_results": "No matching members",
-    "event_filter_add": "Add"
+    "event_filter_condition_all": "And payload matches all conditions"
   },
   "schedule_editor": {
     "time_label": "Time",
@@ -514,17 +499,7 @@
     "section_assignee": "Assignee",
     "section_mode": "Mode",
     "section_trigger": "Trigger",
-    "section_creator": "Created by",
-    "result_count_title": "Matching automations / all automations",
-    "filter_label": "Filter",
-    "filter_active_count_one": "{{count}} filter",
-    "filter_active_count_other": "{{count}} filters",
-    "clear_filters": "Clear filters",
-    "display": "Display",
-    "sort_by": "Sort by",
-    "direction_asc": "Ascending",
-    "direction_desc": "Descending",
-    "section_columns": "Columns"
+    "section_creator": "Created by"
   },
   "actions": {
     "row_menu": "Autopilot actions",
@@ -541,10 +516,7 @@
       "deleting": "Deleting...",
       "title_multiple": "Delete {{count}} autopilots?",
       "description_single": "This will permanently delete \"{{name}}\" and its run history."
-    },
-    "selected_one": "{{count}} selected",
-    "selected_other": "{{count}} selected",
-    "clear_selection": "Clear selection"
+    }
   },
   "wakeups": {
     "title": "Issue wakeups",
@@ -645,17 +617,7 @@
       "edit_instruction": "Edit default instruction",
       "view_instruction": "View default instruction"
     },
-    "banner_single": "1 wakeup was paused automatically: {{issue}} “{{condition}}” — {{reason}}",
-    "batch_result": "Turned off: {{succeeded}}. Failed: {{failed}}.",
-    "scope": "Scope",
-    "search": "Search issues or agents",
-    "empty": "No wakeup rules yet",
-    "selected": "{{count}} selected",
-    "clear": "Clear selection",
-    "results": "Page {{page}} · {{count}} results",
-    "previous": "Previous",
-    "next_page": "Next",
-    "clear_filters": "Clear filters"
+    "banner_single": "1 wakeup was paused automatically: {{issue}} “{{condition}}” — {{reason}}"
   },
   "intro": {
     "label": "Autopilot",

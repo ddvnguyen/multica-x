@@ -17,8 +17,8 @@ func TestSummarizeDshEntries_Empty(t *testing.T) {
 	if stats.FirstOutputAt.Valid {
 		t.Fatalf("empty FirstOutputAt = %v, want invalid", stats.FirstOutputAt)
 	}
-	if len(stats.ToolCounts) != 0 || len(stats.SkillInputs) != 0 {
-		t.Fatalf("empty ToolCounts=%v SkillInputs=%v, want empty", stats.ToolCounts, stats.SkillInputs)
+	if len(stats.ToolCounts) != 0 || len(stats.SkillToolCalls) != 0 || len(stats.CallMCPInputs) != 0 {
+		t.Fatalf("empty ToolCounts=%v SkillToolCalls=%v CallMCPInputs=%v, want empty", stats.ToolCounts, stats.SkillToolCalls, stats.CallMCPInputs)
 	}
 }
 
@@ -75,19 +75,31 @@ func TestSummarizeDshEntries_TranslatedEventsAndCaseInsensitiveSkills(t *testing
 			Time: t3.UnixMilli(),
 			Data: json.RawMessage(`{"callId":"c4","name":"mcp__github__list_issues","arguments":"{}"}`),
 		},
+		{
+			Type: "tool/call",
+			Seq:  8,
+			Time: t3.UnixMilli(),
+			Data: json.RawMessage(`{"callId":"c5","name":"bash","arguments":"{\"command\":\"multica skill catalog load gamma --output json\"}"}`),
+		},
+		{
+			Type: "tool/call",
+			Seq:  9,
+			Time: t3.UnixMilli(),
+			Data: json.RawMessage(`{"callId":"c6","name":"read_file","arguments":"{\"path\":\"/work/.agents/skills/delta/SKILL.md\"}"}`),
+		},
 	}
 
 	entries := dshsession.Translate(events)
 	stats := summarizeDshEntries(entries)
 
-	if stats.TotalMessages != 7 {
-		t.Fatalf("TotalMessages = %d, want 7", stats.TotalMessages)
+	if stats.TotalMessages != 9 {
+		t.Fatalf("TotalMessages = %d, want 9", stats.TotalMessages)
 	}
 	if stats.TextMessages != 1 {
 		t.Fatalf("TextMessages = %d, want 1", stats.TextMessages)
 	}
-	if stats.ToolCalls != 4 {
-		t.Fatalf("ToolCalls = %d, want 4", stats.ToolCalls)
+	if stats.ToolCalls != 6 {
+		t.Fatalf("ToolCalls = %d, want 6", stats.ToolCalls)
 	}
 	if !stats.FirstOutputAt.Valid || !stats.FirstOutputAt.Time.Equal(t1) {
 		t.Fatalf("FirstOutputAt = %+v, want %v", stats.FirstOutputAt, t1)
@@ -96,8 +108,11 @@ func TestSummarizeDshEntries_TranslatedEventsAndCaseInsensitiveSkills(t *testing
 		t.Fatalf("ToolCounts = %+v, unexpected counts", stats.ToolCounts)
 	}
 
-	skills := extractSkillNamesFromInputs(stats.SkillInputs)
-	if !slices.Equal(skills, []string{"alpha", "beta"}) {
-		t.Fatalf("skills = %v, want [alpha beta]", skills)
+	skills, missing := extractSkillNamesFromToolCallsWithMissing(stats.SkillToolCalls)
+	if missing {
+		t.Fatalf("unexpected missing input flag")
+	}
+	if !slices.Equal(skills, []string{"alpha", "beta", "delta", "gamma"}) {
+		t.Fatalf("skills = %v, want [alpha beta delta gamma]", skills)
 	}
 }

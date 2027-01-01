@@ -13,7 +13,6 @@
     "no_matches": "沒有匹配的小隊",
     "row_menu": "小隊操作",
     "archive_action": "歸檔",
-    "empty_no_squads": "暫無小隊。",
     "create_blank": "新建空白小隊",
     "create_blank_desc": "使用目前工作區的 AI 代理從零組建",
     "import_action": "匯入小隊",
@@ -73,9 +72,7 @@
     "status_unstable": "不穩定",
     "status_archived": "已歸檔",
     "issue_status_blocked": "已阻塞",
-    "active_issue_more": "還有 {{count}} 個",
-    "section_count_other": "該小隊有 {{count}} 名成員",
-    "last_active_label": "最近活動 {{time}}"
+    "active_issue_more": "還有 {{count}} 個"
   },
   "detail": {
     "assign_work": "指派工作",
@@ -176,31 +173,6 @@
       "role_testing": "測試",
       "role_product": "產品"
     }
-  },
-  "toolbar": {
-    "display": "顯示",
-    "sort_by": "排序",
-    "direction_asc": "升序",
-    "direction_desc": "降序",
-    "section_columns": "列",
-    "result_count_title": "當前結果 / 全部小隊",
-    "filter_label": "篩選",
-    "filter_active_count_other": "{{count}} 項篩選",
-    "clear_filters": "清除篩選"
-  },
-  "inspector": {
-    "details_section": "詳情",
-    "archive_button": "歸檔"
-  },
-  "discard_changes_dialog": {
-    "title": "放棄未儲存的修改？",
-    "description": "當前標籤頁有未儲存的修改，切換標籤會丟棄這些修改。",
-    "keep_editing": "繼續編輯",
-    "discard_button": "放棄"
-  },
-  "detail_tabs": {
-    "members": "成員",
-    "instructions": "指引"
   },
   "export_dialog": {
     "title": "匯出 {{name}}",

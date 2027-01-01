@@ -13,7 +13,6 @@
     "no_matches": "Aucun squad correspondant",
     "row_menu": "Actions du squad",
     "archive_action": "Archiver",
-    "empty_no_squads": "Aucun squad pour l’instant.",
     "create_blank": "Créer un squad vide",
     "create_blank_desc": "Partir de zéro avec des agents de cet espace de travail",
     "import_action": "Importer un squad",
@@ -73,10 +72,7 @@
     "status_unstable": "Instable",
     "status_archived": "Archivé",
     "issue_status_blocked": "bloqué",
-    "active_issue_more": "et {{count}} de plus",
-    "section_count_one": "{{count}} membre dans ce squad",
-    "section_count_other": "{{count}} membres dans ce squad",
-    "last_active_label": "dernière activité {{time}}"
+    "active_issue_more": "et {{count}} de plus"
   },
   "detail": {
     "assign_work": "Assigner du travail",
@@ -179,32 +175,6 @@
       "role_testing": "Tests",
       "role_product": "Produit"
     }
-  },
-  "toolbar": {
-    "display": "Affichage",
-    "sort_by": "Trier par",
-    "direction_asc": "Croissant",
-    "direction_desc": "Décroissant",
-    "section_columns": "Colonnes",
-    "result_count_title": "Squads correspondants / tous les squads",
-    "filter_label": "Filtrer",
-    "filter_active_count_one": "{{count}} filtre",
-    "filter_active_count_other": "{{count}} filtres",
-    "clear_filters": "Effacer les filtres"
-  },
-  "inspector": {
-    "details_section": "Détails",
-    "archive_button": "Archiver"
-  },
-  "discard_changes_dialog": {
-    "title": "Abandonner les modifications non enregistrées ?",
-    "description": "Cet onglet contient des modifications non enregistrées. Changer d'onglet les abandonnera.",
-    "keep_editing": "Continuer à modifier",
-    "discard_button": "Abandonner"
-  },
-  "detail_tabs": {
-    "members": "Membres",
-    "instructions": "Instructions"
   },
   "export_dialog": {
     "title": "Exporter {{name}}",

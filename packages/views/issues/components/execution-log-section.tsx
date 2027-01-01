@@ -496,8 +496,8 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
   // delivery). Actor provenance is rendered independently below.
   const failureLabel =
     task.status === "failed"
-      ? failureReasonLabel(task.failure_reason, tAgents)
-      : cancelReasonLabel(task, tAgents);
+      ? failureReasonLabel(task.failure_reason, tAgents, tMoct2)
+      : cancelReasonLabel(task, tAgents, tMoct2);
   const cancellationLabel = cancellationActorLabel(task, tAgents);
   // Hovering the status mark reveals the localized reason, never the raw
   // `task.error`. That field is operator-facing English prose the daemon and

@@ -1083,7 +1083,7 @@ export function AgentTranscriptDialog({
           </span>
         );
       case "cancelled": {
-        const cancelReason = cancelReasonLabel(task, t);
+        const cancelReason = cancelReasonLabel(task, t, tMoct);
         const cancelledBy = cancellationActorLabel(task, t);
         const cancelStatus = cancelReason
           ? `${cancelledBy ?? t(($) => $.transcript.status_cancelled)} · ${cancelReason}`
@@ -1311,8 +1311,8 @@ export function AgentTranscriptDialog({
   }, [toolKinds, t]);
   const reasonLabel =
     task.status === "failed"
-      ? failureReasonLabel(task.failure_reason, t)
-      : cancelReasonLabel(task, t);
+      ? failureReasonLabel(task.failure_reason, t, tMoct)
+      : cancelReasonLabel(task, t, tMoct);
 
   const hasRunDetails =
     hasTriggeredBy ||
@@ -1658,7 +1658,7 @@ export function AgentTranscriptDialog({
             Settings: one surface, no switcher. */}
         {insightEnabled && (
         <div className="flex items-center gap-2 border-b px-4 py-1.5 shrink-0">
-          <div role="tablist" aria-label={t(($) => $.transcript.tab_transcript)} className="flex gap-1">
+          <div role="tablist" aria-label={tMoct(($) => $.agents.transcript.tab_transcript)} className="flex gap-1">
             {(["transcript", "trajectory", "context"] as const).map((tab) => (
               <button
                 key={tab}
@@ -1671,10 +1671,10 @@ export function AgentTranscriptDialog({
                 )}
               >
                 {tab === "transcript"
-                  ? t(($) => $.transcript.tab_transcript)
+                  ? tMoct(($) => $.agents.transcript.tab_transcript)
                   : tab === "trajectory"
-                    ? t(($) => $.transcript.tab_trajectory)
-                    : t(($) => $.transcript.tab_context)}
+                    ? tMoct(($) => $.agents.transcript.tab_trajectory)
+                    : tMoct(($) => $.agents.transcript.tab_context)}
               </button>
             ))}
           </div>
@@ -1978,49 +1978,49 @@ export function AgentTranscriptDialog({
 
         {insightEnabled && activeTab === "trajectory" && (
           <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 overflow-auto">
-            <div className="text-body font-medium">{t(($) => $.transcript.trajectory_perf_title)}</div>
+            <div className="text-body font-medium">{tMoct(($) => $.agents.transcript.trajectory_perf_title)}</div>
             <div className="grid grid-cols-2 gap-2 text-caption sm:grid-cols-4">
               <div className="rounded-md border p-2">
-                <div className="text-faint-foreground">{t(($) => $.transcript.trajectory_wall)}</div>
-                <div className="tabular-nums">{perfSummary.wallMs} {t(($) => $.transcript.unit_ms)}</div>
+                <div className="text-faint-foreground">{tMoct(($) => $.agents.transcript.trajectory_wall)}</div>
+                <div className="tabular-nums">{perfSummary.wallMs} {tMoct(($) => $.agents.transcript.unit_ms)}</div>
               </div>
               <div className="rounded-md border p-2">
-                <div className="text-faint-foreground">{t(($) => $.transcript.trajectory_model)}</div>
-                <div className="tabular-nums">{perfSummary.modelMs} {t(($) => $.transcript.unit_ms)}</div>
+                <div className="text-faint-foreground">{tMoct(($) => $.agents.transcript.trajectory_model)}</div>
+                <div className="tabular-nums">{perfSummary.modelMs} {tMoct(($) => $.agents.transcript.unit_ms)}</div>
               </div>
               <div className="rounded-md border p-2">
-                <div className="text-faint-foreground">{t(($) => $.transcript.trajectory_tool)}</div>
-                <div className="tabular-nums">{perfSummary.toolMs} {t(($) => $.transcript.unit_ms)}</div>
+                <div className="text-faint-foreground">{tMoct(($) => $.agents.transcript.trajectory_tool)}</div>
+                <div className="tabular-nums">{perfSummary.toolMs} {tMoct(($) => $.agents.transcript.unit_ms)}</div>
               </div>
               <div className="rounded-md border p-2">
-                <div className="text-faint-foreground">{t(($) => $.transcript.trajectory_tools)}</div>
+                <div className="text-faint-foreground">{tMoct(($) => $.agents.transcript.trajectory_tools)}</div>
                 <div className="tabular-nums">{perfSummary.toolCount}</div>
               </div>
               <div className="rounded-md border p-2">
-                <div className="text-faint-foreground">{t(($) => $.transcript.trajectory_errors)}</div>
+                <div className="text-faint-foreground">{tMoct(($) => $.agents.transcript.trajectory_errors)}</div>
                 <div className="tabular-nums">{perfSummary.errorCount}</div>
               </div>
               <div className="rounded-md border p-2">
-                <div className="text-faint-foreground">{t(($) => $.transcript.trajectory_cache_hit)}</div>
+                <div className="text-faint-foreground">{tMoct(($) => $.agents.transcript.trajectory_cache_hit)}</div>
                 <div className="tabular-nums">{(perfSummary.cacheHitRatio * 100).toFixed(1)}%</div>
               </div>
               <div className="rounded-md border p-2">
-                <div className="text-faint-foreground">{t(($) => $.transcript.trajectory_truncated)}</div>
+                <div className="text-faint-foreground">{tMoct(($) => $.agents.transcript.trajectory_truncated)}</div>
                 <div className="tabular-nums">{perfSummary.truncatedCount}</div>
               </div>
               <div className="rounded-md border p-2">
-                <div className="text-faint-foreground">{t(($) => $.transcript.fidelity_label)}</div>
+                <div className="text-faint-foreground">{tMoct(($) => $.agents.transcript.fidelity_label)}</div>
                 <div className="tabular-nums text-micro">{perfSummary.fidelityBadge}</div>
               </div>
             </div>
             {perfSummary.slowestTools.length > 0 && (
               <div>
-                <div className="mb-1 text-caption font-medium">{t(($) => $.transcript.trajectory_slowest_tools)}</div>
+                <div className="mb-1 text-caption font-medium">{tMoct(($) => $.agents.transcript.trajectory_slowest_tools)}</div>
                 <ul className="space-y-1 text-caption">
                   {perfSummary.slowestTools.map((t2) => (
                     <li key={t2.tool} className="flex justify-between">
                       <span>{t2.tool}</span>
-                      <span className="tabular-nums">{t2.totalMs} {t(($) => $.transcript.unit_ms)} ({t2.count})</span>
+                      <span className="tabular-nums">{t2.totalMs} {tMoct(($) => $.agents.transcript.unit_ms)} ({t2.count})</span>
                     </li>
                   ))}
                 </ul>
@@ -2046,19 +2046,19 @@ export function AgentTranscriptDialog({
           <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 overflow-auto">
             {toolDetailsHidden && <HiddenDetailsNotice />}
             <div className="flex items-center gap-2">
-              <div className="text-body font-medium">{t(($) => $.transcript.context_composition_title)}</div>
+              <div className="text-body font-medium">{tMoct(($) => $.agents.transcript.context_composition_title)}</div>
               <span className="rounded-full border px-2 py-0.5 text-micro">
                 {(() => {
                   const f = fidelityBadge({ initContext, lastContextTokens, hasReceipt: !!receipt, hasStepTelemetry });
-                  if (f === "Anchored (measured step telemetry)") return t(($) => $.transcript.fidelity_anchored_measured);
-                  if (f.startsWith("Anchored")) return t(($) => $.transcript.fidelity_anchored);
-                  if (f.startsWith("Estimated (receipt")) return t(($) => $.transcript.fidelity_estimated_receipt);
-                  return t(($) => $.transcript.fidelity_estimated_stream);
+                  if (f === "Anchored (measured step telemetry)") return tMoct(($) => $.agents.transcript.fidelity_anchored_measured);
+                  if (f.startsWith("Anchored")) return tMoct(($) => $.agents.transcript.fidelity_anchored);
+                  if (f.startsWith("Estimated (receipt")) return tMoct(($) => $.agents.transcript.fidelity_estimated_receipt);
+                  return tMoct(($) => $.agents.transcript.fidelity_estimated_stream);
                 })()}
               </span>
               {initContext?.band && (
                 <span className="rounded-full border px-2 py-0.5 text-micro">
-                  {initContext.in_band ? t(($) => $.transcript.context_in_band) : t(($) => $.transcript.context_out_of_band)} · {t(($) => $.transcript.context_band_target)}
+                  {initContext.in_band ? tMoct(($) => $.agents.transcript.context_in_band) : tMoct(($) => $.agents.transcript.context_out_of_band)} · {tMoct(($) => $.agents.transcript.context_band_target)}
                 </span>
               )}
             </div>
@@ -2067,18 +2067,18 @@ export function AgentTranscriptDialog({
                 <div key={c.key} className="flex items-center gap-2 text-caption">
                   <span className="w-32 shrink-0">
                     {c.key === "system"
-                      ? t(($) => $.transcript.cat_system)
+                      ? tMoct(($) => $.agents.transcript.cat_system)
                       : c.key === "rules"
-                        ? t(($) => $.transcript.cat_rules)
+                        ? tMoct(($) => $.agents.transcript.cat_rules)
                         : c.key === "skills"
-                          ? t(($) => $.transcript.cat_skills)
+                          ? tMoct(($) => $.agents.transcript.cat_skills)
                           : c.key === "memory"
-                            ? t(($) => $.transcript.cat_memory)
+                            ? tMoct(($) => $.agents.transcript.cat_memory)
                             : c.key === "task"
-                              ? t(($) => $.transcript.cat_task)
+                              ? tMoct(($) => $.agents.transcript.cat_task)
                               : c.key === "assistant"
-                                ? t(($) => $.transcript.cat_assistant)
-                                : t(($) => $.transcript.cat_tools)}
+                                ? tMoct(($) => $.agents.transcript.cat_assistant)
+                                : tMoct(($) => $.agents.transcript.cat_tools)}
                   </span>
                   <div className="h-2 flex-1 rounded-sm bg-muted">
                     <div
@@ -2092,9 +2092,9 @@ export function AgentTranscriptDialog({
             </div>
             <div>
               <div className="mb-1 flex items-center gap-2 text-caption font-medium">
-                {t(($) => $.transcript.context_evolution_title)}
+                {tMoct(($) => $.agents.transcript.context_evolution_title)}
                 <button className="rounded-sm border px-2 py-0.5 text-micro" onClick={() => setChartMode(chartMode === "total" ? "delta" : "total")}>
-                  {chartMode === "total" ? t(($) => $.transcript.context_chart_total) : t(($) => $.transcript.context_chart_delta)}
+                  {chartMode === "total" ? tMoct(($) => $.agents.transcript.context_chart_total) : tMoct(($) => $.agents.transcript.context_chart_delta)}
                 </button>
               </div>
               <div className="h-40">
@@ -2109,12 +2109,12 @@ export function AgentTranscriptDialog({
               </div>
             </div>
             <div className="flex gap-2">
-              <button className="rounded-sm border px-2 py-0.5 text-micro" onClick={() => setContextView("browser")}>{t(($) => $.transcript.context_view_browser)}</button>
-              <button className="rounded-sm border px-2 py-0.5 text-micro" onClick={() => setContextView("dna")}>{t(($) => $.transcript.context_view_dna)}</button>
+              <button className="rounded-sm border px-2 py-0.5 text-micro" onClick={() => setContextView("browser")}>{tMoct(($) => $.agents.transcript.context_view_browser)}</button>
+              <button className="rounded-sm border px-2 py-0.5 text-micro" onClick={() => setContextView("dna")}>{tMoct(($) => $.agents.transcript.context_view_dna)}</button>
             </div>
             {contextView === "browser" && (
               <div>
-                <div className="mb-1 text-caption font-medium">{t(($) => $.transcript.context_browser_title)}</div>
+                <div className="mb-1 text-caption font-medium">{tMoct(($) => $.agents.transcript.context_browser_title)}</div>
                 <ul className="space-y-1 text-caption">
                   {contextBrowserItems.slice(0, 20).map((b) => (
                     <li key={b.id} className="flex justify-between">
@@ -2127,7 +2127,7 @@ export function AgentTranscriptDialog({
             )}
             {contextView === "dna" && (
               <div>
-                <div className="mb-1 text-caption font-medium">{t(($) => $.transcript.context_dna_title)}</div>
+                <div className="mb-1 text-caption font-medium">{tMoct(($) => $.agents.transcript.context_dna_title)}</div>
                 <ul className="space-y-1 text-caption">
                   {dnaItems.slice(0, 20).map((d) => (
                     <li key={d.index} className="flex justify-between">
@@ -2798,12 +2798,13 @@ const DISPLAY_CLIP_CHARS = 8000;
 
 export function StepBody({ item }: { item: TimelineItem }) {
   const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const detail = useMemo(() => traceEventDetail(item), [item]);
   const image = useMemo(() => readImageResult(item.output), [item.output]);
   const originalBytes = item.original_output_bytes;
   const note = isOutputTruncated(item)
     ? typeof originalBytes === "number" && originalBytes > 0
-      ? t(($) => $.transcript.original_output_bytes_note, { bytes: originalBytes.toLocaleString() })
+      ? tMoct(($) => $.agents.transcript.original_output_bytes_note, { bytes: originalBytes.toLocaleString() })
       : t(($) => $.transcript.output_truncated_note)
     : undefined;
 

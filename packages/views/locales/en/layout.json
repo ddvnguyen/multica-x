@@ -15,10 +15,7 @@
     "apps": "Apps",
     "settings": "Settings",
     "views": "Views",
-    "reports": "Reports",
-    "docs": "Docs",
-    "decisions": "Decisions",
-    "threads": "Threads"
+    "docs": "Docs"
   },
   "tab": {
     "issue": "Issue",
@@ -164,18 +161,7 @@
     "new_issue": "New issue",
     "pinned_label": "Pinned",
     "show_more_pins": "Show {{count}} more...",
-    "show_fewer_pins": "Show fewer",
-    "invitation_workspace_fallback": "Workspace",
-    "invitation_join": "Join",
-    "invitation_decline": "Decline",
-    "new_issue_shortcut": "C",
-    "work_group": "Work",
-    "ai_team_group": "AI Team",
-    "unread_overflow": "99+",
-    "discord_card": {
-      "title": "Join our Discord",
-      "dismiss": "Dismiss"
-    }
+    "show_fewer_pins": "Show fewer"
   },
   "spaces": {
     "work": "Work",
@@ -189,9 +175,6 @@
     "chat": "Chat",
     "autopilots": "Auto",
     "switch_workspace": "Switch workspace",
-    "owner_online": "Owner online",
-    "owner_offline": "Owner offline",
-    "owner_presence_unknown": "Owner status unknown",
     "pin_workspace": "Pin workspace",
     "unpin_workspace": "Unpin workspace",
     "open_in_new_window": "Open in new window",
@@ -208,11 +191,7 @@
     "copy_workspace_link": "Copy workspace link",
     "workspace_meta_one": "{{slug}} · {{count}} member",
     "workspace_meta_other": "{{slug}} · {{count}} members",
-    "docs": "Docs",
-    "inbox": "Inbox",
-    "invitation_from": "{{name}} invited you",
-    "decisions": "Decide",
-    "report_issue": "Report an issue"
+    "docs": "Docs"
   },
   "bottom_bar": {
     "label": "Status bar",
@@ -287,12 +266,7 @@
       "guest_badge": "Guest",
       "guest_badge_hint": "You can view and comment on the projects shared with you.",
       "involved": "Involved",
-      "shared_projects": "Shared with you",
-      "inbox_view_snoozed": "View snoozed",
-      "inbox_view_archived": "View archived",
-      "my_agents": "My agents' work",
-      "all_issues": "All issues",
-      "unread": "Unread"
+      "shared_projects": "Shared with you"
     },
     "team": {
       "new_agent": "New agent",
@@ -316,9 +290,7 @@
       "runtimes_online_one": "{{count}} online",
       "runtimes_online_other": "{{count}} online",
       "invite_member": "Invite member",
-      "open_issue": "Open {{identifier}}",
-      "tier_config": "Tier config",
-      "tier_config_link": "Per-role tier config"
+      "open_issue": "Open {{identifier}}"
     },
     "autopilots": {
       "all": "All autopilots",

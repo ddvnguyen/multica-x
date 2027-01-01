@@ -21,7 +21,7 @@ import { useT } from "../../i18n";
  * The list is scoped to the Role's tier_role table.
  */
 export function TierDropdown({ agentId }: { agentId: string | null }) {
-  const { t } = useT("chat");
+  const { t } = useT("moct");
   const wsId = useWorkspaceId();
   const roleTypeEnabled = useAgentRoleTypeEnabled(wsId);
   const { data: agent } = useQuery(agentDetailOptions(wsId, agentId ?? ""));
@@ -64,7 +64,7 @@ export function TierDropdown({ agentId }: { agentId: string | null }) {
         <span className="text-caption text-muted-foreground max-w-24 truncate">{label}</span>
       }
     >
-      <PickerSection label={t(($) => $.window.tier.tier_for_next_turn)}>
+      <PickerSection label={t(($) => $.chat.window.tier.tier_for_next_turn)}>
         <TierPickFlow
           tiers={eligible}
           selectedTierId={tierId}

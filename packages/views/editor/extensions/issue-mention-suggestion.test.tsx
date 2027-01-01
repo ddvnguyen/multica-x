@@ -51,9 +51,10 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
 
 vi.mock("../../i18n", async () => {
   const editor = (await import("../../locales/en/editor.json")).default;
+  const moct = (await import("../../locales/en/moct.json")).default;
   return {
-    useT: () => ({
-      t: (select: (bundle: typeof editor) => string) => select(editor),
+    useT: (ns: string) => ({
+      t: (select: (bundle: unknown) => string) => select(ns === "moct" ? moct : editor),
     }),
   };
 });

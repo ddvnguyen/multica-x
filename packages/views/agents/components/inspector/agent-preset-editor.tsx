@@ -92,35 +92,35 @@ export function AgentPresetEditor({ agentId, canEdit }: { agentId: string; canEd
   const triggerLabel =
     selectedTier?.name ||
     (editing && editing.tier_id === tierId ? editing.tier_name : "") ||
-    t(($) => $.inspector.presets_tier);
+    tMoct(($) => $.agents.inspector.presets_tier);
   const pickTier = (id: string) => {
     setTierId(id);
     setTierOpen(false);
   };
 
   return (
-    <section className="space-y-2" aria-label={t(($) => $.inspector.presets_title)}>
-      <h3 className="text-label font-medium">{t(($) => $.inspector.presets_title)}</h3>
+    <section className="space-y-2" aria-label={tMoct(($) => $.agents.inspector.presets_title)}>
+      <h3 className="text-label font-medium">{tMoct(($) => $.agents.inspector.presets_title)}</h3>
       {presetsQuery.isPending ? (
-        <p className="text-caption text-muted-foreground">{t(($) => $.inspector.presets_loading)}</p>
+        <p className="text-caption text-muted-foreground">{tMoct(($) => $.agents.inspector.presets_loading)}</p>
       ) : presets.length > 0 ? (
         <ul className="space-y-2">
           {presets.map((preset) => (
             <li key={preset.id} className="flex min-w-0 items-center gap-2 rounded-md border bg-surface-raised/40 px-2 py-2">
               <span className="min-w-0 flex-1 truncate text-caption" title={`${preset.agent_name} · ${preset.tier_name}`}>
-                {preset.name} <span className="text-muted-foreground">· {preset.tier_name || t(($) => $.inspector.presets_unavailable)}</span>
+                {preset.name} <span className="text-muted-foreground">· {preset.tier_name || tMoct(($) => $.agents.inspector.presets_unavailable)}</span>
               </span>
-              {canEdit && <Button type="button" size="xs" variant="ghost" onClick={() => startEdit(preset)}>{t(($) => $.inspector.presets_edit)}</Button>}
-              {canEdit && <Button type="button" size="xs" variant="ghost" onClick={() => deleteMutation.mutate(preset.id)} disabled={deleteMutation.isPending}>{t(($) => $.inspector.presets_delete)}</Button>}
+              {canEdit && <Button type="button" size="xs" variant="ghost" onClick={() => startEdit(preset)}>{tMoct(($) => $.agents.inspector.presets_edit)}</Button>}
+              {canEdit && <Button type="button" size="xs" variant="ghost" onClick={() => deleteMutation.mutate(preset.id)} disabled={deleteMutation.isPending}>{tMoct(($) => $.agents.inspector.presets_delete)}</Button>}
             </li>
           ))}
         </ul>
       ) : (
-        <p className="text-caption text-muted-foreground">{t(($) => $.inspector.presets_empty)}</p>
+        <p className="text-caption text-muted-foreground">{tMoct(($) => $.agents.inspector.presets_empty)}</p>
       )}
       {canEdit && (
         <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto]">
-          <Input aria-label={t(($) => $.inspector.presets_name)} placeholder={t(($) => $.inspector.presets_name)} value={name} onChange={(event) => setName(event.target.value)} maxLength={80} />
+          <Input aria-label={tMoct(($) => $.agents.inspector.presets_name)} placeholder={tMoct(($) => $.agents.inspector.presets_name)} value={name} onChange={(event) => setName(event.target.value)} maxLength={80} />
           <PropertyPicker
             open={tierOpen}
             onOpenChange={setTierOpen}
@@ -130,7 +130,7 @@ export function AgentPresetEditor({ agentId, canEdit }: { agentId: string; canEd
               <button
                 type="button"
                 className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-transparent px-3 text-left text-body transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
-                aria-label={t(($) => $.inspector.presets_tier)}
+                aria-label={tMoct(($) => $.agents.inspector.presets_tier)}
               />
             }
             trigger={
@@ -149,7 +149,7 @@ export function AgentPresetEditor({ agentId, canEdit }: { agentId: string; canEd
             {tiersQuery.isPending ? (
               <div className="flex items-center gap-2 px-3 py-4 text-caption text-muted-foreground">
                 <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
-                {t(($) => $.inspector.presets_loading)}
+                {tMoct(($) => $.agents.inspector.presets_loading)}
               </div>
             ) : tiers.length === 0 ? (
               <div className="px-3 py-4 text-center text-caption text-muted-foreground">
@@ -170,13 +170,13 @@ export function AgentPresetEditor({ agentId, canEdit }: { agentId: string; canEd
             )}
           </PropertyPicker>
           <Button type="button" size="sm" disabled={saveMutation.isPending || !name.trim() || !tierId || !tiersQuery.isSuccess} onClick={() => saveMutation.mutate()}>
-            {editing ? t(($) => $.inspector.presets_save) : t(($) => $.inspector.presets_add)}
+            {editing ? tMoct(($) => $.agents.inspector.presets_save) : tMoct(($) => $.agents.inspector.presets_add)}
           </Button>
           {editing && <Button type="button" size="sm" variant="outline" onClick={cancelEdit}>{t(($) => $.inspector.cancel)}</Button>}
         </div>
       )}
       {(workspaceQuery.isError || saveMutation.isError || deleteMutation.isError || presetsQuery.isError || tiersQuery.isError) && (
-        <p role="alert" className="text-caption text-destructive">{t(($) => $.inspector.presets_error)}</p>
+        <p role="alert" className="text-caption text-destructive">{tMoct(($) => $.agents.inspector.presets_error)}</p>
       )}
     </section>
   );

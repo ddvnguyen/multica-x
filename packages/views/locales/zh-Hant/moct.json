@@ -953,5 +953,180 @@
     "skills": "技能",
     "agents": "代理",
     "needs_setup": "需要設定"
+  },
+  "agents": {
+    "profile_card": {
+      "tier_label": "檔位"
+    },
+    "task_failure": {
+      "reasons": {
+        "tier_exhausted": "沒有可用的模型層級容量",
+        "prompt_policy_refused": "提供方依據使用政策拒絕了本輪請求",
+        "lease_expired_no_extension": "Run stopped after its 30-minute lease expired without an extension",
+        "agent_error_turn_interrupted": "智能體回合中斷"
+      }
+    }
+  },
+  "chat": {
+    "window": {
+      "tier": {
+        "tier_for_next_turn": "下一回合的層級"
+      }
+    }
+  },
+  "editor": {
+    "mention": {
+      "tier_disabled": "已停用",
+      "tier_owner_only": "僅所有者",
+      "tier_list_label": "層級",
+      "tier_auto": "自動（由解析器選擇）"
+    }
+  },
+  "layout": {
+    "nav": {
+      "decisions": "決策",
+      "threads": "Threads"
+    },
+    "rail": {
+      "owner_online": "所有者上線",
+      "owner_offline": "所有者離線",
+      "owner_presence_unknown": "所有者狀態未知",
+      "decisions": "決策",
+      "report_issue": "Report an issue"
+    }
+  },
+  "modals": {
+    "feedback": {
+      "toast_open_issue": "Open {{identifier}}",
+      "report_type": "Type",
+      "report_type_aria": "Report type",
+      "report_severity": "Severity",
+      "report_severity_aria": "Severity (optional)",
+      "report_include_screenshot": "Include screenshot",
+      "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
+      "report_include_logs": "Include recent errors and API calls"
+    }
+  },
+  "runtimes": {
+    "freebuff": {
+      "title": "Freebuff-CLI 帳號",
+      "session_title": "工作階段",
+      "session_state": "{{state}}",
+      "session_remaining": "剩餘 {{time}}",
+      "session_none": "當前沒有打開的工作階段時段",
+      "credit_title": "額度",
+      "credit_daily": "今日剩餘 {{remaining}} / {{limit}} Freebucks",
+      "credit_total": "共 {{total}} Freebucks",
+      "prices_title": "各模型價格",
+      "add_account": "添加帳號",
+      "empty": "還沒有 Freebuff 帳號。添加一个並登入。",
+      "new_account": "新帳號",
+      "default_badge": "預設",
+      "state_requested": "正在發起登入…",
+      "state_awaiting_login": "等待你登入",
+      "state_signed_out": "已退出登入",
+      "state_failed": "登入失敗",
+      "state_removing": "正在刪除…",
+      "state_unknown": "未登入",
+      "make_default": "設為預設",
+      "sign_in_again": "重新登入",
+      "remove": "刪除",
+      "confirm_remove": "確認刪除",
+      "cancel": "取消",
+      "open_link_hint": "在任意瀏覽器中打開此連結並登入 Freebuff。完成后本頁會自動更新。",
+      "link_expires": "將於 {{time}} 過期",
+      "link_label": "登入連結",
+      "copy_link": "複制",
+      "open_link": "打開",
+      "link_copied": "連結已複制",
+      "link_copy_failed": "無法複制連結",
+      "toast_add_failed": "無法添加帳號",
+      "toast_action_failed": "操作失敗，請重試。",
+      "engine_title": "引擎版本",
+      "engine_default": "預設",
+      "engine_pinned_note": "將於下次執行時生效。",
+      "engine_select_failed": "無法設定引擎版本"
+    },
+    "accounts": {
+      "title": "帳號",
+      "description": "此執行環境上的智慧體可以使用其中任意帳號。憑證引用是守護程序在其所在機器上解析的名稱，而不是金鑰。",
+      "empty": "還沒有帳號。",
+      "no_endpoint": "默認端點",
+      "enabled_aria": "啟用 {{label}}",
+      "delete_aria": "刪除 {{label}}",
+      "label_placeholder": "標籤",
+      "endpoint_placeholder": "端點 (http://host:4320)",
+      "credential_placeholder": "憑證引用",
+      "add": "添加帳號",
+      "retry": "重試",
+      "advanced": "進階",
+      "copy_login_url_aria": "複製登入連結",
+      "open_login_url_aria": "開啟登入連結",
+      "toast_failed": "無法更新帳號",
+      "engine_version_aria": "{{label}}的引擎版本",
+      "engine_default": "預設",
+      "engine_version_note": "此帳戶正在執行的任務結束且引擎重新啟動後生效。"
+    },
+    "session_policy": {
+      "title": "工作階段管理",
+      "runtime_hint": "此執行環境上所有代理繼承的預設值。代理可覆寫任一欄位。",
+      "agent_hint": "空白欄位繼承執行環境的值。清除欄位即可重新繼承。",
+      "capability": {
+        "resume": "恢復",
+        "cache_write": "快取寫入",
+        "auto_compact": "自動壓縮",
+        "fork": "熱分叉"
+      },
+      "capability_wired": "此執行環境已接上",
+      "capability_not_wired": "已保存在策略中；此執行環境尚未接上",
+      "field": {
+        "policy": "工作階段策略",
+        "policy_hint": "新執行如何重複使用先前的的工作階段。",
+        "scope": "工作階段範圍",
+        "scope_hint": "工作階段屬於 issue 還是討論串。",
+        "resume_max_idle_minutes": "恢復閒置視窗",
+        "resume_hint": "閒置工作階段可被恢復的時長。0 表示從不恢復。",
+        "cache_write_policy": "快取寫入 TTL",
+        "cache_write_hint": "執行環境向供應商要求的快取寫入 TTL。僅 Claude。",
+        "fork_when_warm": "熱工作階段時分叉",
+        "fork_hint": "從熱工作階段而非冷工作階段開始新討論串。僅「新討論串分叉」預設開啟。",
+        "fork_max_idle_minutes": "分叉熱度上限",
+        "fork_max_idle_hint": "更舊的工作階段不分叉。留空則跟隨快取 TTL。",
+        "context_ceiling_tokens": "內容上限",
+        "ceiling_hint": "超過此 token 數的工作階段不再恢復。",
+        "auto_compact_tokens": "自動壓縮閾值",
+        "auto_compact_hint": "Claude 與 Codex 在此 token 數壓縮。會被限制在上限以內。"
+      },
+      "modes": {
+        "always_new": "一律新建",
+        "resume_within_window": "視窗內恢復",
+        "fork_on_new_thread": "新討論串分叉",
+        "always_resume": "一律恢復"
+      },
+      "binding": {
+        "issue": "Issue",
+        "thread": "討論串"
+      },
+      "cache": {
+        "provider_default": "供應商預設",
+        "5m": "5 分鐘",
+        "1h": "1 小時",
+        "off": "關閉"
+      },
+      "unit": {
+        "minutes": "分鐘",
+        "tokens": "tokens"
+      },
+      "inherit_option": "繼承（{{value}}）",
+      "inherit_short": "繼承",
+      "use_inherited": "使用繼承值",
+      "overrides_set": "已覆寫 {{count}} 項",
+      "inheriting_all": "全部繼承",
+      "reset_agent": "重設為繼承",
+      "reset_runtime": "清除執行環境預設值",
+      "on": "開",
+      "off": "關",
+      "save_failed": "無法更新工作階段策略"
+    }
   }
 }

@@ -182,13 +182,7 @@ log "server-01 serves $TAG"
 prune || log "WARNING: could not prune old copies"
 
 if [ "${SKIP_LOCAL_DAEMON_UPDATE:-0}" = 1 ]; then
-  log "done. Local daemon update skipped (SKIP_LOCAL_DAEMON_UPDATE=1); run multica-daemon-rollout to update fleet daemons."
+  log "done. Local daemon update skipped (SKIP_LOCAL_DAEMON_UPDATE=1)."
   exit 0
 fi
-cid=$(podman create "$BACKEND_REPO:$TAG")
-podman cp "$cid:/app/multica" "$WORK/multica"
-podman rm "$cid" >/dev/null
-install -m 755 "$WORK/multica" "$HOME/.local/bin/multica.new"
-mv "$HOME/.local/bin/multica.new" "$HOME/.local/bin/multica"
-if systemctl --user is-active -q multica-daemon.service; then systemctl --user restart multica-daemon.service; fi
-log "done. Run multica-daemon-rollout to update fleet daemons."
+log "done. Fleet daemons are rolled out by komodo-deploy-daemons.sh (coupled in komodo-deploy-server01.sh); no un-drained restart issued."

@@ -63,6 +63,47 @@ func TestCapturePeerInstanceMMXProbesLiveness(t *testing.T) {
 	}
 }
 
+// M-1310 gap 1: gen N protects live tasks on the whole live predecessor
+// chain (N-1 and N-2), probes every peer, ignores dead peers and self, and
+// keeps the singular env pair as a backward-compatible extra peer.
+func TestCapturePeerInstanceMMXMultiPredecessor(t *testing.T) {
+	defer setClaimInstanceStampMMX("", nil)
+
+	mkLive := func() (*httptest.Server, string) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, `{"status":"running"}`)
+		}))
+		return srv, strings.TrimPrefix(srv.URL, "http://")
+	}
+	liveA, addrA := mkLive()
+	defer liveA.Close()
+	liveB, addrB := mkLive()
+	defer liveB.Close()
+
+	t.Setenv("MULTICA_DAEMON_PREDECESSOR_PEERS",
+		"peer-a@"+addrA+",peer-b@"+addrB+",dead@127.0.0.1:1,self@"+addrA+","+"")
+	d := New(Config{
+		ServerBaseURL:      "http://127.0.0.1:1",
+		PeerInstanceID:     "peer-b",
+		PeerAddr:           addrB,
+		WorkspacesRoot:     t.TempDir(),
+		Agents:             map[string]AgentEntry{},
+		MaxConcurrentTasks: 1,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d.instanceID = "self"
+
+	d.capturePeerInstanceMMX()
+	got := d.alivePeerInstanceIDsMMX()
+	if len(got) != 2 || got[0] != "peer-a" || got[1] != "peer-b" {
+		t.Fatalf("alive = %v, want [peer-a peer-b]", got)
+	}
+	body := stampClaimBodyMMX(map[string]any{"daemon_id": "d1"})
+	alive, _ := body["alive_instance_ids"].([]string)
+	if len(alive) != 2 || alive[0] != "peer-a" || alive[1] != "peer-b" {
+		t.Fatalf("claim stamp alive_instance_ids = %v, want [peer-a peer-b]", alive)
+	}
+}
+
 func TestClaimStampPublishing(t *testing.T) {
 	defer setClaimInstanceStampMMX("", nil)
 	setClaimInstanceStampMMX("inst-1", []string{"peer-1"})

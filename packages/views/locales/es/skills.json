@@ -32,18 +32,7 @@
       "retry": "Reintentar"
     },
     "supporting_data_warning": "No se han podido cargar algunos datos del espacio de trabajo. La atribución del creador, los nombres de runtime o los permisos de edición pueden aparecer incompletos.",
-    "search": "Buscar skills",
-    "learn_more": "Learn more →",
-    "search_placeholder": "Search skills…",
-    "empty": {
-      "title": "No skills yet",
-      "description": "Create or import a skill."
-    },
-    "intro_banner": {
-      "title": "Shared with your workspace.",
-      "body": "Anyone can create a skill, import one from a URL or a local folder, or copy one from their local runtime — and every agent can use it.",
-      "highlight": "Local runtime skills stay private until you copy one here."
-    }
+    "search": "Buscar skills"
   },
   "table": {
     "name": "Nombre",
@@ -61,7 +50,6 @@
     "source_clawhub": "De ClawHub",
     "source_skills_sh": "De Skills.sh",
     "source_github": "De GitHub",
-    "by_creator": "por {{name}}",
     "restricted_tooltip": "Solo pueden verla miembros concretos"
   },
   "actions": {
@@ -101,28 +89,14 @@
     "add_confirm": "Añadir ({{num}})",
     "adding": "Añadiendo...",
     "added_multi_toast_one": "Añadida a {{count}} agente",
-    "added_multi_toast_other": "Añadida a {{count}} agentes",
-    "selected": "{{count}} selected",
-    "clear_selection": "Clear selection"
+    "added_multi_toast_other": "Añadida a {{count}} agentes"
   },
   "toolbar": {
     "section_usage": "Uso",
     "section_labels": "Etiquetas",
     "filter_search_placeholder": "Filtrar...",
     "no_labels": "Todavía no hay etiquetas",
-    "no_results": "Sin resultados",
-    "manage_labels": "Gestionar etiquetas...",
-    "manage_labels_title": "Etiquetas de skills",
-    "result_count_title": "Matching skills / all skills",
-    "filter_label": "Filter",
-    "filter_active_count_one": "{{count}} filter",
-    "filter_active_count_other": "{{count}} filters",
-    "clear_filters": "Clear filters",
-    "display": "Display",
-    "sort_by": "Sort by",
-    "direction_asc": "Ascending",
-    "direction_desc": "Descending",
-    "section_columns": "Columns"
+    "no_results": "Sin resultados"
   },
   "detail": {
     "read_only": "Solo lectura",
@@ -156,6 +130,10 @@
       "fallback": "Es posible que esta skill se haya eliminado o que hayas perdido acceso.",
       "back": "Volver a Skills"
     },
+    "no_access": {
+      "title": "No tienes acceso a esta skill",
+      "hint": "Pide a su creador o a un administrador del espacio de trabajo que te añada."
+    },
     "toast_saved": "Skill guardada",
     "toast_save_failed": "No se ha podido guardar la skill",
     "toast_deleted": "Skill eliminada",
@@ -173,9 +151,7 @@
         "cancel": "Cancelar",
         "confirm": "Actualizar",
         "refreshing": "Actualizando…"
-      },
-      "button": "Update",
-      "tooltip": "Re-download this skill from its source"
+      }
     },
     "delete_dialog": {
       "title": "¿Eliminar skill?",
@@ -203,11 +179,7 @@
     },
     "header": {
       "files_one": "{{count}} archivo",
-      "files_other": "{{count}} archivos",
-      "used_by_one": "{{count}} agent",
-      "used_by_other": "{{count}} agents",
-      "updated": "Updated {{when}}",
-      "updated_by": "Updated {{when}} by {{name}}"
+      "files_other": "{{count}} archivos"
     },
     "overview": {
       "properties": "Propiedades",
@@ -220,12 +192,7 @@
       "permissions_locked_creator": "Solo el creador ({{name}}) o un administrador del espacio de trabajo pueden editar esta skill.",
       "permissions_locked": "Solo el creador o un administrador del espacio de trabajo pueden editar esta skill.",
       "character_count_one": "{{count}} carácter",
-      "character_count_other": "{{count}} caracteres",
-      "character_count": "{{count}} caracteres",
-      "properties_hint": "These fields stay in sync with the SKILL.md frontmatter.",
-      "used_by_one": "Used by {{count}} agent",
-      "used_by_other": "Used by {{count}} agents",
-      "properties_help": "About skill properties"
+      "character_count_other": "{{count}} caracteres"
     },
     "files": {
       "list_aria": "Archivos de la skill",
@@ -288,19 +255,6 @@
       "version": "Versión",
       "no_versions": "Aún no hay versiones"
     },
-    "all_skills": "All skills",
-    "delete_aria": "Delete skill",
-    "delete_tooltip": "Delete skill",
-    "tabs": {
-      "aria": "Skill sections",
-      "overview": "Overview",
-      "files_one": "Files {{count}}",
-      "files_other": "Files {{count}}"
-    },
-    "no_access": {
-      "title": "No tienes acceso a esta skill",
-      "hint": "Pide a su creador o a un administrador del espacio de trabajo que te añada."
-    },
     "access": {
       "title": "Acceso",
       "group_label": "Quién puede ver esta skill",
@@ -342,10 +296,6 @@
       "runtime": {
         "title": "Copiar desde runtime",
         "desc": "Promociona una skill instalada en tu runtime local."
-      },
-      "chooser": {
-        "title": "Skill nueva",
-        "desc": "Elige cómo añadir una skill a este espacio de trabajo."
       }
     },
     "manual": {
@@ -387,9 +337,7 @@
       "uncertain_manual": "El resultado es incierto y no se conoce el nombre de la skill del archivo. Revisa la lista de skills manualmente antes de volver a importar este archivo.",
       "check_failed": "No se ha podido verificar la lista de skills. Las importaciones con resultados inciertos siguen bloqueadas. Vuelve a comprobarlo o revisa la lista manualmente.",
       "workspace_changed": "Ha cambiado el espacio de trabajo. Se han detenido las importaciones pendientes. Cierra este diálogo y ábrelo de nuevo en el espacio de trabajo correcto.",
-      "summary": "Importadas: {{success}} · Fallidas o sin confirmar: {{failed}}",
-      "folder_label": "Carpeta",
-      "archive_label": "Archivo"
+      "summary": "Importadas: {{success}} · Fallidas o sin confirmar: {{failed}}"
     },
     "url": {
       "url_label": "URL de la skill",
@@ -403,9 +351,7 @@
       "fallback_error": "Falló la importación",
       "cancel": "Cancelar",
       "toast_imported": "Skill importada"
-    },
-    "back": "Volver",
-    "back_aria": "Volver al selector de método"
+    }
   },
   "runtime_import": {
     "runtime_label": "Runtime",
@@ -464,11 +410,7 @@
     "conflict_bulk_title_one": "{{count}} skill necesita una decisión",
     "conflict_bulk_title_other": "{{count}} skills necesitan una decisión",
     "conflict_footer_one": "{{count}} decisión de conflicto pendiente.",
-    "conflict_footer_other": "{{count}} decisiones de conflicto pendientes.",
-    "bulk_ready": "{{count}} skills seleccionadas",
-    "bulk_import_button": "Importar {{count}} skills",
-    "conflict_bulk_title": "{{count}} skills necesitan una decisión",
-    "conflict_footer": "{{count}} decisiones de conflicto pendientes."
+    "conflict_footer_other": "{{count}} decisiones de conflicto pendientes."
   },
   "file_tree": {
     "no_files": "Sin archivos",

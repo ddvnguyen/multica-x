@@ -96,13 +96,7 @@
     "no_archived": "보관된 프로젝트가 없습니다",
     "search": "프로젝트 검색",
     "group_none": "그룹 없음",
-    "board_column_empty": "프로젝트 없음",
-    "view_cards": "카드",
-    "empty": "아직 프로젝트가 없습니다",
-    "create_first": "첫 프로젝트 만들기",
-    "search_placeholder": "프로젝트 검색...",
-    "selected_other": "{{count}}개 선택됨",
-    "clear_selection": "선택 해제"
+    "board_column_empty": "프로젝트 없음"
   },
   "table": {
     "name": "이름",
@@ -298,16 +292,7 @@
     "section_status": "상태",
     "section_priority": "우선순위",
     "section_lead": "리드",
-    "view": "보기",
-    "result_count_title": "일치하는 프로젝트 / 전체 프로젝트",
-    "filter_label": "필터",
-    "filter_active_count_other": "필터 {{count}}개",
-    "clear_filters": "필터 지우기",
-    "display": "표시",
-    "sort_by": "정렬",
-    "direction_asc": "오름차순",
-    "direction_desc": "내림차순",
-    "section_columns": "열"
+    "view": "보기"
   },
   "intro": {
     "title": "큰일은 프로젝트로 나눠 진행하세요",
@@ -361,8 +346,7 @@
     "publish_title": "전체 워크스페이스에 공개할까요?",
     "publish_description": "모든 워크스페이스 멤버가 프로젝트와 해당 태스크, 댓글, 첨부 파일을 볼 수 있게 됩니다.",
     "done": "완료",
-    "retry": "다시 시도",
-    "admin_notice": "워크스페이스 owner와 admin은 항상 접근할 수 있습니다."
+    "retry": "다시 시도"
   },
   "archive": {
     "badge": "보관됨",

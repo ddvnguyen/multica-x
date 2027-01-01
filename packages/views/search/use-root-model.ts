@@ -185,6 +185,7 @@ export function useRootModel(
 ): RootModel {
   const contexts = useMemo(() => withCursorLast(registeredContexts), [registeredContexts]);
   const { t: tNav } = useT("layout");
+  const { t: tMoct } = useT("moct");
   const { scope, text } = parseScope(rawQuery);
   const q = text.toLowerCase();
   const active = options.active;
@@ -232,12 +233,21 @@ export function useRootModel(
   const appsAvailable = useComposioAvailable();
   const navPages = useMemo<NavPage[]>(
     () =>
-      NAV_PAGE_KEYS.filter((key) => key !== "apps" || appsAvailable).map((key) => ({
-        key,
-        label: tNav(($) => $.nav[WORKSPACE_PAGES[key].navKey]),
-        keywords: PAGE_KEYWORDS[key],
-      })),
-    [tNav, appsAvailable],
+      NAV_PAGE_KEYS.filter((key) => key !== "apps" || appsAvailable).map((key) => {
+        const navKey = WORKSPACE_PAGES[key].navKey;
+        const label =
+          navKey === "decisions"
+            ? tMoct(($) => $.layout.nav.decisions)
+            : navKey === "threads"
+              ? tMoct(($) => $.layout.nav.threads)
+              : tNav(($) => $.nav[navKey]);
+        return {
+          key,
+          label,
+          keywords: PAGE_KEYWORDS[key],
+        };
+      }),
+    [tNav, tMoct, appsAvailable],
   );
 
   return useMemo<RootModel>(() => {

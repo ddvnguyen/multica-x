@@ -587,10 +587,11 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			addMetric(&digest, rr.DigestBypassOk.Bool)
 		}
 
-		// Skills/MCP attribution needs a receipt (for injected/attached) and
-		// an observable run column (for loaded/used). A run missing either is
-		// left out of BOTH numbers for that dimension.
-		if rr.HasReceipt {
+		// Skills/MCP attribution needs a receipt (for injected/attached),
+		// an observable run column (for loaded/used), and the current
+		// scoring version (M-1337) so legacy v1 rows with receipt-unioned
+		// mcp_servers_used or unobservable 0 skill loads never feed prune_set.
+		if rr.HasReceipt && rr.ScoringVersion.Valid && int(rr.ScoringVersion.Int32) >= service.MmxScoringVersion {
 			if receipt, ok := parseMmxContextReceipt(rr.ContextManifest); ok {
 				if rr.SkillsObservable {
 					if skillsByRole[role] == nil {

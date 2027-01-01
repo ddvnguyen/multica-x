@@ -324,13 +324,9 @@ type terminalTaskReport struct {
 	failureReason  string
 	// noToolCallsStarted accompanies a verified Trae prompt failure.
 	noToolCallsStarted bool
-	// unfinishedToolCalls names tool calls left without a result by an
-	// interrupted turn (M-1100), carried through the outbox like the
-	// other terminal-report facts.
+	// unfinishedToolCalls: tool calls left without results (M-1100).
 	unfinishedToolCalls []string
-	// outputBytes is the assistant output the run produced before failing.
-	// Carried to the server so a zero-tool, zero-output watchdog stop can be
-	// cooled and failed over (M-887).
+	// outputBytes: assistant output produced before failing (M-887).
 	outputBytes int64
 	// processCleanupCheck: this daemon keeps checking the run's leftover
 	// processes after a cleanup_unconfirmed failure.
@@ -344,9 +340,7 @@ type terminalTaskReport struct {
 	// run on the issue or chat can select it again, however many clean rows
 	// still reference it.
 	retiredSessionID string
-	// initContext is the run's per-part price of its first request (M-140),
-	// already marshalled. Carried through the outbox so a replayed callback
-	// reports the same context facts as the original attempt.
+	// initContext: marshalled first-request context cost (M-140).
 	initContext json.RawMessage
 	// sessionStart is how a dsh run opened its session (S3-B2/M-138). Carried
 	// through the outbox for the same reason as initContext: a replayed
@@ -860,7 +854,7 @@ type Daemon struct {
 
 	cancelFunc           context.CancelFunc // set by Run(); called by triggerRestart
 	instanceID           string
-	peerInstanceID       string
+	peerInstanceIDs      []string
 	skipDeregister       atomic.Bool
 	retireStopHeartbeats atomic.Bool
 	rootCtx              context.Context // set by Run(); used by long-running recoveries that must survive per-runtime ctx cancellation
@@ -2416,7 +2410,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	}
 	defer healthLn.Close()
 	defer func() {
-		if d.warmPool != nil && !d.warmPool.Close() {
+		if !d.closeWarmPoolAndWaitMMX() {
 			d.cleanupUnconfirmed.Store(true)
 		}
 		d.closeSessionMCPProxy()
@@ -6474,7 +6468,7 @@ func (d *Daemon) pollLoop(ctx context.Context, taskWakeups <-chan taskWakeup) er
 			// taskWG.Wait at a zero counter.
 			<-pollerDone
 			d.waitForTaskCleanup(&taskWG, 30*time.Second)
-			if d.warmPool != nil && !d.warmPool.Close() {
+			if !d.closeWarmPoolAndWaitMMX() {
 				d.cleanupUnconfirmed.Store(true)
 			}
 			d.closeSessionMCPProxy()
