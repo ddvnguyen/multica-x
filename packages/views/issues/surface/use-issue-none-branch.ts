@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useQueries,
+  useQuery,
   useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
@@ -13,6 +14,7 @@ import {
 import type {
   Issue,
   IssueTableQuerySpec,
+  IssueTableRow,
   IssueTableRowsResponse,
 } from "@multica/core/types";
 import type { IssueStatusPageState } from "./use-issue-status-branches";
@@ -139,7 +141,7 @@ export function useIssueNoneBranch({
   const data = useMemo(() => {
     const rows: Issue[] = [];
     const seen = new Set<string>();
-    const relatedRows: Issue[] = [];
+    const relatedRowItems: IssueTableRow[] = [];
     const seenRelated = new Set<string>();
     let missingServerRelated = false;
     let nextCursor: string | null = null;
@@ -167,7 +169,7 @@ export function useIssueNoneBranch({
             for (const row of page.related_rows) {
               if (seenRelated.has(row.issue.id)) continue;
               seenRelated.add(row.issue.id);
-              relatedRows.push(row.issue);
+              relatedRowItems.push(row);
             }
           } else if (!result.isPlaceholderData) {
             // Settled response from an older backend that does not return
@@ -185,11 +187,11 @@ export function useIssueNoneBranch({
       isFetching ||= result.isFetching;
       isError ||= result.isError;
     }
-    const relatedIssues =
-      includeHierarchy && !missingServerRelated ? relatedRows : undefined;
+    const relatedRows =
+      includeHierarchy && !missingServerRelated ? relatedRowItems : undefined;
     return {
       rows,
-      relatedIssues,
+      relatedRows,
       nextCursor,
       total,
       totalKnown,
@@ -198,6 +200,46 @@ export function useIssueNoneBranch({
       isError,
     };
   }, [headFetching, includeHierarchy, pageResults, pageTargets]);
+
+  const relatedMirrorKey = useMemo(
+    () => [...issueKeys.tableAll(wsId), "related-mirror", identity] as const,
+    [identity, wsId],
+  );
+  const relatedSignature = useMemo(
+    () =>
+      data.relatedRows
+        ?.map((row) => `${row.issue.id}:${row.issue.revision}:${row.issue.updated_at}`)
+        .join("|") ?? "",
+    [data.relatedRows],
+  );
+  const relatedMirrorQuery = useQuery<{
+    rows: IssueTableRow[];
+    sourceSignature: string;
+  }>({
+    queryKey: relatedMirrorKey,
+    queryFn: () => ({ rows: [], sourceSignature: "" }),
+    enabled: false,
+  });
+  useEffect(() => {
+    if (!enabled || data.relatedRows === undefined) {
+      queryClient.removeQueries({ queryKey: relatedMirrorKey, exact: true });
+      return;
+    }
+    queryClient.setQueryData(relatedMirrorKey, {
+      rows: data.relatedRows,
+      sourceSignature: relatedSignature,
+    });
+  }, [data.relatedRows, enabled, queryClient, relatedMirrorKey, relatedSignature]);
+
+  const relatedIssues = useMemo(() => {
+    if (data.relatedRows === undefined) return undefined;
+    const mirrored = relatedMirrorQuery.data;
+    const activeRows =
+      mirrored && mirrored.sourceSignature === relatedSignature
+        ? mirrored.rows
+        : data.relatedRows;
+    return activeRows.map((row) => row.issue);
+  }, [data.relatedRows, relatedMirrorQuery.data, relatedSignature]);
 
   const headRevisionRef = useRef<{ identity: string; revision: number }>({
     identity,
@@ -249,9 +291,7 @@ export function useIssueNoneBranch({
   const page = useMemo<IssueNoneBranch["page"]>(
     () => ({
       query,
-      ...(data.relatedIssues !== undefined
-        ? { relatedIssues: data.relatedIssues }
-        : {}),
+      ...(relatedIssues !== undefined ? { relatedIssues } : {}),
       total: data.totalKnown ? data.total : data.rows.length,
       loaded: data.rows.length,
       hasMore: enabled && !!data.nextCursor,
@@ -261,7 +301,7 @@ export function useIssueNoneBranch({
       loadMore,
       retry,
     }),
-    [data, enabled, loadMore, query, retry],
+    [data, enabled, loadMore, query, relatedIssues, retry],
   );
 
   const headPending = !!pageResults[0]?.isPending && data.rows.length === 0;

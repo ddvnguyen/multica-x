@@ -1,11 +1,17 @@
 package handler
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -46,9 +52,263 @@ func validateIssueTableIncludeHierarchy(w http.ResponseWriter, request issueTabl
 	return true
 }
 
+func (h *Handler) queryIssueTableRowsWithHierarchy(w http.ResponseWriter, r *http.Request, request issueTableRowsRequest) (issueTableRowsResponse, bool) {
+	baseHandler := h
+	r, cancel := withIssueTableQueryTimeout(r)
+	defer cancel()
+	snapshot, tx, err := h.beginIssueTableSnapshot(r.Context())
+	if err != nil {
+		slog.Warn("ListIssueTableRows snapshot failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeIssueTableQueryFailure(w, r, "failed to start table query")
+		return issueTableRowsResponse{}, false
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback(context.Background())
+		}
+	}()
+	h = snapshot
+	limit, cursor, ok := normalizeIssueTablePage(w, request.Page)
+	if !ok {
+		return issueTableRowsResponse{}, false
+	}
+	groupKey, ok := normalizeIssueTableGroupKey(w, request.Group, request.GroupKey)
+	if !ok {
+		return issueTableRowsResponse{}, false
+	}
+	if !validateIssueTableIncludeHierarchy(w, request) {
+		return issueTableRowsResponse{}, false
+	}
+	compiled, ok := h.compileIssueTableQuery(w, r, request.Query)
+	if !ok {
+		return issueTableRowsResponse{}, false
+	}
+	if !issueTableCursorMatches(w, cursor, compiled.fingerprint, groupKey, request.ParentID) {
+		return issueTableRowsResponse{}, false
+	}
+	branchIdentity := issueTableGroupIdentity(request.Group) + ":hierarchy=" + strconv.FormatBool(request.Hierarchy.Enabled) + ":include_hierarchy=true"
+	if cursor != nil && cursor.BranchIdentity != branchIdentity {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":   "cursor_query_mismatch",
+			"message": "cursor does not belong to this table branch",
+		})
+		return issueTableRowsResponse{}, false
+	}
+	group, ok := h.resolveIssueTableGroup(w, r, compiled.workspaceID, request.Group, true)
+	if !ok {
+		return issueTableRowsResponse{}, false
+	}
+	args := append([]any(nil), compiled.args...)
+	addArg := func(value any) string {
+		args = append(args, value)
+		return "$" + strconv.Itoa(len(args))
+	}
+	resolvedSort, ok := h.issueTableOrderBy(
+		w,
+		r,
+		compiled.workspaceID,
+		request.Query.Sort,
+		addArg,
+	)
+	if !ok {
+		return issueTableRowsResponse{}, false
+	}
+	predicateKey := ""
+	if groupKey != nil {
+		predicateKey = *groupKey
+	}
+	groupPredicate, ok := group.predicate(w, predicateKey, addArg)
+	if !ok {
+		return issueTableRowsResponse{}, false
+	}
+	cursorPredicate, ok := resolvedSort.cursorPredicate(w, cursor, addArg)
+	if !ok {
+		return issueTableRowsResponse{}, false
+	}
+	limitRef := addArg(limit + 1)
+
+	pagePredicate := fmt.Sprintf("(%s) AND (%s)", compiled.where, groupPredicate)
+	cte := fmt.Sprintf(`WITH page AS MATERIALIZED (
+  SELECT i.*, (%s)::text AS table_sort_key
+  FROM issue i
+  WHERE (%s) AND %s
+  ORDER BY %s
+  LIMIT %s
+)`, resolvedSort.expression, pagePredicate, cursorPredicate, resolvedSort.orderBy(), limitRef)
+
+	statusPredicate := ""
+	if len(request.Query.Filters.Statuses) > 0 {
+		predicate := fmt.Sprintf("i.status = ANY(%s::text[])", addArg(sortedUniqueStrings(request.Query.Filters.Statuses)))
+		if issueTableContainsString(request.Query.Filters.Negate, "statuses") {
+			statusPredicate = "(" + predicate + ") IS NOT TRUE"
+		} else {
+			statusPredicate = predicate
+		}
+	}
+
+	query := buildIssueTableHierarchyQuery(cte, compiled, statusPredicate, resolvedSort, limit, addArg)
+
+	rows, err := h.DB.Query(r.Context(), query, args...)
+	if err != nil {
+		slog.Warn("ListIssueTableRows query failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeIssueTableQueryFailure(w, r, "failed to list table rows")
+		return issueTableRowsResponse{}, false
+	}
+	defer rows.Close()
+
+	scanned := make([]scannedIssueTableRow, 0, limit+1)
+	var scannedRelated []scannedIssueTableRow
+	for rows.Next() {
+		var row scannedIssueTableRow
+		if err := rows.Scan(
+			&row.issue.ID,
+			&row.issue.WorkspaceID,
+			&row.issue.Title,
+			&row.issue.Description,
+			&row.issue.Status,
+			&row.issue.Priority,
+			&row.issue.AssigneeType,
+			&row.issue.AssigneeID,
+			&row.issue.CreatorType,
+			&row.issue.CreatorID,
+			&row.issue.RequesterUserID,
+			&row.issue.ParentIssueID,
+			&row.issue.Position,
+			&row.issue.StartDate,
+			&row.issue.DueDate,
+			&row.issue.CreatedAt,
+			&row.issue.UpdatedAt,
+			&row.issue.LastActivityAt,
+			&row.issue.Number,
+			&row.issue.ProjectID,
+			&row.issue.Metadata,
+			&row.issue.Stage,
+			&row.issue.Properties,
+			&row.issue.Revision,
+			&row.issue.DuplicateOfIssueID,
+			&row.childCount,
+			&row.sortKey,
+			&row.isRelated,
+		); err != nil {
+			writeIssueTableQueryFailure(w, r, "failed to list table rows")
+			return issueTableRowsResponse{}, false
+		}
+		if row.isRelated {
+			scannedRelated = append(scannedRelated, row)
+		} else {
+			scanned = append(scanned, row)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		writeIssueTableQueryFailure(w, r, "failed to list table rows")
+		return issueTableRowsResponse{}, false
+	}
+	rows.Close()
+
+	var total int64
+	if cursor == nil && request.Group.Kind == "none" && request.ParentID == nil {
+		if err := h.DB.QueryRow(r.Context(), fmt.Sprintf("SELECT COUNT(*)::bigint FROM issue i WHERE %s", compiled.where), compiled.args...).Scan(&total); err != nil {
+			slog.Warn("ListIssueTableRows total count failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeIssueTableQueryFailure(w, r, "failed to count table rows")
+			return issueTableRowsResponse{}, false
+		}
+	}
+
+	var nextCursor *string
+	if len(scanned) > limit {
+		scanned = scanned[:limit]
+		last := scanned[len(scanned)-1]
+		var sortValue *string
+		if last.sortKey.Valid {
+			value := last.sortKey.String
+			sortValue = &value
+		}
+		nextCursor = encodeIssueTableCursor(issueTableCursor{
+			Version:          1,
+			QueryFingerprint: compiled.fingerprint,
+			GroupKey:         groupKey,
+			ParentID:         request.ParentID,
+			BranchIdentity:   branchIdentity,
+			SortValue:        sortValue,
+			SortIsNull:       !last.sortKey.Valid,
+			RowCreatedAt:     last.issue.CreatedAt.Time.UTC().Format(time.RFC3339Nano),
+			RowID:            util.UUIDToString(last.issue.ID),
+		})
+	}
+
+	if err := tx.Commit(r.Context()); err != nil {
+		slog.Warn("ListIssueTableRows snapshot commit failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeIssueTableQueryFailure(w, r, "failed to finish table query")
+		return issueTableRowsResponse{}, false
+	}
+	committed = true
+
+	prefix := baseHandler.getIssuePrefix(r.Context(), compiled.workspaceID)
+	totalEnriched := len(scanned) + len(scannedRelated)
+	issueIDs := make([]pgtype.UUID, 0, totalEnriched)
+	var originals []pgtype.UUID
+	blockerPageIDs := make([]pgtype.UUID, 0, totalEnriched)
+	for _, row := range scanned {
+		issueIDs = append(issueIDs, row.issue.ID)
+		originals = appendDuplicateOriginal(originals, row.issue.Status, row.issue.DuplicateOfIssueID)
+		blockerPageIDs = append(blockerPageIDs, row.issue.ID)
+	}
+	for _, row := range scannedRelated {
+		issueIDs = append(issueIDs, row.issue.ID)
+		originals = appendDuplicateOriginal(originals, row.issue.Status, row.issue.DuplicateOfIssueID)
+		blockerPageIDs = append(blockerPageIDs, row.issue.ID)
+	}
+	labelsByIssue := baseHandler.labelsByIssue(r.Context(), compiled.workspaceID, issueIDs)
+	fillTableRow := baseHandler.newStatusCategoryFiller(r.Context(), compiled.workspaceID, compiled.hidden, originals, blockerPageIDs...)
+	buildRow := func(row scannedIssueTableRow) issueTableRowResponse {
+		issue := issueListRowToResponse(row.issue, prefix)
+		fillTableRow(&issue)
+		labels := labelsByIssue[issue.ID]
+		if labels == nil {
+			labels = []LabelResponse{}
+		}
+		issue.Labels = &labels
+		return issueTableRowResponse{
+			Issue:            issue,
+			DirectChildCount: row.childCount,
+		}
+	}
+	responseRows := make([]issueTableRowResponse, len(scanned))
+	for index, row := range scanned {
+		responseRows[index] = buildRow(row)
+	}
+	relatedRows := make([]issueTableRowResponse, len(scannedRelated))
+	for index, row := range scannedRelated {
+		relatedRows[index] = buildRow(row)
+	}
+
+	rowPtrs := make([]*IssueResponse, 0, totalEnriched)
+	for index := range responseRows {
+		rowPtrs = append(rowPtrs, &responseRows[index].Issue)
+	}
+	for index := range relatedRows {
+		rowPtrs = append(rowPtrs, &relatedRows[index].Issue)
+	}
+	baseHandler.hydrateIssueRunStampPtrs(r.Context(), compiled.workspaceID, rowPtrs)
+
+	response := issueTableRowsResponse{
+		QueryFingerprint: compiled.fingerprint,
+		GroupKey:         groupKey,
+		ParentID:         request.ParentID,
+		Total:            total,
+		Rows:             responseRows,
+		BranchTotal:      int64(len(responseRows)),
+		NextCursor:       nextCursor,
+		RelatedRows:      &relatedRows,
+	}
+	return response, true
+}
+
 func buildIssueTableHierarchyQuery(
 	cte string,
 	compiled issueTableSQL,
+	statusPredicate string,
 	resolvedSort resolvedIssueTableSort,
 	limit int,
 	addArg func(any) string,
@@ -60,8 +320,8 @@ func buildIssueTableHierarchyQuery(
 	if compiled.hiddenProjectsRef != "" {
 		ancestorPredicates = append(ancestorPredicates, hiddenProjectPredicate("i.project_id", compiled.hiddenProjectsRef))
 	}
-	if compiled.statusPredicate != "" {
-		ancestorPredicates = append(ancestorPredicates, compiled.statusPredicate)
+	if statusPredicate != "" {
+		ancestorPredicates = append(ancestorPredicates, statusPredicate)
 	}
 	ancestorWhere := strings.Join(ancestorPredicates, " AND ")
 	orderBy := resolvedSort.orderBy()
@@ -163,45 +423,4 @@ ORDER BY i.is_related ASC, i.row_seq ASC`,
 		issueTableSelectColumns, orderBy,
 		issueTableSelectColumns,
 	)
-}
-
-func appendRelatedIssueEnrichmentInputs(
-	scannedRelated []scannedIssueTableRow,
-	issueIDs, originals, blockerPageIDs []pgtype.UUID,
-) ([]pgtype.UUID, []pgtype.UUID, []pgtype.UUID) {
-	for _, row := range scannedRelated {
-		issueIDs = append(issueIDs, row.issue.ID)
-		originals = appendDuplicateOriginal(originals, row.issue.Status, row.issue.DuplicateOfIssueID)
-		blockerPageIDs = append(blockerPageIDs, row.issue.ID)
-	}
-	return issueIDs, originals, blockerPageIDs
-}
-
-func buildRelatedIssueTableRows(
-	includeHierarchy bool,
-	scannedRelated []scannedIssueTableRow,
-	buildRow func(scannedIssueTableRow) issueTableRowResponse,
-) *[]issueTableRowResponse {
-	if !includeHierarchy {
-		return nil
-	}
-	relatedRows := make([]issueTableRowResponse, len(scannedRelated))
-	for index, row := range scannedRelated {
-		relatedRows[index] = buildRow(row)
-	}
-	return &relatedRows
-}
-
-func appendRelatedIssueRunStampPtrs(
-	rowPtrs []*IssueResponse,
-	relatedRowsPtr *[]issueTableRowResponse,
-) []*IssueResponse {
-	if relatedRowsPtr == nil {
-		return rowPtrs
-	}
-	relatedRows := *relatedRowsPtr
-	for index := range relatedRows {
-		rowPtrs = append(rowPtrs, &relatedRows[index].Issue)
-	}
-	return rowPtrs
 }

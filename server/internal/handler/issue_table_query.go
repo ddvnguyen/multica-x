@@ -171,13 +171,14 @@ type issueTableGroupsRequest struct {
 }
 
 type issueTableRowsRequest struct {
-	Query            issueTableQuerySpec        `json:"query"`
-	Group            issueTableGroupSpec        `json:"group"`
-	GroupKey         *string                    `json:"group_key"`
-	Hierarchy        issueTableHierarchyRequest `json:"hierarchy"`
-	ParentID         *string                    `json:"parent_id"`
-	IncludeHierarchy bool                       `json:"include_hierarchy,omitempty"`
-	Page             issueTablePageRequest      `json:"page"`
+	Query     issueTableQuerySpec        `json:"query"`
+	Group     issueTableGroupSpec        `json:"group"`
+	GroupKey  *string                    `json:"group_key"`
+	Hierarchy issueTableHierarchyRequest `json:"hierarchy"`
+	ParentID  *string                    `json:"parent_id"`
+	Page      issueTablePageRequest      `json:"page"`
+
+	IncludeHierarchy bool `json:"include_hierarchy,omitempty"`
 }
 
 type issueTableFacetSpec struct {
@@ -200,9 +201,6 @@ type issueTableSQL struct {
 	// hiddenProjectsRef is the placeholder holding the viewer's hidden project
 	// ids, empty when the viewer sees every project.
 	hiddenProjectsRef string
-	// statusPredicate is the compiled status filter predicate on alias i
-	// (respecting filters.negate), empty when no status filter is active.
-	statusPredicate string
 }
 
 // parentVisible is a predicate on a parent issue aliased p: true unless the
@@ -568,15 +566,8 @@ func (h *Handler) compileIssueTableQuery(w http.ResponseWriter, r *http.Request,
 			return issueTableSQL{}, false
 		}
 	}
-	statusPredicate := ""
 	if len(spec.Filters.Statuses) > 0 {
-		predicate := fmt.Sprintf("i.status = ANY(%s::text[])", addArg(sortedUniqueStrings(spec.Filters.Statuses)))
-		if negated["statuses"] {
-			statusPredicate = "(" + predicate + ") IS NOT TRUE"
-		} else {
-			statusPredicate = predicate
-		}
-		appendFilter("statuses", predicate)
+		appendFilter("statuses", fmt.Sprintf("i.status = ANY(%s::text[])", addArg(sortedUniqueStrings(spec.Filters.Statuses))))
 	}
 	for _, priority := range spec.Filters.Priorities {
 		if !issueTableContainsString(validIssuePriorities, priority) {
@@ -948,6 +939,5 @@ func (h *Handler) compileIssueTableQuery(w http.ResponseWriter, r *http.Request,
 		workspaceID:       workspaceUUID,
 		hidden:            hidden,
 		hiddenProjectsRef: hiddenProjectsRef,
-		statusPredicate:   statusPredicate,
 	}, true
 }

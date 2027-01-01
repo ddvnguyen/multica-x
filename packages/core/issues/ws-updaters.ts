@@ -23,7 +23,7 @@ import {
   patchIssueInBuckets,
 } from "./cache-helpers";
 import { cleanupDeletedIssueCaches } from "./delete-cache";
-import { anyTableRowMatches, findTableRowIssue, patchTableRowCache } from "./table-rows-hierarchy-mmx";
+import { anyTableRelatedRowMatches, findTableRelatedRowIssue, patchTableRelatedRows } from "./table-rows-hierarchy-mmx";
 import {
   refreshIssueTableQueries,
   refreshIssueTreeQueries,
@@ -194,9 +194,20 @@ function patchIssueInTableCaches(
   orderRevision?: number,
 ) {
   for (const [key, page] of tableRowEntries(qc, wsId)) {
-    const next = patchTableRowCache(page, (issue) => issue.id === issueId, (issue) => mergeIssuePatch(issue, patch, orderRevision));
-    if (next) qc.setQueryData<IssueTableRowsResponse>(key, next);
+    if (!page.rows.some((row) => row.issue.id === issueId)) continue;
+    qc.setQueryData<IssueTableRowsResponse>(key, {
+      ...page,
+      rows: page.rows.map((row) =>
+        row.issue.id === issueId
+          ? {
+              ...row,
+              issue: mergeIssuePatch(row.issue, patch, orderRevision),
+            }
+          : row,
+      ),
+    });
   }
+  patchTableRelatedRows(qc, wsId, (issue) => issue.id === issueId, (issue) => mergeIssuePatch(issue, patch, orderRevision));
 }
 
 function patchIssueSnapshot(
@@ -257,7 +268,8 @@ function freshestCachedIssueRevision(
     }
   }
   for (const [, data] of tableRowEntries(qc, wsId)) {
-    consider(findTableRowIssue(data, issueId));
+    consider(data.rows.find((row) => row.issue.id === issueId)?.issue);
+    consider(findTableRelatedRowIssue(data, issueId));
   }
   for (const prefix of [issueKeys.childrenAll(wsId), issueKeys.projectGanttAll(wsId)]) {
     for (const [, data] of issueArrayEntries(qc, prefix)) {
@@ -306,9 +318,10 @@ function invalidateIssueOwnerProjectionsWhere(
   }
   const staleTablePages = new Set<string>();
   for (const [key, data] of tableRowEntries(qc, wsId)) {
-    if (anyTableRowMatches(data, (issue) => issue.id === issueId && shouldInvalidate(issue))) {
+    if (data.rows.some((row) => row.issue.id === issueId && shouldInvalidate(row.issue))) {
       staleTablePages.add(hashKey(key));
     }
+    if (anyTableRelatedRowMatches(data, (issue) => issue.id === issueId && shouldInvalidate(issue))) staleTablePages.add(hashKey(key));
   }
   if (staleTablePages.size > 0) {
     refreshIssueTableQueries(qc, wsId, (query) => staleTablePages.has(query.queryHash));
@@ -440,9 +453,14 @@ function advanceIssueSnapshotsByOneRevision(
     }
   }
   for (const [key, data] of tableRowEntries(qc, wsId)) {
-    const next = patchable(key) ? patchTableRowCache(data, advances, advance) : null;
-    if (next) qc.setQueryData<IssueTableRowsResponse>(key, next);
+    if (data.rows.some((row) => advances(row.issue)) && patchable(key)) {
+      qc.setQueryData<IssueTableRowsResponse>(key, {
+        ...data,
+        rows: data.rows.map((row) => (advances(row.issue) ? { ...row, issue: advance(row.issue) } : row)),
+      });
+    }
   }
+  patchTableRelatedRows(qc, wsId, advances, advance, patchable);
   for (const prefix of [issueKeys.childrenAll(wsId), issueKeys.projectGanttAll(wsId)]) {
     for (const [key, data] of issueArrayEntries(qc, prefix)) {
       if (data.some(advances) && patchable(key)) qc.setQueryData<Issue[]>(key, data.map(advance));
@@ -735,6 +753,7 @@ export function onIssueUpdated(
       current.revision === undefined ||
       issue.revision > current.revision,
   });
+  patchTableRelatedRows(qc, wsId, (current) => current.id === issue.id && (issue.revision === undefined || current.revision === undefined || issue.revision > current.revision), (current) => ({ ...current, ...patch }));
   invalidateStaleListKeys(qc, change.staleKeys);
   invalidateIssueDerivatives(qc, wsId, {
     statusOrProjectChanged: false,

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 type issueTableRowResponse struct {
@@ -20,14 +21,15 @@ type issueTableRowResponse struct {
 }
 
 type issueTableRowsResponse struct {
-	QueryFingerprint string                   `json:"query_fingerprint"`
-	GroupKey         *string                  `json:"group_key"`
-	ParentID         *string                  `json:"parent_id"`
-	Total            int64                    `json:"total"`
-	Rows             []issueTableRowResponse  `json:"rows"`
-	RelatedRows      *[]issueTableRowResponse `json:"related_rows,omitempty"`
-	BranchTotal      int64                    `json:"branch_total"` // Current page size; retained for response compatibility.
-	NextCursor       *string                  `json:"next_cursor"`
+	QueryFingerprint string                  `json:"query_fingerprint"`
+	GroupKey         *string                 `json:"group_key"`
+	ParentID         *string                 `json:"parent_id"`
+	Total            int64                   `json:"total"`
+	Rows             []issueTableRowResponse `json:"rows"`
+	BranchTotal      int64                   `json:"branch_total"` // Current page size; retained for response compatibility.
+	NextCursor       *string                 `json:"next_cursor"`
+
+	RelatedRows *[]issueTableRowResponse `json:"related_rows,omitempty"`
 }
 
 type resolvedIssueTableSort struct {
@@ -250,6 +252,9 @@ func (h *Handler) ListIssueTableRows(w http.ResponseWriter, r *http.Request) {
 // queryIssueTableRows runs one table rows request. On failure it has already
 // written the error response and returns ok=false.
 func (h *Handler) queryIssueTableRows(w http.ResponseWriter, r *http.Request, request issueTableRowsRequest) (issueTableRowsResponse, bool) {
+	if request.IncludeHierarchy {
+		return h.queryIssueTableRowsWithHierarchy(w, r, request)
+	}
 	baseHandler := h
 	r, cancel := withIssueTableQueryTimeout(r)
 	defer cancel()
@@ -274,9 +279,6 @@ func (h *Handler) queryIssueTableRows(w http.ResponseWriter, r *http.Request, re
 	if !ok {
 		return issueTableRowsResponse{}, false
 	}
-	if !validateIssueTableIncludeHierarchy(w, request) {
-		return issueTableRowsResponse{}, false
-	}
 	if !request.Hierarchy.Enabled && request.ParentID != nil {
 		writeError(w, http.StatusBadRequest, "parent_id requires hierarchy.enabled=true")
 		return issueTableRowsResponse{}, false
@@ -289,9 +291,6 @@ func (h *Handler) queryIssueTableRows(w http.ResponseWriter, r *http.Request, re
 		return issueTableRowsResponse{}, false
 	}
 	branchIdentity := issueTableGroupIdentity(request.Group) + ":hierarchy=" + strconv.FormatBool(request.Hierarchy.Enabled)
-	if request.IncludeHierarchy {
-		branchIdentity += ":include_hierarchy=true"
-	}
 	if cursor != nil && cursor.BranchIdentity != branchIdentity {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error":   "cursor_query_mismatch",
@@ -406,13 +405,14 @@ func (h *Handler) queryIssueTableRows(w http.ResponseWriter, r *http.Request, re
 	}
 
 	query := fmt.Sprintf(`%s
-SELECT %s,
-       %s AS direct_child_count, i.table_sort_key, FALSE AS is_related
-FROM page i
-ORDER BY %s`, cte, issueTableSelectColumns, childCountExpr, resolvedSort.orderBy())
-	if request.IncludeHierarchy {
-		query = buildIssueTableHierarchyQuery(cte, compiled, resolvedSort, limit, addArg)
-	}
+SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
+       i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
+       i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at,
+	       i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
+	       i.revision, i.duplicate_of_issue_id,
+	       %s AS direct_child_count, i.table_sort_key
+	FROM page i
+	ORDER BY %s`, cte, childCountExpr, resolvedSort.orderBy())
 
 	rows, err := h.DB.Query(r.Context(), query, args...)
 	if err != nil {
@@ -422,10 +422,14 @@ ORDER BY %s`, cte, issueTableSelectColumns, childCountExpr, resolvedSort.orderBy
 	}
 	defer rows.Close()
 
-	scanned := make([]scannedIssueTableRow, 0, limit+1)
-	var scannedRelated []scannedIssueTableRow
+	type scannedRow struct {
+		issue      db.ListIssuesRow
+		childCount int64
+		sortKey    pgtype.Text
+	}
+	scanned := make([]scannedRow, 0, limit+1)
 	for rows.Next() {
-		var row scannedIssueTableRow
+		var row scannedRow
 		if err := rows.Scan(
 			&row.issue.ID,
 			&row.issue.WorkspaceID,
@@ -454,16 +458,11 @@ ORDER BY %s`, cte, issueTableSelectColumns, childCountExpr, resolvedSort.orderBy
 			&row.issue.DuplicateOfIssueID,
 			&row.childCount,
 			&row.sortKey,
-			&row.isRelated,
 		); err != nil {
 			writeIssueTableQueryFailure(w, r, "failed to list table rows")
 			return issueTableRowsResponse{}, false
 		}
-		if row.isRelated {
-			scannedRelated = append(scannedRelated, row)
-		} else {
-			scanned = append(scanned, row)
-		}
+		scanned = append(scanned, row)
 	}
 	if err := rows.Err(); err != nil {
 		writeIssueTableQueryFailure(w, r, "failed to list table rows")
@@ -518,21 +517,20 @@ ORDER BY %s`, cte, issueTableSelectColumns, childCountExpr, resolvedSort.orderBy
 	committed = true
 
 	prefix := baseHandler.getIssuePrefix(r.Context(), compiled.workspaceID)
-	totalEnriched := len(scanned) + len(scannedRelated)
-	issueIDs := make([]pgtype.UUID, 0, totalEnriched)
+	issueIDs := make([]pgtype.UUID, len(scanned))
 	var originals []pgtype.UUID
-	blockerPageIDs := make([]pgtype.UUID, 0, totalEnriched)
-	for _, row := range scanned {
-		issueIDs = append(issueIDs, row.issue.ID)
+	var blockerPageIDs []pgtype.UUID
+	for index, row := range scanned {
+		issueIDs[index] = row.issue.ID
 		originals = appendDuplicateOriginal(originals, row.issue.Status, row.issue.DuplicateOfIssueID)
 		blockerPageIDs = append(blockerPageIDs, row.issue.ID)
 	}
-	issueIDs, originals, blockerPageIDs = appendRelatedIssueEnrichmentInputs(scannedRelated, issueIDs, originals, blockerPageIDs)
 	labelsByIssue := baseHandler.labelsByIssue(r.Context(), compiled.workspaceID, issueIDs)
 	// One Resolver and one originals read for the page — see
 	// newStatusCategoryFiller. (MUL-6243, MUL-7349)
 	fillTableRow := baseHandler.newStatusCategoryFiller(r.Context(), compiled.workspaceID, compiled.hidden, originals, blockerPageIDs...)
-	buildRow := func(row scannedIssueTableRow) issueTableRowResponse {
+	responseRows := make([]issueTableRowResponse, len(scanned))
+	for index, row := range scanned {
 		issue := issueListRowToResponse(row.issue, prefix)
 		fillTableRow(&issue)
 		labels := labelsByIssue[issue.ID]
@@ -540,26 +538,20 @@ ORDER BY %s`, cte, issueTableSelectColumns, childCountExpr, resolvedSort.orderBy
 			labels = []LabelResponse{}
 		}
 		issue.Labels = &labels
-		return issueTableRowResponse{
+		responseRows[index] = issueTableRowResponse{
 			Issue:            issue,
 			DirectChildCount: row.childCount,
 		}
 	}
-	responseRows := make([]issueTableRowResponse, len(scanned))
-	for index, row := range scanned {
-		responseRows[index] = buildRow(row)
-	}
-	relatedRowsPtr := buildRelatedIssueTableRows(request.IncludeHierarchy, scannedRelated, buildRow)
 
 	// The web list and board render from this endpoint, not from GET
 	// /api/issues, so the M-907 latest-run stamp must be hydrated here too —
 	// one batched query per page, after the snapshot commit, like the list and
 	// grouped paths.
-	rowPtrs := make([]*IssueResponse, 0, totalEnriched)
+	rowPtrs := make([]*IssueResponse, len(responseRows))
 	for index := range responseRows {
-		rowPtrs = append(rowPtrs, &responseRows[index].Issue)
+		rowPtrs[index] = &responseRows[index].Issue
 	}
-	rowPtrs = appendRelatedIssueRunStampPtrs(rowPtrs, relatedRowsPtr)
 	baseHandler.hydrateIssueRunStampPtrs(r.Context(), compiled.workspaceID, rowPtrs)
 
 	response := issueTableRowsResponse{
@@ -568,7 +560,6 @@ ORDER BY %s`, cte, issueTableSelectColumns, childCountExpr, resolvedSort.orderBy
 		ParentID:         request.ParentID,
 		Total:            total,
 		Rows:             responseRows,
-		RelatedRows:      relatedRowsPtr,
 		BranchTotal:      int64(len(responseRows)),
 		NextCursor:       nextCursor,
 	}
