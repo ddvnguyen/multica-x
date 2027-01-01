@@ -238,6 +238,7 @@ type TaskContextForEnv struct {
 
 	AutopilotRunID          string // non-empty for autopilot run_only tasks
 	AutopilotID             string
+	AutopilotSessionKey     string
 	AutopilotTitle          string
 	AutopilotDescription    string
 	AutopilotSource         string
@@ -748,6 +749,7 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 			logger.Warn("execenv: write managed env provenance failed (non-fatal); a follow-up may start a fresh session", "error", err)
 		}
 	}
+	stampAutopilotReuseMetadata(envRoot, workDir, params.WorkspaceID, params.LocalWorkDir != "", params.Task)
 
 	// For Codex, set up a per-task CODEX_HOME seeded from ~/.codex/ with skills.
 	// Quick-create skips personal skills, personal MCP servers, and user hooks
@@ -1056,6 +1058,7 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 		logger.Warn("execenv: refresh project resources failed (non-fatal)", "error", err)
 	}
 	env.PreparedSkillNames = preparedSkillNames
+	stampAutopilotReuseMetadata(env.RootDir, params.WorkDir, "", params.LocalDirectory, params.Task)
 	if params.Provider == "pi" {
 		env.PiSkillPaths = manifest.skillFiles(skillsDirPath(params.WorkDir, params.Provider))
 	}
@@ -1383,6 +1386,9 @@ type ManagedEnvProvenance struct {
 	ChatSessionID string `json:"chat_session_id,omitempty"`
 	DocID         string `json:"doc_id,omitempty"`
 	AgentID       string `json:"agent_id"`
+
+	AutopilotID         string `json:"autopilot_id,omitempty"`
+	AutopilotSessionKey string `json:"autopilot_session_key,omitempty"`
 	// LocalWorktreeSource records the canonical local_directory path for
 	// worktree-mode tasks. It distinguishes a local-worktree env root from a
 	// standard managed workdir root and prevents reuse if the project's
