@@ -280,12 +280,7 @@ func (d *Daemon) beginDrainRetire(actor, workflowRunID, unit string) (drainLease
 	// claim lock is released so slow child shutdown cannot stall the retire
 	// HTTP 200.
 	if d.warmPool != nil {
-		pool := d.warmPool
-		go func() {
-			if !pool.Close() {
-				d.cleanupUnconfirmed.Store(true)
-			}
-		}()
+		d.beginWarmPoolCloseMMX()
 	}
 
 	d.logger.Info("drain retire acquired; permanent claim barrier, heartbeats stopped",

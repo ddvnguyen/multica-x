@@ -2416,7 +2416,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	}
 	defer healthLn.Close()
 	defer func() {
-		if d.warmPool != nil && !d.warmPool.Close() {
+		if !d.closeWarmPoolAndWaitMMX() {
 			d.cleanupUnconfirmed.Store(true)
 		}
 		d.closeSessionMCPProxy()
@@ -6473,7 +6473,7 @@ func (d *Daemon) pollLoop(ctx context.Context, taskWakeups <-chan taskWakeup) er
 			// taskWG.Wait at a zero counter.
 			<-pollerDone
 			d.waitForTaskCleanup(&taskWG, 30*time.Second)
-			if d.warmPool != nil && !d.warmPool.Close() {
+			if !d.closeWarmPoolAndWaitMMX() {
 				d.cleanupUnconfirmed.Store(true)
 			}
 			d.closeSessionMCPProxy()

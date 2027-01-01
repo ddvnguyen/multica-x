@@ -450,34 +450,34 @@ func (p *blockingWarmPoolProcess) Close() bool {
 // Close() started by beginDrainRetire rather than returning early and letting
 // the daemon exit mid-close.
 func TestWarmPoolCloseWaitsForInFlightClose(t *testing.T) {
-	pool := agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{MaxIdle: 4})
+	d := drainTestDaemon(t)
+	d.warmPool = agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{MaxIdle: 4})
 	proc := &blockingWarmPoolProcess{
 		started: make(chan struct{}),
 		release: make(chan struct{}),
 	}
-	if !pool.Park("claude", "slow-session", proc) {
+	if !d.warmPool.Park("claude", "slow-session", proc) {
 		t.Fatal("failed to park blocking warm session")
 	}
 
-	firstDone := make(chan bool, 1)
-	go func() { firstDone <- pool.Close() }()
+	d.beginWarmPoolCloseMMX()
 	<-proc.started
 
-	secondDone := make(chan bool, 1)
-	go func() { secondDone <- pool.Close() }()
+	waitDone := make(chan bool, 1)
+	go func() { waitDone <- d.closeWarmPoolAndWaitMMX() }()
 
 	select {
-	case <-secondDone:
-		t.Fatal("second Close() returned before in-flight Close() finished")
+	case <-waitDone:
+		t.Fatal("closeWarmPoolAndWaitMMX() returned before in-flight Close() finished")
 	case <-time.After(50 * time.Millisecond):
 	}
 
 	close(proc.release)
-	if !<-firstDone || !<-secondDone {
-		t.Fatal("expected both Close() calls to return true")
+	if !<-waitDone {
+		t.Fatal("expected closeWarmPoolAndWaitMMX() to return true")
 	}
 	if !proc.closed.Load() {
-		t.Fatal("expected parked process to be closed before second Close() returned")
+		t.Fatal("expected parked process to be closed before closeWarmPoolAndWaitMMX() returned")
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -135,4 +136,56 @@ func (d *Daemon) shouldSkipDeregisterMMX() bool {
 // generation stops overwriting heartbeats its successor now owns.
 func (d *Daemon) retireStopHeartbeatsMMX() bool {
 	return d.retireStopHeartbeats.Load()
+}
+
+// M-1310: track an async warmPool.Close() launched by beginDrainRetire so
+// shutdown waits for it rather than returning early once p.closed is true.
+var (
+	warmPoolCloseMuMMX   sync.Mutex
+	warmPoolCloseDoneMMX = map[*Daemon]chan struct{}{}
+	warmPoolCloseOKMMX   = map[*Daemon]bool{}
+)
+
+func (d *Daemon) beginWarmPoolCloseMMX() {
+	if d.warmPool == nil {
+		return
+	}
+	warmPoolCloseMuMMX.Lock()
+	if _, started := warmPoolCloseDoneMMX[d]; started {
+		warmPoolCloseMuMMX.Unlock()
+		return
+	}
+	done := make(chan struct{})
+	warmPoolCloseDoneMMX[d] = done
+	warmPoolCloseMuMMX.Unlock()
+	pool := d.warmPool
+	go func() {
+		ok := pool.Close()
+		warmPoolCloseMuMMX.Lock()
+		warmPoolCloseOKMMX[d] = ok
+		warmPoolCloseMuMMX.Unlock()
+		if !ok {
+			d.cleanupUnconfirmed.Store(true)
+		}
+		close(done)
+	}()
+}
+
+func (d *Daemon) closeWarmPoolAndWaitMMX() bool {
+	if d.warmPool == nil {
+		return true
+	}
+	warmPoolCloseMuMMX.Lock()
+	done, started := warmPoolCloseDoneMMX[d]
+	warmPoolCloseMuMMX.Unlock()
+	if !started {
+		return d.warmPool.Close()
+	}
+	<-done
+	warmPoolCloseMuMMX.Lock()
+	ok := warmPoolCloseOKMMX[d]
+	delete(warmPoolCloseDoneMMX, d)
+	delete(warmPoolCloseOKMMX, d)
+	warmPoolCloseMuMMX.Unlock()
+	return ok
 }
