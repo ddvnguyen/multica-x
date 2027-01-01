@@ -70,6 +70,12 @@ or `MULTICA_DAEMON_ID` outside `scripts/multica-daemon-ctl.sh`.
   `sv/finish` that calls `sv once .` / `sv down .` / `sv exit .` before
   unlinking the retired symlink). `scripts/dsh-runtime-ctl.sh` is kept
   as a thin shim to `--flavor dsh`.
+- **runit generation environment:** gens inherit HOME, PATH, caches and
+  `TMPDIR` from the root-installed `multica-gens` service
+  (`deploy/runit/multica-gens-run.template`); the controller never exports
+  them. `--runit-home` only locates the daemon user's `daemon.id` and
+  profiles. Preflight needs write access to the legacy
+  `supervise/control`.
 - **Multi-predecessor chain:** `MULTICA_DAEMON_PREDECESSOR_PEERS` lists
   all active older generations (`<instance_id>@127.0.0.1:<port>,...`).
   Each generation probes every peer's `/health` at startup and reports

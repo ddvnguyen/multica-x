@@ -169,7 +169,8 @@ export RUNIT_SVDIR="$SANDBOX/svdir2"
 export SV_CMD="$SANDBOX/bin/sv-stub"
 export STUB_STATE="$SANDBOX/state2"
 export STUB_LOG="$SANDBOX/calls2.log"
-mkdir -p "$STUB_STATE" "$RUNIT_SVDIR/multica"
+mkdir -p "$STUB_STATE" "$RUNIT_SVDIR/multica/supervise"
+: > "$RUNIT_SVDIR/multica/supervise/control"
 : > "$STUB_STATE/legacy_active"
 : > "$STUB_STATE/retire_fail_500"
 : > "$STUB_LOG"
@@ -226,7 +227,8 @@ export RUNIT_SVDIR="$SANDBOX/svdir3b"
 LEGACY_SVDIR3B="$SANDBOX/legacy-svdir3b"
 export STUB_STATE="$SANDBOX/state3b"
 export STUB_LOG="$SANDBOX/calls3b.log"
-mkdir -p "$STUB_STATE" "$RUNIT_SVDIR" "$LEGACY_SVDIR3B/multica"
+mkdir -p "$STUB_STATE" "$RUNIT_SVDIR" "$LEGACY_SVDIR3B/multica/supervise"
+: > "$LEGACY_SVDIR3B/multica/supervise/control"
 : > "$STUB_STATE/legacy_active"
 : > "$STUB_LOG"
 
@@ -263,6 +265,18 @@ fi
 assert_contains "$SANDBOX/s3b-legdenied.out" "cannot control legacy service"
 [[ ! -e "$MAIN_RUNTIME_ROOT/gens/1" ]] || fail "legacy-denied preflight staged gen 1"
 rm -f "$STUB_STATE/sv_status_denied"
+
+# 3b. sv status works but supervise/control is not writable.
+rm -f "$LEGACY_SVDIR3B/multica/supervise/control"
+if "$SCRIPT" --flavor main --backend runit --svdir "$RUNIT_SVDIR" --runit-legacy-svdir "$LEGACY_SVDIR3B" \
+    --sv-cmd "$SV_CMD" --runit-legacy-service multica \
+    rollout 1 --binary "$SANDBOX/multica-bin" --sha sha1 --wait-seconds 5 --drain-seconds 5 \
+    > "$SANDBOX/s3b-nocontrol.out" 2>&1; then
+  fail "rollout should fail when supervise/control is not writable"
+fi
+assert_contains "$SANDBOX/s3b-nocontrol.out" "cannot control legacy service"
+[[ ! -e "$MAIN_RUNTIME_ROOT/gens/1" ]] || fail "control-denied preflight staged gen 1"
+: > "$LEGACY_SVDIR3B/multica/supervise/control"
 
 # 4. Denied sv once (after successor started) aborts BEFORE /drain/retire.
 mkdir -p "$MAIN_RUNTIME_ROOT/gens/1"
@@ -367,5 +381,42 @@ EOF
   [[ -f "$GEN4/finished" ]] || fail "finish script did not write finished sentinel"
   [[ ! -e "$SVDIR4/multica-gen-1" ]] || fail "finish script did not unlink retired gen from svdir"
 fi
+
+# --- Scenario 5: gen sees the supervisor's env, not the controller's -------
+# ctl runs with its own HOME/PATH/TMPDIR; the real template (stub chpst and
+# runsvdir) then starts the generated gen run script.
+export MAIN_RUNTIME_ROOT="$SANDBOX/runit-rt5"
+export RUNIT_SVDIR="$SANDBOX/svdir5"
+export STUB_STATE="$SANDBOX/state5"
+export STUB_LOG="$SANDBOX/calls5.log"
+SUP_HOME="$SANDBOX/sup-home"
+CTL_HOME="$SANDBOX/ctl-home"
+SUP_BIN="$SANDBOX/sup-bin"
+mkdir -p "$STUB_STATE" "$RUNIT_SVDIR" "$MAIN_RUNTIME_ROOT/gens/1" "$SUP_HOME/.multica" "$CTL_HOME/.multica" "$SUP_BIN"
+printf 'daemon-home-id\n' > "$SUP_HOME/.multica/daemon.id"
+printf 'ctl-home-id\n' > "$CTL_HOME/.multica/daemon.id"
+printf '{"port":30001,"token":"t","instance_id":"i","daemon_id":"daemon-home-id","generation":"1"}\n' \
+  > "$MAIN_RUNTIME_ROOT/gens/1/daemon-drain.json"
+printf '#!/bin/sh\nenv > "%s/gen.env"\n' "$SANDBOX" > "$SANDBOX/env-bin"
+chmod +x "$SANDBOX/env-bin"
+HOME="$CTL_HOME" PATH="$SANDBOX/bin:$PATH" TMPDIR="$CTL_HOME" GOCACHE="$CTL_HOME/go" \
+  "$SCRIPT" --flavor main --backend runit --svdir "$RUNIT_SVDIR" --sv-cmd "$SV_CMD" --runit-home "$SUP_HOME" \
+  rollout 1 --binary "$SANDBOX/env-bin" --sha sha5 --wait-seconds 5 --drain-seconds 5 \
+  > "$SANDBOX/s5.out" 2>&1 || { cat "$SANDBOX/s5.out"; fail "gen 1 rollout failed"; }
+[[ -d "$SUP_HOME/.multica/profiles/main-gen1" ]] || fail "profile dir not under the daemon HOME"
+
+printf '#!/bin/sh\nshift 2\nexec "$@"\n' > "$SUP_BIN/chpst"
+printf '#!/bin/sh\nexec sh "%s"\n' "$MAIN_RUNTIME_ROOT/gens/1/sv/run" > "$SUP_BIN/runsvdir"
+chmod +x "$SUP_BIN/chpst" "$SUP_BIN/runsvdir"
+printf 'TMPDIR=/sup/tmp\n' > "$SANDBOX/sup.env"
+sed -e "s|__USER_SPEC__|nobody|" -e "s|__HOME_DIR__|$SUP_HOME|" -e "s|__ENV_FILE__|$SANDBOX/sup.env|" \
+  -e "s|__GENS_SVDIR__|$RUNIT_SVDIR|" -e "s|__PATH__|$SUP_BIN:/usr/bin:/bin|" \
+  "$REPO_ROOT/deploy/runit/multica-gens-run.template" > "$SANDBOX/gens-run"
+env -i sh "$SANDBOX/gens-run" > "$SANDBOX/s5-sup.out" 2>&1 || { cat "$SANDBOX/s5-sup.out"; fail "supervisor chain failed"; }
+assert_contains "$SANDBOX/gen.env" "HOME=$SUP_HOME"
+assert_contains "$SANDBOX/gen.env" "PATH=$SUP_BIN:/usr/bin:/bin"
+assert_contains "$SANDBOX/gen.env" "TMPDIR=/sup/tmp"
+assert_contains "$SANDBOX/gen.env" "MULTICA_DAEMON_ID=daemon-home-id"
+assert_not_contains "$SANDBOX/gen.env" "$CTL_HOME"
 
 echo "PASS: multica-daemon-ctl.test.sh"

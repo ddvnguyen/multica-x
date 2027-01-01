@@ -163,13 +163,24 @@ json_text_field() { # $1 = flat JSON text, $2 = key
   [[ -n "$out" ]] && printf '%s' "$out"
 }
 
+# HOME of the daemon user. On runit the controller may run over SSH with a
+# different HOME, so per-machine state follows --runit-home when given.
+daemon_home() {
+  if [[ "$BACKEND" == runit && -n "$RUNIT_HOME" ]]; then
+    printf '%s' "$RUNIT_HOME"
+  else
+    printf '%s' "$HOME"
+  fi
+}
+
 shared_daemon_id() {
   local id_file="$ROOT/daemon.id"
   if [[ -s "$id_file" ]]; then cat "$id_file"; return; fi
   # Seed from the default profile's machine id so the generational daemon
   # registers the same daemon_id the main daemon already has.
-  if [[ -s "$HOME/.multica/daemon.id" ]]; then
-    mkdir -p "$ROOT"; cp "$HOME/.multica/daemon.id" "$id_file"; chmod 600 "$id_file"
+  local home_id; home_id="$(daemon_home)/.multica/daemon.id"
+  if [[ -s "$home_id" ]]; then
+    mkdir -p "$ROOT"; cp "$home_id" "$id_file"; chmod 600 "$id_file"
     cat "$id_file"; return
   fi
   local id=""
@@ -488,7 +499,9 @@ runit_svdir_is_supervised() { # checks whether a live runsvdir watches $RUNIT_SV
 runit_legacy_sv_is_controllable() {
   local lsvdir; lsvdir="$(runit_legacy_svdir)"
   [[ -n "$lsvdir" && -e "$lsvdir/$LEGACY_SERVICE" ]] || return 1
-  runit_legacy_sv status "$lsvdir/$LEGACY_SERVICE" >/dev/null 2>&1
+  runit_legacy_sv status "$lsvdir/$LEGACY_SERVICE" >/dev/null 2>&1 || return 1
+  # `sv status` only reads; `sv once` writes the control pipe.
+  runit_legacy_priv test -w "$lsvdir/$LEGACY_SERVICE/supervise/control"
 }
 
 # Preflight runit requirements BEFORE starting a successor generation so a
@@ -503,7 +516,7 @@ preflight_runit() { # $1 = legacy_active (0/1)
   fi
   if [[ "$legacy_active" == 1 ]] && ! runit_legacy_sv_is_controllable; then
     local lsvdir; lsvdir="$(runit_legacy_svdir)"
-    die "runit preflight failed: cannot control legacy service $lsvdir/$LEGACY_SERVICE via '$SV_CMD status' (check supervise/ permissions or --runit-legacy-priv)"
+    die "runit preflight failed: cannot control legacy service $lsvdir/$LEGACY_SERVICE via '$SV_CMD' (needs status and write access to supervise/control; check supervise/ permissions or --runit-legacy-priv)"
   fi
 }
 
@@ -518,15 +531,10 @@ write_runit_service() { # $1 = gen
     log "dry-run: would write $sv_dir/run, $sv_dir/finish and symlink $RUNIT_SVDIR/$svc"
     return 0
   fi
-  local home_line=""
-  if [[ -n "$RUNIT_HOME" ]]; then
-    home_line="export HOME='$RUNIT_HOME'"
-  fi
   cat > "$sv_dir/run" <<EOF
 #!/bin/sh
 exec 2>&1
 GEN_DIR='$gen_dir'
-${home_line}
 cd "\${HOME:-.}" || exit 1
 if [ -n '$RUNIT_ENV_FILE' ] && [ -r '$RUNIT_ENV_FILE' ]; then
   set -a
@@ -803,25 +811,18 @@ snapshot_unit_env_systemd() { # effective env of legacy multica-daemon.service
   done
 }
 
-snapshot_unit_env_runit() { # best-effort: environment of the running legacy daemon
-  local p line
-  if command -v "$PGREP_BIN" >/dev/null 2>&1; then
-    for p in $("$PGREP_BIN" -f 'multica .*daemon start' 2>/dev/null || true); do
-      if tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -q '^MULTICA_DAEMON_ID='; then
-        tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' || true
-        return 0
-      fi
-    done
-  fi
-  return 0
-}
-
 # Write per-gen environment from the inherited predecessor env, current
 # passthrough vars and rollout-owned keys.
 write_gen_env() { # $1 gen, $2 gen_dir, $3 prev_env_file, $4 peer_list, $5 singular_id, $6 singular_port, $7 daemon_id
   local gen="$1" gen_dir="$2" prev_env="$3" peer_list="$4" s_id="$5" s_port="$6" daemon_id="$7"
   local passthrough="MULTICA_WORKSPACES_ROOT TMPDIR MULTICA_AGENT_TEMP_BASE MULTICA_DSH_PATH DSH_HOME MOCT_BASE_URL MOCT_AGENT_TOKENS_FILE POWERCONTEXT_BASE_URL POWERCONTEXT_TOKEN MEMORY_SHADOW MULTICA_COWORKTREE MULTICA_SHARED_CACHE_ROOT MULTICA_SHARED_PNPM_STORE GOCACHE GOMODCACHE XDG_CACHE_HOME npm_config_cache BUN_INSTALL_CACHE_DIR PLAYWRIGHT_BROWSERS_PATH PNPM_HOME npm_config_store_dir MULTICA_SERVER_URL MULTICA_DAEMON_DEVICE_NAME MULTICA_AGENT_RUNTIME_NAME FREEBUFF_RUNTIME_DIR FREEBUFF_PROFILES_DIR HOME XDG_RUNTIME_DIR"
   local inherit_re='^(PATH|MULTICA_DAEMON_GENERATION|MULTICA_DAEMON_ID|MULTICA_DRAIN_CONTROL_FILE|MESSAGE_SINK|MULTICA_DAEMON_AUTO_RELOAD|MULTICA_DAEMON_AUTO_UPDATE|MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID|MULTICA_DAEMON_PREDECESSOR_ADDR|MULTICA_DAEMON_PREDECESSOR_PEERS)='
+  # runit gens get HOME/PATH/caches/TMPDIR from the multica-gens supervisor;
+  # the env file is exported over it, so nothing from the ctl shell may leak in.
+  if [[ "$BACKEND" == runit ]]; then
+    inherit_re="$inherit_re|^($(printf '%s' "$passthrough" | tr ' ' '|'))="
+    passthrough=""
+  fi
   if [[ "$FLAVOR" == dsh || "$PROVIDERS_SET" == 1 ]]; then
     inherit_re="$inherit_re|^MULTICA_DAEMON_PROVIDERS="
   fi
@@ -839,12 +840,12 @@ write_gen_env() { # $1 gen, $2 gen_dir, $3 prev_env_file, $4 peer_list, $5 singu
     inherited_ws="$(sed -n 's/^MULTICA_WORKSPACES_ROOT=//p' "$prev_env" | tail -n1)"
     inherited_path="$(sed -n 's/^PATH=//p' "$prev_env" | tail -n1)"
   fi
-  [[ -n "${MULTICA_WORKSPACES_ROOT:-}" || -n "$inherited_ws" ]] || log "warning: MULTICA_WORKSPACES_ROOT unset in ctl environment; generation will use its per-profile default (check this is intended)" >&2
+  [[ "$BACKEND" == runit || -n "${MULTICA_WORKSPACES_ROOT:-}" || -n "$inherited_ws" ]] || log "warning: MULTICA_WORKSPACES_ROOT unset in ctl environment; generation will use its per-profile default (check this is intended)" >&2
   {
     if [[ -n "$prev_env" && -f "$prev_env" ]]; then
       grep -vE "$inherit_re" "$prev_env" || true
     fi
-    printf 'PATH=%s\n' "${inherited_path:-$PATH}"
+    if [[ "$BACKEND" != runit ]]; then printf 'PATH=%s\n' "${inherited_path:-$PATH}"; fi
     for v in $passthrough; do
       [[ -n "${!v:-}" ]] && printf '%s=%s\n' "$v" "${!v}"
     done
@@ -988,7 +989,7 @@ cmd_rollout() {
   [[ "$sha" =~ ^[A-Za-z0-9._-]+$ ]] || die "unsafe --sha value: $sha"
 
   local gen_dir="$ROOT/gens/$gen" release_dir="$ROOT/releases/$sha"
-  local profile_dir="$HOME/.multica/profiles/${PROFILE_PREFIX}${gen}"
+  local profile_dir; profile_dir="$(daemon_home)/.multica/profiles/${PROFILE_PREFIX}${gen}"
   local prev_gen="" legacy_active=0 legacy_drain_body=""
   local peer_list="" singular_id="" singular_port="" retire_target=""
   local active_gens="" active_count=0
@@ -1104,10 +1105,9 @@ cmd_rollout() {
   elif [[ "$FLAVOR" == main && "$legacy_active" == 1 ]]; then
     base_env="$ROOT/.env-base.$$"
     : > "$base_env"
+    # runit gens inherit the multica-gens supervisor's environment instead.
     if [[ "$BACKEND" == systemd ]]; then
       snapshot_unit_env_systemd > "$base_env"
-    else
-      snapshot_unit_env_runit > "$base_env"
     fi
   elif [[ -n "$prev_gen" && ! -f "$ROOT/gens/$prev_gen/env" ]]; then
     log "warning: predecessor gens/$prev_gen/env missing; starting without inherited environment" >&2
