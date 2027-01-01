@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -62,23 +63,35 @@ func TestRsiRollupCells_SkillsAndMCPCountsFromReceipt(t *testing.T) {
 	issueID := createIssueForMmxIntake(t, "mmx rollup skill mcp counts")
 	receipt := `{"sources":[{"kind":"skill","name":"skill-a"},{"kind":"skill","name":"skill-b"}],"mcp_servers":["mcp-x","mcp-y"]}`
 
-	// Two observable runs with a receipt.
+	// Two observable v2 runs with a receipt.
 	insertMmxRunScore(t, issueID, "C1", testutil.Cols{
 		"agent_role":            "engineer",
+		"scoring_version":       service.MmxScoringVersion,
 		"context_manifest_json": mmxJSONB(receipt),
 		"skills_loaded_names":   []string{"skill-a"},
 		"mcp_servers_used":      []string{"mcp-x"},
 	})
 	insertMmxRunScore(t, issueID, "C1", testutil.Cols{
 		"agent_role":            "engineer",
+		"scoring_version":       service.MmxScoringVersion,
 		"context_manifest_json": mmxJSONB(receipt),
 		"skills_loaded_names":   []string{"skill-b"},
 		"mcp_servers_used":      []string{"mcp-y", "mcp-z"},
+	})
+	// Legacy v1 run: excluded from skills/MCP counts and prune_set (M-1337).
+	legacy := `{"sources":[{"kind":"skill","name":"skill-legacy"}],"mcp_servers":["mcp-legacy"]}`
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{
+		"agent_role":            "engineer",
+		"scoring_version":       1,
+		"context_manifest_json": mmxJSONB(legacy),
+		"skills_loaded_names":   []string{},
+		"mcp_servers_used":      []string{"mcp-legacy"},
 	})
 	// No receipt: excluded from both numbers even though the loaded/used
 	// columns are populated.
 	insertMmxRunScore(t, issueID, "C1", testutil.Cols{
 		"agent_role":          "engineer",
+		"scoring_version":     service.MmxScoringVersion,
 		"skills_loaded_names": []string{"skill-a"},
 		"mcp_servers_used":    []string{"mcp-x"},
 	})
@@ -87,6 +100,7 @@ func TestRsiRollupCells_SkillsAndMCPCountsFromReceipt(t *testing.T) {
 	unobservable := `{"sources":[{"kind":"skill","name":"skill-c"}],"mcp_servers":["mcp-unobservable"]}`
 	insertMmxRunScore(t, issueID, "C1", testutil.Cols{
 		"agent_role":            "engineer",
+		"scoring_version":       service.MmxScoringVersion,
 		"context_manifest_json": mmxJSONB(unobservable),
 	})
 
@@ -113,6 +127,9 @@ func TestRsiRollupCells_SkillsAndMCPCountsFromReceipt(t *testing.T) {
 	if _, ok := skills["skill-c"]; ok {
 		t.Errorf("unobservable run leaked skill-c: %+v", skills)
 	}
+	if _, ok := skills["skill-legacy"]; ok {
+		t.Errorf("legacy v1 run leaked skill-legacy: %+v", skills)
+	}
 	if len(skills) != 2 {
 		t.Errorf("skills = %+v, want only skill-a and skill-b", skills)
 	}
@@ -132,6 +149,9 @@ func TestRsiRollupCells_SkillsAndMCPCountsFromReceipt(t *testing.T) {
 	}
 	if _, ok := mcps["mcp-unobservable"]; ok {
 		t.Errorf("unobservable run leaked mcp-unobservable: %+v", mcps)
+	}
+	if _, ok := mcps["mcp-legacy"]; ok {
+		t.Errorf("legacy v1 run leaked mcp-legacy: %+v", mcps)
 	}
 	if len(resp.Skills) != 1 || len(resp.McpServers) != 1 {
 		t.Errorf("list forms = skills %v mcp %v, want one role entry each", resp.Skills, resp.McpServers)
