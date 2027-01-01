@@ -680,6 +680,8 @@ func (s *Server) update(ctx context.Context, args json.RawMessage) (any, error) 
 		Priority    *int           `json:"priority"`
 		Reason      string         `json:"reason"`
 		DryRun      bool           `json:"dry_run"`
+
+		ConflictsWith *[]string `json:"conflictsWith"`
 	}
 	// detect attrs presence
 	raw := map[string]json.RawMessage{}
@@ -727,6 +729,10 @@ func (s *Server) update(ctx context.Context, args json.RawMessage) (any, error) 
 	if in.Priority != nil {
 		pp.Priority = in.Priority
 		pp.HasPriority = true
+	}
+	if in.ConflictsWith != nil {
+		pp.ConflictsWith = *in.ConflictsWith
+		pp.HasConflictsWith = true
 	}
 	rec, err := s.client.Patch(ctx, pp)
 	if err != nil {
