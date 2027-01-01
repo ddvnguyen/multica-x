@@ -969,5 +969,180 @@
     "skills": "Skills",
     "agents": "Agents",
     "needs_setup": "needs setup"
+  },
+  "agents": {
+    "profile_card": {
+      "tier_label": "Nivel"
+    },
+    "task_failure": {
+      "reasons": {
+        "tier_exhausted": "Ningún nivel de modelo tenía capacidad",
+        "prompt_policy_refused": "El proveedor rechazó el turno por su política de uso",
+        "lease_expired_no_extension": "Run stopped after its 30-minute lease expired without an extension",
+        "agent_error_turn_interrupted": "Turno del agente interrumpido"
+      }
+    }
+  },
+  "chat": {
+    "window": {
+      "tier": {
+        "tier_for_next_turn": "Tier para el próximo turno"
+      }
+    }
+  },
+  "editor": {
+    "mention": {
+      "tier_disabled": "Desactivado",
+      "tier_owner_only": "Solo el propietario",
+      "tier_list_label": "Tiers",
+      "tier_auto": "Auto (el resolvedor elige)"
+    }
+  },
+  "layout": {
+    "nav": {
+      "decisions": "Decisions",
+      "threads": "Threads"
+    },
+    "rail": {
+      "owner_online": "Propietario en línea",
+      "owner_offline": "Propietario desconectado",
+      "owner_presence_unknown": "Estado del propietario desconocido",
+      "decisions": "Decidir",
+      "report_issue": "Report an issue"
+    }
+  },
+  "modals": {
+    "feedback": {
+      "toast_open_issue": "Open {{identifier}}",
+      "report_type": "Type",
+      "report_type_aria": "Report type",
+      "report_severity": "Severity",
+      "report_severity_aria": "Severity (optional)",
+      "report_include_screenshot": "Include screenshot",
+      "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
+      "report_include_logs": "Include recent errors and API calls"
+    }
+  },
+  "runtimes": {
+    "freebuff": {
+      "title": "Freebuff-CLI accounts",
+      "add_account": "Add account",
+      "empty": "No Freebuff account yet. Add one to sign in.",
+      "new_account": "New account",
+      "default_badge": "Default",
+      "state_requested": "Starting the sign-in…",
+      "state_awaiting_login": "Waiting for you to sign in",
+      "state_signed_out": "Signed out",
+      "state_failed": "Sign-in failed",
+      "state_removing": "Removing…",
+      "state_unknown": "Not signed in",
+      "make_default": "Make default",
+      "sign_in_again": "Sign in again",
+      "remove": "Remove",
+      "confirm_remove": "Confirm remove",
+      "cancel": "Cancel",
+      "open_link_hint": "Open this link in any browser and sign in to Freebuff. This page updates when you finish.",
+      "link_expires": "Expires at {{time}}",
+      "link_label": "Sign-in link",
+      "copy_link": "Copy",
+      "open_link": "Open",
+      "link_copied": "Link copied",
+      "link_copy_failed": "Could not copy the link",
+      "toast_add_failed": "Could not add the account",
+      "toast_action_failed": "That did not work. Try again.",
+      "session_title": "Session",
+      "session_state": "{{state}}",
+      "session_remaining": "{{time}} left",
+      "session_none": "No session slot is open",
+      "credit_title": "Credit",
+      "credit_daily": "{{remaining}} of {{limit}} Freebucks left today",
+      "credit_total": "{{total}} Freebucks in total",
+      "prices_title": "Price per model",
+      "engine_title": "Engine version",
+      "engine_default": "Default",
+      "engine_pinned_note": "Applies on the next run.",
+      "engine_select_failed": "Could not set the engine version"
+    },
+    "accounts": {
+      "title": "Accounts",
+      "description": "Agents on this runtime can use any of these accounts. The credential reference is a name the daemon resolves on its own machine, never a secret.",
+      "empty": "No accounts yet.",
+      "no_endpoint": "Default endpoint",
+      "enabled_aria": "Enable {{label}}",
+      "delete_aria": "Delete {{label}}",
+      "label_placeholder": "Label",
+      "endpoint_placeholder": "Endpoint (http://host:4320)",
+      "credential_placeholder": "Credential reference",
+      "add": "Add account",
+      "retry": "Retry",
+      "advanced": "Advanced",
+      "copy_login_url_aria": "Copy sign-in link",
+      "open_login_url_aria": "Open sign-in link",
+      "toast_failed": "Could not update the account",
+      "engine_version_aria": "Engine version for {{label}}",
+      "engine_default": "Default",
+      "engine_version_note": "Applies after this account's running tasks finish and its engine restarts."
+    },
+    "session_policy": {
+      "title": "Gestión de sesiones",
+      "runtime_hint": "Valores que hereda cada agente de este runtime. Un agente puede sobrescribir cualquier campo.",
+      "agent_hint": "Los campos vacíos heredan el valor del runtime. Borra un campo para volver a heredarlo.",
+      "capability": {
+        "resume": "Reanudar",
+        "cache_write": "Escritura de caché",
+        "auto_compact": "Autocompactar",
+        "fork": "Bifurcación en caliente"
+      },
+      "capability_wired": "Conectado para este harness",
+      "capability_not_wired": "Se guarda en la política; este harness aún no lo conecta",
+      "field": {
+        "policy": "Política de sesión",
+        "policy_hint": "Cómo reutiliza una ejecución nueva una sesión anterior.",
+        "scope": "Ámbito de sesión",
+        "scope_hint": "Si una sesión pertenece a un issue o a un hilo.",
+        "resume_max_idle_minutes": "Ventana de inactividad para reanudar",
+        "resume_hint": "Cuánto tiempo se puede reanudar una sesión inactiva. 0 nunca reanuda.",
+        "cache_write_policy": "TTL de escritura de caché",
+        "cache_write_hint": "TTL de escritura de caché que pide el harness. Solo Claude.",
+        "fork_when_warm": "Bifurcar en caliente",
+        "fork_hint": "Inicia un hilo nuevo desde una sesión caliente en lugar de fría. Solo se activa por defecto con bifurcación en hilo nuevo.",
+        "fork_max_idle_minutes": "Límite de calidez para bifurcar",
+        "fork_max_idle_hint": "Una sesión más antigua no se bifurca. Vacío sigue el TTL de caché.",
+        "context_ceiling_tokens": "Techo de contexto",
+        "ceiling_hint": "Una sesión por encima de este número de tokens no se reanuda.",
+        "auto_compact_tokens": "Autocompactar en",
+        "auto_compact_hint": "Claude y Codex compactan en este número de tokens. Se limita al techo."
+      },
+      "modes": {
+        "always_new": "Siempre nueva",
+        "resume_within_window": "Reanudar en la ventana",
+        "fork_on_new_thread": "Bifurcar en hilo nuevo",
+        "always_resume": "Reanudar siempre"
+      },
+      "binding": {
+        "issue": "Issue",
+        "thread": "Hilo"
+      },
+      "cache": {
+        "provider_default": "Predeterminado del proveedor",
+        "5m": "5 minutos",
+        "1h": "1 hora",
+        "off": "Desactivado"
+      },
+      "unit": {
+        "minutes": "min",
+        "tokens": "tokens"
+      },
+      "inherit_option": "Heredar ({{value}})",
+      "inherit_short": "Heredar",
+      "use_inherited": "Usar heredado",
+      "overrides_set": "{{count}} valores sobrescritos",
+      "inheriting_all": "Todo se hereda",
+      "reset_agent": "Restablecer a heredado",
+      "reset_runtime": "Borrar valores del runtime",
+      "on": "Sí",
+      "off": "No",
+      "save_failed": "No se pudo actualizar la política de sesión"
+    }
   }
 }

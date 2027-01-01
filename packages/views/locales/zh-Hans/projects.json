@@ -96,13 +96,7 @@
     "no_archived": "没有已归档的项目",
     "search": "搜索项目",
     "group_none": "不分组",
-    "board_column_empty": "暂无项目",
-    "view_cards": "卡片",
-    "empty": "还没有项目",
-    "create_first": "创建第一个项目",
-    "search_placeholder": "搜索项目...",
-    "selected_other": "已选 {{count}} 项",
-    "clear_selection": "清除选择"
+    "board_column_empty": "暂无项目"
   },
   "table": {
     "name": "名称",
@@ -298,16 +292,7 @@
     "section_status": "状态",
     "section_priority": "优先级",
     "section_lead": "负责人",
-    "view": "视图",
-    "result_count_title": "当前结果 / 全部项目",
-    "filter_label": "筛选",
-    "filter_active_count_other": "{{count}} 项筛选",
-    "clear_filters": "清除筛选",
-    "display": "显示",
-    "sort_by": "排序",
-    "direction_asc": "升序",
-    "direction_desc": "降序",
-    "section_columns": "列"
+    "view": "视图"
   },
   "intro": {
     "title": "把一件大事拆成项目来推进",
@@ -361,8 +346,7 @@
     "publish_title": "将项目设为整个工作区可见？",
     "publish_description": "工作区所有成员都将能查看这个项目及其中的任务、评论和附件。",
     "done": "完成",
-    "retry": "重试",
-    "admin_notice": "工作区 owner 和 admin 始终可以访问。"
+    "retry": "重试"
   },
   "archive": {
     "badge": "已归档",

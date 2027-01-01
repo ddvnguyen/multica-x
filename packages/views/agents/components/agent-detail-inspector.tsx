@@ -758,7 +758,7 @@ export function AgentDetailInspector({
                 disabled={pendingType === "agent" && implementers.length > 0}
                 onClick={confirmTypeChange}
               >
-                {t(($) => $.inspector.save)}
+                {tMoct(($) => $.agents.inspector.save)}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -979,7 +979,7 @@ function ImplementsRoleRow({
  * the caller.
  */
 function ImplementerSummary({ agent }: { agent: Agent }) {
-  const { t } = useT("agents");
+  const { t } = useT("moct");
   const paths = useWorkspacePaths();
   const { data, isError } = useRolePreview(agent.id, true);
   return (
@@ -993,7 +993,7 @@ function ImplementerSummary({ agent }: { agent: Agent }) {
       {!isError && data ? (
         <span className="text-muted-foreground">
           {" — "}
-          {t(($) => $.inspector.role_inherited_summary, {
+          {t(($) => $.agents.inspector.role_inherited_summary, {
             chars: data.instructions.length,
             count: data.skills.length,
           })}

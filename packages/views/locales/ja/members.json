@@ -18,7 +18,6 @@
     "relation": "関係",
     "breadcrumb_fallback": "メンバー",
     "not_found_title": "メンバーが見つかりません",
-    "not_found_description": "このメンバーはワークスペースから退出した可能性があります。",
-    "workspace_fallback": "ワークスペース"
+    "not_found_description": "このメンバーはワークスペースから退出した可能性があります。"
   }
 }

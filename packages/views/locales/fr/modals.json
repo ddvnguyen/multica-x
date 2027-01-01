@@ -44,20 +44,11 @@
     "toast_uploading": "Veuillez attendre la fin des envois…",
     "toast_too_long": "Le message est trop long",
     "toast_sent": "Merci pour votre retour !",
-    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "Échec de l'envoi du retour",
     "send": "Envoyer le retour",
     "sending": "Envoi…",
     "github_hint_prefix": "Vous pouvez aussi envoyer vos commentaires sur ",
-    "github_hint_link": "GitHub",
-    "report_type": "Type",
-    "report_type_aria": "Report type",
-    "report_severity": "Severity",
-    "report_severity_aria": "Severity (optional)",
-    "report_include_screenshot": "Include screenshot",
-    "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
-    "report_include_logs": "Include recent errors and API calls",
-    "report_screenshot_attached": "Screenshot attached"
+    "github_hint_link": "GitHub"
   },
   "issue_picker": {
     "search_placeholder": "Rechercher des tâches...",
@@ -208,7 +199,17 @@
     "lead_agent_offline_hint": "{{name}} est hors ligne et ne lancera pas la discussion. Vous pouvez laisser un message."
   },
   "create_issue": {
-    "property_required": "Obligatoire",
+    "sr_dialog": "Nouvelle tâche",
+    "dialog_breadcrumb": "Nouvelle tâche",
+    "title_placeholder_auto": "Titre (généré automatiquement si vide)",
+    "title_placeholder_auto_fallback": "Titre (repris de la description si vide)",
+    "source_context_description_placeholder": "Décrivez quoi faire avec ce contexte...",
+    "content_required": "Saisissez un titre ou une description pour créer",
+    "assign_to": "Assigner à",
+    "frequent_assignees_aria": "Assignés fréquemment",
+    "all_assignees_tooltip": "Tous les membres, agents et squads",
+    "clear_assignee_aria": "Retirer le responsable",
+    "pick_assignee": "Assigner à...",
     "sr_manual": "Nouvelle tâche",
     "sr_agent": "Créer une tâche avec un agent",
     "manual_breadcrumb": "Créer manuellement",
@@ -289,25 +290,10 @@
       "error_unknown": "Échec de l'envoi. Réessayez.",
       "sub_issue_of": "Sous-tâche de {{identifier}}"
     },
-    "tier": {
-      "tier_auto_trigger": "Tier auto",
-      "tier_auto": "Auto (le résolveur choisit)"
-    },
     "submit_parked": "Créer en attente",
     "toast_created_parked": "Tâche créée (en pause dans {{status}})",
     "toast_move_todo_and_start": "Passer à Faire et démarrer",
-    "toast_created_suppressed": "Tâche créée (non démarrée)",
-    "sr_dialog": "Nouvelle tâche",
-    "dialog_breadcrumb": "Nouvelle tâche",
-    "title_placeholder_auto": "Titre (généré automatiquement si vide)",
-    "title_placeholder_auto_fallback": "Titre (repris de la description si vide)",
-    "source_context_description_placeholder": "Décrivez quoi faire avec ce contexte...",
-    "content_required": "Saisissez un titre ou une description pour créer",
-    "assign_to": "Assigner à",
-    "frequent_assignees_aria": "Assignés fréquemment",
-    "all_assignees_tooltip": "Tous les membres, agents et squads",
-    "clear_assignee_aria": "Retirer le responsable",
-    "pick_assignee": "Assigner à..."
+    "toast_created_suppressed": "Tâche créée (non démarrée)"
   },
   "mark_duplicate": {
     "title": "Marquer comme doublon",

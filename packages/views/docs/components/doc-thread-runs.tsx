@@ -55,7 +55,7 @@ export function DocThreadRun({ docId, run }: { docId: string; run: DocTaskRun })
   const outcome = { status: run.status, error: run.error, failure_reason: run.failureReason, cancelled_by: run.cancelledBy };
   const label = run.status === "deferred"
     ? tDocs(($) => $.comments.run_waiting_retry)
-    : active ? status : (runOutcomeLabel(outcome, tAgents) ?? status);
+    : active ? status : (runOutcomeLabel(outcome, tAgents, tMoct) ?? status);
   const error = !active && run.error?.trim() ? redactSecrets(run.error.trim()) : "";
   const stopping = cancel.isPending || cancel.isSuccess;
   return (

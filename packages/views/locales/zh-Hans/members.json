@@ -18,7 +18,6 @@
     "relation": "关系",
     "breadcrumb_fallback": "成员",
     "not_found_title": "未找到该成员",
-    "not_found_description": "该成员可能已经离开工作区。",
-    "workspace_fallback": "工作区"
+    "not_found_description": "该成员可能已经离开工作区。"
   }
 }

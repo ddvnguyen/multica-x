@@ -37,6 +37,18 @@ vi.mock("../i18n", () => ({
   useT: () => ({
     t: (selector: (resources: any) => string) =>
       selector({
+        modals: {
+          feedback: {
+            toast_open_issue: "Open issue",
+            report_type: "Type",
+            report_type_aria: "Report type",
+            report_severity: "Severity",
+            report_severity_aria: "Severity (optional)",
+            report_include_screenshot: "Include screenshot",
+            report_include_screenshot_hint: "Captures this dialog.",
+            report_include_logs: "Include recent errors and API calls",
+          },
+        },
         feedback: {
           title: "Feedback",
           github_hint_prefix: "Prefer GitHub? ",

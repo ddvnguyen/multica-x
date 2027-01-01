@@ -15,10 +15,7 @@
     "apps": "应用",
     "settings": "设置",
     "views": "视图",
-    "reports": "反馈报告",
-    "docs": "知识库",
-    "decisions": "决策",
-    "threads": "Threads"
+    "docs": "知识库"
   },
   "tab": {
     "issue": "任务",
@@ -162,18 +159,7 @@
     "new_issue": "新建任务",
     "pinned_label": "固定",
     "show_more_pins": "再显示 {{count}} 项...",
-    "show_fewer_pins": "收起",
-    "invitation_workspace_fallback": "工作区",
-    "invitation_join": "加入",
-    "invitation_decline": "拒绝",
-    "new_issue_shortcut": "C",
-    "work_group": "工作",
-    "ai_team_group": "AI 团队",
-    "unread_overflow": "99+",
-    "discord_card": {
-      "title": "加入 Discord",
-      "dismiss": "关闭"
-    }
+    "show_fewer_pins": "收起"
   },
   "spaces": {
     "work": "工作",
@@ -187,9 +173,6 @@
     "chat": "聊天",
     "autopilots": "自动化",
     "switch_workspace": "切换工作区",
-    "owner_online": "所有者在线",
-    "owner_offline": "所有者离线",
-    "owner_presence_unknown": "所有者状态未知",
     "pin_workspace": "固定工作区",
     "unpin_workspace": "取消固定工作区",
     "open_in_new_window": "在新窗口打开",
@@ -205,11 +188,7 @@
     "reset_order": "恢复默认顺序",
     "copy_workspace_link": "复制工作区链接",
     "workspace_meta_other": "{{slug}} · {{count}} 位成员",
-    "docs": "知识库",
-    "inbox": "收件箱",
-    "decisions": "决策",
-    "invitation_from": "{{name}} 邀请你加入",
-    "report_issue": "Report an issue"
+    "docs": "知识库"
   },
   "bottom_bar": {
     "label": "状态栏",
@@ -282,12 +261,7 @@
       "guest_badge": "访客",
       "guest_badge_hint": "你可以查看和评论分享给你的项目。",
       "involved": "我参与的",
-      "shared_projects": "分享给你的项目",
-      "inbox_view_snoozed": "查看已延后",
-      "inbox_view_archived": "查看已归档",
-      "my_agents": "我的智能体在做",
-      "all_issues": "全部任务",
-      "unread": "未读"
+      "shared_projects": "分享给你的项目"
     },
     "team": {
       "new_agent": "新建智能体",

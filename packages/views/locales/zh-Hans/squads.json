@@ -13,7 +13,6 @@
     "no_matches": "没有匹配的小队",
     "row_menu": "小队操作",
     "archive_action": "归档",
-    "empty_no_squads": "暂无小队。",
     "create_blank": "新建空白小队",
     "create_blank_desc": "使用当前工作区的智能体从零组建",
     "import_action": "导入小队",
@@ -73,9 +72,7 @@
     "status_unstable": "不稳定",
     "status_archived": "已归档",
     "issue_status_blocked": "已阻塞",
-    "active_issue_more": "还有 {{count}} 个",
-    "section_count_other": "该小队有 {{count}} 名成员",
-    "last_active_label": "最近活动 {{time}}"
+    "active_issue_more": "还有 {{count}} 个"
   },
   "detail": {
     "assign_work": "分配工作",
@@ -176,31 +173,6 @@
       "role_testing": "测试",
       "role_product": "产品"
     }
-  },
-  "toolbar": {
-    "display": "显示",
-    "sort_by": "排序",
-    "direction_asc": "升序",
-    "direction_desc": "降序",
-    "section_columns": "列",
-    "result_count_title": "当前结果 / 全部小队",
-    "filter_label": "筛选",
-    "filter_active_count_other": "{{count}} 项筛选",
-    "clear_filters": "清除筛选"
-  },
-  "inspector": {
-    "details_section": "详情",
-    "archive_button": "归档"
-  },
-  "discard_changes_dialog": {
-    "title": "放弃未保存的修改？",
-    "description": "当前标签页有未保存的修改，切换标签会丢弃这些修改。",
-    "keep_editing": "继续编辑",
-    "discard_button": "放弃"
-  },
-  "detail_tabs": {
-    "members": "成员",
-    "instructions": "指引"
   },
   "export_dialog": {
     "title": "导出 {{name}}",

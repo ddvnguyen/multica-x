@@ -97,14 +97,7 @@
     "scope_archived": "Proyectos archivados",
     "archive": "Archivar",
     "restore": "Restaurar",
-    "no_archived": "No hay proyectos archivados",
-    "view_cards": "Tarjetas",
-    "empty": "No projects yet",
-    "create_first": "Create your first project",
-    "search_placeholder": "Search projects...",
-    "selected_one": "{{count}} selected",
-    "selected_other": "{{count}} selected",
-    "clear_selection": "Clear selection"
+    "no_archived": "No hay proyectos archivados"
   },
   "table": {
     "name": "Nombre",
@@ -301,17 +294,7 @@
     "section_status": "Estado",
     "section_priority": "Prioridad",
     "section_lead": "Responsable",
-    "view": "Vista",
-    "result_count_title": "Matching projects / all projects",
-    "filter_label": "Filter",
-    "filter_active_count_one": "{{count}} filter",
-    "filter_active_count_other": "{{count}} filters",
-    "clear_filters": "Clear filters",
-    "display": "Display",
-    "sort_by": "Sort by",
-    "direction_asc": "Ascending",
-    "direction_desc": "Descending",
-    "section_columns": "Columns"
+    "view": "Vista"
   },
   "intro": {
     "title": "Divide el trabajo grande en proyectos",
@@ -365,8 +348,7 @@
     "publish_title": "¿Hacer visible el proyecto a todo el espacio de trabajo?",
     "publish_description": "Todos los miembros podrán ver este proyecto, sus tareas, comentarios y archivos adjuntos.",
     "done": "Listo",
-    "retry": "Reintentar",
-    "admin_notice": "Los owner y admin del espacio de trabajo siempre tienen acceso."
+    "retry": "Reintentar"
   },
   "archive": {
     "badge": "Archivado",

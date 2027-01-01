@@ -11,13 +11,13 @@ import { useT } from "../../i18n";
  * visible as their own kind rather than inferred from the transcript.
  */
 export function StepTelemetryStrip({ telemetry }: { telemetry: TelemetryEntry[] }) {
-  const { t } = useT("agents");
+  const { t } = useT("moct");
   if (telemetry.length === 0) return null;
-  const unit = t(($) => $.transcript.unit_ms);
+  const unit = t(($) => $.agents.transcript.unit_ms);
   return (
     <div>
       <div className="mb-1 text-caption font-medium">
-        {t(($) => $.transcript.trajectory_step_telemetry_title)}
+        {t(($) => $.agents.transcript.trajectory_step_telemetry_title)}
       </div>
       <ul className="space-y-1 text-caption">
         {telemetry.map((e) => (
@@ -30,7 +30,7 @@ export function StepTelemetryStrip({ telemetry }: { telemetry: TelemetryEntry[] 
             )}
           >
             <span className="min-w-0 truncate">
-              {t(($) => $.transcript.trajectory_step_telemetry_row, {
+              {t(($) => $.agents.transcript.trajectory_step_telemetry_row, {
                 seq: e.seq,
                 kind: e.event_kind,
                 model: e.model || "—",

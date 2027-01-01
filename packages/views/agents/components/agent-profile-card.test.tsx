@@ -5,8 +5,9 @@ import { render, screen, cleanup } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
 import enAgents from "../../locales/en/agents.json";
+import enMoct from "../../locales/en/moct.json";
 
-const TEST_RESOURCES = { en: { common: enCommon, agents: enAgents } };
+const TEST_RESOURCES = { en: { common: enCommon, agents: enAgents, moct: enMoct } };
 
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
@@ -264,7 +265,7 @@ describe("AgentProfileCard — Role tier / runtime / model (M-1284)", () => {
       modelOverride: "gemini-3-pro",
     });
 
-    expect(screen.getByText(enAgents.profile_card.tier_label)).toBeInTheDocument();
+    expect(screen.getByText(enMoct.agents.profile_card.tier_label)).toBeInTheDocument();
     expect(screen.getByText("gemini-neon")).toBeInTheDocument();
     expect(screen.getByText("basalt-box")).toBeInTheDocument();
     expect(screen.getByText("gemini-3-pro")).toBeInTheDocument();
@@ -279,7 +280,7 @@ describe("AgentProfileCard — Role tier / runtime / model (M-1284)", () => {
     renderCard();
 
     expect(seenQueryOptions.roleRouteEnabled).toBe(true);
-    expect(screen.getByText(enAgents.profile_card.tier_label)).toBeInTheDocument();
+    expect(screen.getByText(enMoct.agents.profile_card.tier_label)).toBeInTheDocument();
     expect(screen.getByText("fast")).toBeInTheDocument();
     expect(screen.getByText("dsh-z-runner")).toBeInTheDocument();
     expect(screen.getByText("model-a")).toBeInTheDocument();

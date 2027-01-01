@@ -46,7 +46,7 @@ export function SessionPolicyEditor({
   isAgentLevel?: boolean;
   onSave: Save;
 }) {
-  const { t } = useT("runtimes");
+  const { t } = useT("moct");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const capabilities = sessionCapabilities(provider);
@@ -65,7 +65,7 @@ export function SessionPolicyEditor({
       setError(
         err instanceof Error && err.message
           ? err.message
-          : t(($) => $.session_policy.save_failed),
+          : t(($) => $.runtimes.session_policy.save_failed),
       );
     } finally {
       setSaving(false);
@@ -79,8 +79,8 @@ export function SessionPolicyEditor({
     <div className="space-y-4">
       <p className="text-caption text-muted-foreground">
         {isAgentLevel
-          ? t(($) => $.session_policy.agent_hint)
-          : t(($) => $.session_policy.runtime_hint)}
+          ? t(($) => $.runtimes.session_policy.agent_hint)
+          : t(($) => $.runtimes.session_policy.runtime_hint)}
       </p>
 
       <div className="flex flex-wrap gap-1.5">
@@ -89,8 +89,8 @@ export function SessionPolicyEditor({
             key={capability}
             title={
               capabilities[capability]
-                ? t(($) => $.session_policy.capability_wired)
-                : t(($) => $.session_policy.capability_not_wired)
+                ? t(($) => $.runtimes.session_policy.capability_wired)
+                : t(($) => $.runtimes.session_policy.capability_not_wired)
             }
             className={cn(
               "inline-flex items-center rounded-full border px-2 py-0.5 text-micro",
@@ -99,48 +99,48 @@ export function SessionPolicyEditor({
                 : "border-dashed border-border text-muted-foreground",
             )}
           >
-            {t(($) => $.session_policy.capability[capability])}
+            {t(($) => $.runtimes.session_policy.capability[capability])}
           </span>
         ))}
       </div>
 
       <div className="divide-y divide-border rounded-lg border">
         <SelectRow
-          label={t(($) => $.session_policy.field.policy)}
-          hint={t(($) => $.session_policy.field.policy_hint)}
+          label={t(($) => $.runtimes.session_policy.field.policy)}
+          hint={t(($) => $.runtimes.session_policy.field.policy_hint)}
           value={level?.policy ?? ""}
           inherited={resolveSessionPolicy(setPolicyField(level, "policy", null), inherited).policy}
-          inheritedLabel={t(($) => $.session_policy.modes[resolveSessionPolicy(setPolicyField(level, "policy", null), inherited).policy])}
+          inheritedLabel={t(($) => $.runtimes.session_policy.modes[resolveSessionPolicy(setPolicyField(level, "policy", null), inherited).policy])}
           canEdit={canEdit}
           disabled={saving}
           onClear={() => set("policy", null)}
           onChange={(value) => set("policy", value as SessionPolicy["policy"])}
           options={SESSION_POLICY_MODES.map((mode) => ({
             value: mode,
-            label: t(($) => $.session_policy.modes[mode]),
+            label: t(($) => $.runtimes.session_policy.modes[mode]),
           }))}
         />
         <SelectRow
-          label={t(($) => $.session_policy.field.scope)}
-          hint={t(($) => $.session_policy.field.scope_hint)}
+          label={t(($) => $.runtimes.session_policy.field.scope)}
+          hint={t(($) => $.runtimes.session_policy.field.scope_hint)}
           value={level?.scope ?? ""}
           inherited={resolveSessionPolicy(setPolicyField(level, "scope", null), inherited).scope}
-          inheritedLabel={t(($) => $.session_policy.binding[resolveSessionPolicy(setPolicyField(level, "scope", null), inherited).scope])}
+          inheritedLabel={t(($) => $.runtimes.session_policy.binding[resolveSessionPolicy(setPolicyField(level, "scope", null), inherited).scope])}
           canEdit={canEdit}
           disabled={saving}
           onClear={() => set("scope", null)}
           onChange={(value) => set("scope", value as SessionPolicy["scope"])}
           options={SESSION_BINDINGS.map((binding) => ({
             value: binding,
-            label: t(($) => $.session_policy.binding[binding]),
+            label: t(($) => $.runtimes.session_policy.binding[binding]),
           }))}
         />
         <NumberRow
-          label={t(($) => $.session_policy.field.resume_max_idle_minutes)}
-          hint={t(($) => $.session_policy.field.resume_hint)}
+          label={t(($) => $.runtimes.session_policy.field.resume_max_idle_minutes)}
+          hint={t(($) => $.runtimes.session_policy.field.resume_hint)}
           value={level?.resume_max_idle_minutes ?? null}
           inherited={resolveSessionPolicy(setPolicyField(level, "resume_max_idle_minutes", null), inherited).resume_max_idle_minutes}
-          unit={t(($) => $.session_policy.unit.minutes)}
+          unit={t(($) => $.runtimes.session_policy.unit.minutes)}
           max={SESSION_POLICY_IDLE_MAX}
           canEdit={canEdit}
           disabled={saving}
@@ -148,23 +148,23 @@ export function SessionPolicyEditor({
           onCommit={(value) => set("resume_max_idle_minutes", value)}
         />
         <SelectRow
-          label={t(($) => $.session_policy.field.cache_write_policy)}
-          hint={t(($) => $.session_policy.field.cache_write_hint)}
+          label={t(($) => $.runtimes.session_policy.field.cache_write_policy)}
+          hint={t(($) => $.runtimes.session_policy.field.cache_write_hint)}
           value={level?.cache_write_policy ?? ""}
           inherited={resolveSessionPolicy(setPolicyField(level, "cache_write_policy", null), inherited).cache_write_policy}
-          inheritedLabel={t(($) => $.session_policy.cache[resolveSessionPolicy(setPolicyField(level, "cache_write_policy", null), inherited).cache_write_policy])}
+          inheritedLabel={t(($) => $.runtimes.session_policy.cache[resolveSessionPolicy(setPolicyField(level, "cache_write_policy", null), inherited).cache_write_policy])}
           canEdit={canEdit}
           disabled={saving}
           onClear={() => set("cache_write_policy", null)}
           onChange={(value) => set("cache_write_policy", value as SessionPolicy["cache_write_policy"])}
           options={CACHE_WRITE_POLICIES.map((mode) => ({
             value: mode,
-            label: t(($) => $.session_policy.cache[mode]),
+            label: t(($) => $.runtimes.session_policy.cache[mode]),
           }))}
         />
         <ToggleRow
-          label={t(($) => $.session_policy.field.fork_when_warm)}
-          hint={t(($) => $.session_policy.field.fork_hint)}
+          label={t(($) => $.runtimes.session_policy.field.fork_when_warm)}
+          hint={t(($) => $.runtimes.session_policy.field.fork_hint)}
           value={level?.fork_when_warm ?? null}
           inherited={resolveSessionPolicy(setPolicyField(level, "fork_when_warm", null), inherited).fork_when_warm}
           canEdit={canEdit}
@@ -173,13 +173,13 @@ export function SessionPolicyEditor({
           onCommit={(value) => set("fork_when_warm", value)}
         />
         <NumberRow
-          label={t(($) => $.session_policy.field.fork_max_idle_minutes)}
-          hint={t(($) => $.session_policy.field.fork_max_idle_hint)}
+          label={t(($) => $.runtimes.session_policy.field.fork_max_idle_minutes)}
+          hint={t(($) => $.runtimes.session_policy.field.fork_max_idle_hint)}
           value={level?.fork_max_idle_minutes ?? null}
           inherited={
             resolveSessionPolicy(setPolicyField(level, "fork_max_idle_minutes", null), inherited).fork_max_idle_minutes
           }
-          unit={t(($) => $.session_policy.unit.minutes)}
+          unit={t(($) => $.runtimes.session_policy.unit.minutes)}
           max={SESSION_POLICY_IDLE_MAX}
           canEdit={canEdit}
           disabled={saving}
@@ -187,11 +187,11 @@ export function SessionPolicyEditor({
           onCommit={(value) => set("fork_max_idle_minutes", value)}
         />
         <NumberRow
-          label={t(($) => $.session_policy.field.context_ceiling_tokens)}
-          hint={t(($) => $.session_policy.field.ceiling_hint)}
+          label={t(($) => $.runtimes.session_policy.field.context_ceiling_tokens)}
+          hint={t(($) => $.runtimes.session_policy.field.ceiling_hint)}
           value={level?.context_ceiling_tokens ?? null}
           inherited={resolveSessionPolicy(setPolicyField(level, "context_ceiling_tokens", null), inherited).context_ceiling_tokens}
-          unit={t(($) => $.session_policy.unit.tokens)}
+          unit={t(($) => $.runtimes.session_policy.unit.tokens)}
           max={SESSION_POLICY_TOKENS_MAX}
           min={1}
           canEdit={canEdit}
@@ -200,11 +200,11 @@ export function SessionPolicyEditor({
           onCommit={(value) => set("context_ceiling_tokens", value)}
         />
         <NumberRow
-          label={t(($) => $.session_policy.field.auto_compact_tokens)}
-          hint={t(($) => $.session_policy.field.auto_compact_hint)}
+          label={t(($) => $.runtimes.session_policy.field.auto_compact_tokens)}
+          hint={t(($) => $.runtimes.session_policy.field.auto_compact_hint)}
           value={level?.auto_compact_tokens ?? null}
           inherited={resolveSessionPolicy(setPolicyField(level, "auto_compact_tokens", null), inherited).auto_compact_tokens}
-          unit={t(($) => $.session_policy.unit.tokens)}
+          unit={t(($) => $.runtimes.session_policy.unit.tokens)}
           max={SESSION_POLICY_TOKENS_MAX}
           min={1}
           canEdit={canEdit}
@@ -220,8 +220,8 @@ export function SessionPolicyEditor({
         <div className="flex items-center justify-between gap-3">
           <p className="text-caption text-muted-foreground">
             {overrideCount > 0
-              ? t(($) => $.session_policy.overrides_set, { count: overrideCount })
-              : t(($) => $.session_policy.inheriting_all)}
+              ? t(($) => $.runtimes.session_policy.overrides_set, { count: overrideCount })
+              : t(($) => $.runtimes.session_policy.inheriting_all)}
           </p>
           {(isAgentLevel ? overrideCount > 0 : true) && (
             <Button
@@ -232,8 +232,8 @@ export function SessionPolicyEditor({
               onClick={() => commit(null)}
             >
               {isAgentLevel
-                ? t(($) => $.session_policy.reset_agent)
-                : t(($) => $.session_policy.reset_runtime)}
+                ? t(($) => $.runtimes.session_policy.reset_agent)
+                : t(($) => $.runtimes.session_policy.reset_runtime)}
             </Button>
           )}
         </div>
@@ -259,7 +259,7 @@ function FieldShell({
   onClear: () => void;
   children: React.ReactNode;
 }) {
-  const { t } = useT("runtimes");
+  const { t } = useT("moct");
   return (
     <div className="flex flex-col gap-1.5 px-3 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
       <div className="min-w-0 sm:w-1/2">
@@ -277,7 +277,7 @@ function FieldShell({
             disabled={disabled}
             onClick={onClear}
           >
-            {t(($) => $.session_policy.use_inherited)}
+            {t(($) => $.runtimes.session_policy.use_inherited)}
           </Button>
         )}
       </div>
@@ -308,7 +308,7 @@ function SelectRow({
   onChange: (value: string) => void;
   onClear: () => void;
 }) {
-  const { t } = useT("runtimes");
+  const { t } = useT("moct");
   return (
     <FieldShell
       label={label}
@@ -331,7 +331,7 @@ function SelectRow({
           }}
         >
           <option value="">
-            {t(($) => $.session_policy.inherit_option, { value: inheritedLabel || inherited })}
+            {t(($) => $.runtimes.session_policy.inherit_option, { value: inheritedLabel || inherited })}
           </option>
           {options.map((option) => (
             <option key={option.value} value={option.value}>
@@ -450,7 +450,7 @@ function ToggleRow({
   onCommit: (value: boolean) => void;
   onClear: () => void;
 }) {
-  const { t } = useT("runtimes");
+  const { t } = useT("moct");
   return (
     <FieldShell
       label={label}
@@ -469,18 +469,18 @@ function ToggleRow({
             onCheckedChange={(v) => onCommit(v === true)}
           />
           <span>
-            {value === null ? t(($) => $.session_policy.inherit_short) : null}
+            {value === null ? t(($) => $.runtimes.session_policy.inherit_short) : null}
             {value === null ? " · " : null}
             {value ?? inherited
-              ? t(($) => $.session_policy.on)
-              : t(($) => $.session_policy.off)}
+              ? t(($) => $.runtimes.session_policy.on)
+              : t(($) => $.runtimes.session_policy.off)}
           </span>
         </label>
       ) : (
         <span className="text-caption">
           {(value ?? inherited)
-            ? t(($) => $.session_policy.on)
-            : t(($) => $.session_policy.off)}
+            ? t(($) => $.runtimes.session_policy.on)
+            : t(($) => $.runtimes.session_policy.off)}
         </span>
       )}
     </FieldShell>

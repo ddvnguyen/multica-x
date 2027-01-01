@@ -15,14 +15,6 @@
     },
     "no_matches": "没有匹配的自动化",
     "retry": "重试",
-    "last_run_empty": "--",
-    "title": "自动化",
-    "start_blank": "从空白开始",
-    "empty": {
-      "title": "还没有自动化",
-      "hint": "为你的智能体安排周期性工作。从模板选一个，或从空白开始。"
-    },
-    "scope_all": "全部",
     "next_run_after": "{{date}}后"
   },
   "status": {
@@ -124,10 +116,7 @@
       "confirm": "删除",
       "deleting": "删除中..."
     },
-    "paused_project_archived": "由于所属项目已归档，自动化已暂停。恢复项目后请重新启用。",
-    "run_blocked_issue_limit_reached": "未触发——工作区任务总数已达到上限",
-    "section_properties": "属性",
-    "section_danger": "危险操作"
+    "paused_project_archived": "由于所属项目已归档，自动化已暂停。恢复项目后请重新启用。"
   },
   "access": {
     "title": "管理访问",
@@ -404,11 +393,7 @@
         "description": "静默运行，不创建任务"
       }
     },
-    "event_filter_condition_all": "且正文满足全部条件",
-    "section_agent": "智能体",
-    "subscribers_empty": "暂无订阅者——添加成员后，每次触发都会通知到他",
-    "subscribers_no_results": "没有匹配的成员",
-    "event_filter_add": "添加"
+    "event_filter_condition_all": "且正文满足全部条件"
   },
   "schedule_editor": {
     "time_label": "时间",
@@ -513,16 +498,7 @@
     "section_assignee": "执行者",
     "section_mode": "模式",
     "section_trigger": "触发器",
-    "section_creator": "创建者",
-    "result_count_title": "当前结果 / 全部自动化",
-    "filter_label": "筛选",
-    "filter_active_count_other": "{{count}} 项筛选",
-    "clear_filters": "清除筛选",
-    "display": "显示",
-    "sort_by": "排序",
-    "direction_asc": "升序",
-    "direction_desc": "降序",
-    "section_columns": "列"
+    "section_creator": "创建者"
   },
   "actions": {
     "row_menu": "自动化操作",
@@ -538,9 +514,7 @@
       "deleting": "删除中...",
       "title_multiple": "删除 {{count}} 个自动化？",
       "description_single": "将永久删除\"{{name}}\"及其运行历史。"
-    },
-    "selected_other": "已选 {{count}} 项",
-    "clear_selection": "清除选择"
+    }
   },
   "wakeups": {
     "title": "任务唤醒",
@@ -639,17 +613,7 @@
       "edit_instruction": "编辑默认指令",
       "view_instruction": "查看默认指令"
     },
-    "banner_single": "1 条唤醒已自动暂停：{{issue}}\"{{condition}}\"——{{reason}}",
-    "batch_result": "已关闭 {{succeeded}} 项，失败 {{failed}} 项。",
-    "scope": "范围",
-    "search": "搜索任务或智能体",
-    "empty": "暂无唤醒规则",
-    "selected": "已选择 {{count}} 项",
-    "clear": "清除选择",
-    "results": "第 {{page}} 页 · 共 {{count}} 项",
-    "previous": "上一页",
-    "next_page": "下一页",
-    "clear_filters": "清除筛选"
+    "banner_single": "1 条唤醒已自动暂停：{{issue}}\"{{condition}}\"——{{reason}}"
   },
   "intro": {
     "label": "自动化",

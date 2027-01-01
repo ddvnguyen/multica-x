@@ -44,20 +44,11 @@
     "toast_uploading": "アップロードが完了するまでお待ちください…",
     "toast_too_long": "メッセージが長すぎます",
     "toast_sent": "フィードバックをありがとうございます！",
-    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "フィードバックを送信できませんでした",
     "send": "フィードバックを送信",
     "sending": "送信中…",
     "github_hint_prefix": "こちらでもフィードバックを送れます：",
-    "github_hint_link": "GitHub",
-    "report_type": "Type",
-    "report_type_aria": "Report type",
-    "report_severity": "Severity",
-    "report_severity_aria": "Severity (optional)",
-    "report_include_screenshot": "Include screenshot",
-    "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
-    "report_include_logs": "Include recent errors and API calls",
-    "report_screenshot_attached": "Screenshot attached"
+    "github_hint_link": "GitHub"
   },
   "issue_picker": {
     "search_placeholder": "タスクを検索...",
@@ -207,7 +198,17 @@
     "lead_agent_offline_hint": "{{name}} はオフラインのため、先に話しかけません。メッセージを残せます。"
   },
   "create_issue": {
-    "property_required": "必須",
+    "sr_dialog": "新規タスク",
+    "dialog_breadcrumb": "新規タスク",
+    "title_placeholder_auto": "タイトル（空欄の場合は自動要約）",
+    "title_placeholder_auto_fallback": "タイトル（空欄の場合は本文の先頭から作成）",
+    "source_context_description_placeholder": "このコンテキストで対応する内容を入力...",
+    "content_required": "作成するにはタイトルまたは説明を入力してください",
+    "assign_to": "担当者",
+    "frequent_assignees_aria": "よく割り当てる担当者",
+    "all_assignees_tooltip": "すべてのメンバー、エージェント、スクワッド",
+    "clear_assignee_aria": "担当者を解除",
+    "pick_assignee": "担当者を選択...",
     "sr_manual": "新規タスク",
     "sr_agent": "エージェントでタスクを作成",
     "manual_breadcrumb": "手動で作成",
@@ -288,25 +289,10 @@
       "error_unknown": "送信できませんでした。再試行してください。",
       "sub_issue_of": "{{identifier}} のサブタスク"
     },
-    "tier": {
-      "tier_auto_trigger": "自動tier",
-      "tier_auto": "自動（リゾルバーが選択）"
-    },
     "submit_parked": "保留で作成",
     "toast_created_parked": "タスクを作成しました（{{status}}で保留中）",
     "toast_move_todo_and_start": "Todoに移動して開始",
-    "toast_created_suppressed": "タスクを作成しました（未開始）",
-    "sr_dialog": "新規タスク",
-    "dialog_breadcrumb": "新規タスク",
-    "title_placeholder_auto": "タイトル（空欄の場合は自動要約）",
-    "title_placeholder_auto_fallback": "タイトル（空欄の場合は本文の先頭から作成）",
-    "source_context_description_placeholder": "このコンテキストで対応する内容を入力...",
-    "content_required": "作成するにはタイトルまたは説明を入力してください",
-    "assign_to": "担当者",
-    "frequent_assignees_aria": "よく割り当てる担当者",
-    "all_assignees_tooltip": "すべてのメンバー、エージェント、スクワッド",
-    "clear_assignee_aria": "担当者を解除",
-    "pick_assignee": "担当者を選択..."
+    "toast_created_suppressed": "タスクを作成しました（未開始）"
   },
   "mark_duplicate": {
     "title": "重複としてマーク",

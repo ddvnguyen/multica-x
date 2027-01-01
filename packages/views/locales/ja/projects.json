@@ -96,13 +96,7 @@
     "no_archived": "アーカイブ済みのプロジェクトはありません",
     "search": "プロジェクトを検索",
     "group_none": "グループ化なし",
-    "board_column_empty": "プロジェクトなし",
-    "view_cards": "カード",
-    "empty": "プロジェクトはまだありません",
-    "create_first": "最初のプロジェクトを作成",
-    "search_placeholder": "プロジェクトを検索...",
-    "selected_other": "{{count}} 件選択中",
-    "clear_selection": "選択を解除"
+    "board_column_empty": "プロジェクトなし"
   },
   "table": {
     "name": "名前",
@@ -298,16 +292,7 @@
     "section_status": "ステータス",
     "section_priority": "優先度",
     "section_lead": "リード",
-    "view": "ビュー",
-    "result_count_title": "該当プロジェクト / すべてのプロジェクト",
-    "filter_label": "フィルター",
-    "filter_active_count_other": "{{count}} 件のフィルター",
-    "clear_filters": "フィルターをクリア",
-    "display": "表示",
-    "sort_by": "並び替え",
-    "direction_asc": "昇順",
-    "direction_desc": "降順",
-    "section_columns": "列"
+    "view": "ビュー"
   },
   "intro": {
     "title": "大きな仕事はプロジェクトに分けて進める",
@@ -361,8 +346,7 @@
     "publish_title": "ワークスペース全体に公開しますか？",
     "publish_description": "すべてのワークスペースメンバーがこのプロジェクトとタスク、コメント、添付ファイルを閲覧できるようになります。",
     "done": "完了",
-    "retry": "再試行",
-    "admin_notice": "ワークスペースの owner と admin は常にアクセスできます。"
+    "retry": "再試行"
   },
   "archive": {
     "badge": "アーカイブ済み",

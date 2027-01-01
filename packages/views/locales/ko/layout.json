@@ -15,10 +15,7 @@
     "apps": "앱",
     "settings": "설정",
     "views": "뷰",
-    "reports": "리포트",
-    "docs": "문서",
-    "decisions": "결정",
-    "threads": "Threads"
+    "docs": "문서"
   },
   "tab": {
     "issue": "태스크",
@@ -162,18 +159,7 @@
     "new_issue": "새 태스크",
     "pinned_label": "고정됨",
     "show_more_pins": "{{count}}개 더 보기…",
-    "show_fewer_pins": "접기",
-    "invitation_workspace_fallback": "워크스페이스",
-    "invitation_join": "참가",
-    "invitation_decline": "거절",
-    "new_issue_shortcut": "C",
-    "work_group": "업무",
-    "ai_team_group": "AI 팀",
-    "unread_overflow": "99+",
-    "discord_card": {
-      "title": "Discord 참여하기",
-      "dismiss": "닫기"
-    }
+    "show_fewer_pins": "접기"
   },
   "spaces": {
     "work": "작업",
@@ -187,9 +173,6 @@
     "chat": "채팅",
     "autopilots": "자동화",
     "switch_workspace": "워크스페이스 전환",
-    "owner_online": "소유자 온라인",
-    "owner_offline": "소유자 오프라인",
-    "owner_presence_unknown": "소유자 상태 알 수 없음",
     "pin_workspace": "작업 공간 고정",
     "unpin_workspace": "고정 해제",
     "open_in_new_window": "새 창에서 열기",
@@ -205,11 +188,7 @@
     "reset_order": "기본 순서로 재설정",
     "copy_workspace_link": "작업 공간 링크 복사",
     "workspace_meta_other": "{{slug}} · 멤버 {{count}}명",
-    "docs": "문서",
-    "inbox": "인박스",
-    "decisions": "결정",
-    "invitation_from": "{{name}} 님이 초대했습니다",
-    "report_issue": "Report an issue"
+    "docs": "문서"
   },
   "bottom_bar": {
     "label": "상태 표시줄",
@@ -282,12 +261,7 @@
       "guest_badge": "게스트",
       "guest_badge_hint": "공유된 프로젝트를 보고 댓글을 남길 수 있습니다.",
       "involved": "참여 중",
-      "shared_projects": "공유된 프로젝트",
-      "inbox_view_snoozed": "미뤄둔 항목 보기",
-      "inbox_view_archived": "보관된 알림 보기",
-      "my_agents": "내 에이전트의 작업",
-      "all_issues": "전체 태스크",
-      "unread": "읽지 않음"
+      "shared_projects": "공유된 프로젝트"
     },
     "team": {
       "new_agent": "새 에이전트",
