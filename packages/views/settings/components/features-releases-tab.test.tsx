@@ -1,24 +1,50 @@
 import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { I18nProvider } from "@multica/core/i18n/react";
+import enMoct from "../../locales/en/moct.json";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const requestMock = vi.fn();
+const setFeatureFlagMock = vi.fn();
 
-vi.mock("@multica/core/api", () => ({
-  api: { request: (...args: unknown[]) => requestMock(...args) },
-  clientErrorMessage: (err: unknown) => (err instanceof Error ? err.message : undefined),
+vi.mock("@multica/core/api", async () => {
+  const actual = await vi.importActual<typeof import("@multica/core/api/schema")>(
+    "@multica/core/api/schema",
+  );
+  return {
+    api: { request: (...args: unknown[]) => requestMock(...args) },
+    parseWithFallback: actual.parseWithFallback,
+    clientErrorMessage: (err: unknown) => (err instanceof Error ? err.message : undefined),
+  };
+});
+
+vi.mock("@multica/core/config", () => ({
+  configStore: {
+    getState: () => ({
+      setFeatureFlag: (...args: unknown[]) => setFeatureFlagMock(...args),
+    }),
+  },
 }));
 
 vi.mock("@multica/core/paths", () => ({
+  issueRouteRef: ({ id, identifier }: { id: string; identifier: string | null }) =>
+    identifier ?? id,
   useCurrentWorkspace: () => ({ id: "ws-1", name: "MMX", slug: "mmx" }),
   useWorkspacePaths: () => ({
-    issueDetail: (id: string) => `/mmx/issues/${id}`,
+    issueDetail: (ref: string) => `/mmx/issues/${ref}`,
   }),
 }));
 
 vi.mock("../../navigation", () => ({
-  AppLink: ({ href, children, ...rest }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) => (
-    <a href={href} {...rest}>{children}</a>
+  AppLink: ({
+    href,
+    children,
+    ...rest
+  }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
   ),
 }));
 
@@ -27,6 +53,17 @@ vi.mock("sonner", () => ({
 }));
 
 import { FeaturesReleasesTab } from "./features-releases-tab";
+
+function renderWithQuery(ui: React.ReactElement) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <I18nProvider locale="en" resources={{ en: { moct: enMoct } }}>
+      <QueryClientProvider client={client}>{ui}</QueryClientProvider>
+    </I18nProvider>,
+  );
+}
 
 const baseFlags = {
   can_edit: true,
@@ -90,9 +127,10 @@ const baseQueue = {
 describe("FeaturesReleasesTab", () => {
   beforeEach(() => {
     requestMock.mockReset();
+    setFeatureFlagMock.mockReset();
   });
 
-  it("renders release status, flags, and release queue and toggles a flag", async () => {
+  it("renders release status, flags, and queue, toggles a flag, and refreshes configStore", async () => {
     requestMock.mockImplementation((url: string, opts?: { method?: string; body?: string }) => {
       if (url.endsWith("/mmx/feature-flags") && !opts?.method) return Promise.resolve(baseFlags);
       if (url.endsWith("/mmx/releases/status")) return Promise.resolve(baseStatus);
@@ -108,7 +146,7 @@ describe("FeaturesReleasesTab", () => {
       return Promise.reject(new Error(`unexpected request: ${url}`));
     });
 
-    render(<FeaturesReleasesTab />);
+    renderWithQuery(<FeaturesReleasesTab />);
 
     await waitFor(() => {
       expect(screen.getByText("Features & Releases")).toBeTruthy();
@@ -118,12 +156,13 @@ describe("FeaturesReleasesTab", () => {
     expect(screen.getByText("v0.17.4-prod12345")).toBeTruthy();
     expect(screen.getByText("Env Kill-Switch")).toBeTruthy();
     expect(screen.getByText("M-1312")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /open/i }).getAttribute("href")).toBe(
+      "/mmx/issues/M-1312",
+    );
 
-    // Env kill-switched flag switch is disabled.
     const killedSwitch = screen.getByRole("switch", { name: "Toggle Run Scoring & Telemetry" });
     expect(killedSwitch.getAttribute("aria-disabled")).toBe("true");
 
-    // Owner toggles Threads OFF in 1 click.
     const threadsSwitch = screen.getByRole("switch", { name: "Toggle Threads" });
     fireEvent.click(threadsSwitch);
 
@@ -135,24 +174,38 @@ describe("FeaturesReleasesTab", () => {
     });
 
     await waitFor(() => {
+      expect(setFeatureFlagMock).toHaveBeenCalledWith("mmx_threads", false);
       expect(screen.getByText("DB Override")).toBeTruthy();
     });
   });
 
   it("disables all toggles when caller is read-only", async () => {
     requestMock.mockImplementation((url: string) => {
-      if (url.endsWith("/mmx/feature-flags")) return Promise.resolve({ ...baseFlags, can_edit: false });
+      if (url.endsWith("/mmx/feature-flags"))
+        return Promise.resolve({ ...baseFlags, can_edit: false });
       if (url.endsWith("/mmx/releases/status")) return Promise.resolve(baseStatus);
       if (url.endsWith("/mmx/releases/queue")) return Promise.resolve({ items: [] });
       return Promise.reject(new Error(`unexpected request: ${url}`));
     });
 
-    render(<FeaturesReleasesTab />);
+    renderWithQuery(<FeaturesReleasesTab />);
 
     await waitFor(() => {
-      expect(screen.getByText(/only a workspace owner can toggle flags/i)).toBeTruthy();
+      expect(screen.getByText(/only the owner of the configured admin workspace/i)).toBeTruthy();
     });
     const threadsSwitch = screen.getByRole("switch", { name: "Toggle Threads" });
     expect(threadsSwitch.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("falls back safely when API returns malformed payloads", async () => {
+    requestMock.mockImplementation(() => Promise.resolve({ unexpected: true }));
+
+    renderWithQuery(<FeaturesReleasesTab />);
+
+    await waitFor(() => {
+      expect(screen.getByText("No feature flags returned by server.")).toBeTruthy();
+    });
+    expect(screen.getByText("unstamped")).toBeTruthy();
+    expect(screen.getByText(/no in_review issues currently carry/i)).toBeTruthy();
   });
 });

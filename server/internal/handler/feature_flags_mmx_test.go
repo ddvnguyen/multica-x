@@ -16,23 +16,33 @@ import (
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
+const (
+	testAdminWorkspaceID = "00000000-0000-0000-0000-000000000099"
+	testOtherWorkspaceID = "00000000-0000-0000-0000-000000000088"
+)
+
 func newTestMMXFlagHandler() *Handler {
 	svc, _ := featureflags.WrapServiceWithMmxOverrides(featureflag.NewService(featureflag.NewStaticProvider()))
 	return &Handler{FeatureFlags: svc}
 }
 
-func reqWithMemberRole(method, target string, body []byte, role, actorSource string) *http.Request {
+func reqWithWorkspaceAndRole(method, target string, body []byte, workspaceID, role, actorSource string) *http.Request {
 	req := httptest.NewRequest(method, target, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if actorSource != "" {
 		req.Header.Set("X-Actor-Source", actorSource)
 	}
-	ctx := middleware.SetMemberContext(req.Context(), "00000000-0000-0000-0000-000000000099", db.Member{Role: role})
+	ctx := middleware.SetMemberContext(req.Context(), workspaceID, db.Member{Role: role})
 	req.Header.Set("X-User-ID", "00000000-0000-0000-0000-000000000001")
 	return req.WithContext(ctx)
 }
 
+func reqWithMemberRole(method, target string, body []byte, role, actorSource string) *http.Request {
+	return reqWithWorkspaceAndRole(method, target, body, testAdminWorkspaceID, role, actorSource)
+}
+
 func TestMMXFeatureFlagsOwnerCanToggleAndUpdatesPublicConfig(t *testing.T) {
+	t.Setenv("MMX_FLAG_ADMIN_WORKSPACE_ID", testAdminWorkspaceID)
 	h := newTestMMXFlagHandler()
 	r := chi.NewRouter()
 	h.RegisterMMXFeatureFlagRoutes(r)
@@ -95,6 +105,7 @@ func TestMMXFeatureFlagsOwnerCanToggleAndUpdatesPublicConfig(t *testing.T) {
 }
 
 func TestMMXFeatureFlagsForbiddenForNonOwnerAndAgentTokens(t *testing.T) {
+	t.Setenv("MMX_FLAG_ADMIN_WORKSPACE_ID", testAdminWorkspaceID)
 	h := newTestMMXFlagHandler()
 	r := chi.NewRouter()
 	h.RegisterMMXFeatureFlagRoutes(r)
@@ -121,7 +132,42 @@ func TestMMXFeatureFlagsForbiddenForNonOwnerAndAgentTokens(t *testing.T) {
 	}
 }
 
+func TestMMXFeatureFlagsAdminWorkspaceGateFailClosed(t *testing.T) {
+	h := newTestMMXFlagHandler()
+	r := chi.NewRouter()
+	h.RegisterMMXFeatureFlagRoutes(r)
+
+	// Unset MMX_FLAG_ADMIN_WORKSPACE_ID fails closed even for an owner.
+	t.Setenv("MMX_FLAG_ADMIN_WORKSPACE_ID", "")
+	for _, tc := range []struct{ method, path string; body []byte }{
+		{http.MethodPut, "/mmx/feature-flags/mmx_threads", []byte(`{"enabled":false}`)},
+		{http.MethodGet, "/mmx/releases/status", nil},
+		{http.MethodGet, "/mmx/releases/queue", nil},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, reqWithWorkspaceAndRole(tc.method, tc.path, tc.body, testAdminWorkspaceID, "owner", ""))
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("unset admin ws %s %s: expected 403, got %d", tc.method, tc.path, w.Code)
+		}
+	}
+
+	// Owner of a different workspace gets 403 on mutate, release status, and release queue.
+	t.Setenv("MMX_FLAG_ADMIN_WORKSPACE_ID", testAdminWorkspaceID)
+	for _, tc := range []struct{ method, path string; body []byte }{
+		{http.MethodPut, "/mmx/feature-flags/mmx_threads", []byte(`{"enabled":false}`)},
+		{http.MethodGet, "/mmx/releases/status", nil},
+		{http.MethodGet, "/mmx/releases/queue", nil},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, reqWithWorkspaceAndRole(tc.method, tc.path, tc.body, testOtherWorkspaceID, "owner", ""))
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("other ws %s %s: expected 403, got %d", tc.method, tc.path, w.Code)
+		}
+	}
+}
+
 func TestMMXFeatureFlagsUnknownKeyReturns404(t *testing.T) {
+	t.Setenv("MMX_FLAG_ADMIN_WORKSPACE_ID", testAdminWorkspaceID)
 	h := newTestMMXFlagHandler()
 	r := chi.NewRouter()
 	h.RegisterMMXFeatureFlagRoutes(r)
@@ -141,6 +187,7 @@ func TestMMXReleaseStatusAndHealthProbe(t *testing.T) {
 	defer probe.Close()
 
 	SetMMXBuildInfo("v0.17.4-local", "deadbeef")
+	t.Setenv("MMX_FLAG_ADMIN_WORKSPACE_ID", testAdminWorkspaceID)
 	t.Setenv("MMX_ENV_LABEL", "dsh-z")
 	t.Setenv("MMX_LANE_HEALTH_URL", probe.URL)
 	t.Setenv("MMX_PROD_HEALTH_URL", "")

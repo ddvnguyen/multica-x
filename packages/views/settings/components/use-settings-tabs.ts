@@ -214,7 +214,7 @@ export function useVisibleSettingsTabs({
                 adminOnly: true,
                 wide: true,
               }),
-              entry("features-releases", "Features & Releases", SlidersHorizontal, {
+              entry("features-releases", tMoct(($) => $.settings.page.tabs.features_releases), SlidersHorizontal, {
                 wide: true,
                 adminOnly: true,
               }),

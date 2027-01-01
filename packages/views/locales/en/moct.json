@@ -1102,7 +1102,56 @@
     "page": {
       "tabs": {
         "wakeups": "Wakeups",
-        "tiers": "Tiers"
+        "tiers": "Tiers",
+        "features_releases": "Features & Releases"
+      }
+    },
+    "features_releases": {
+      "title": "Features & Releases",
+      "subtitle": "Instant kill-switches for {{code}} feature flags and live lane vs. production release visibility.",
+      "refresh": "Refresh",
+      "loading": "Loading features and releases…",
+      "load_error": "Failed to load features and releases.",
+      "update_error": "Failed to update feature flag.",
+      "toast_reset": "Reset {{key}} to default",
+      "toast_toggled_on": "{{name}} turned ON",
+      "toast_toggled_off": "{{name}} turned OFF",
+      "status": {
+        "heading": "Release Status",
+        "this_server": "This Server ({{env}})",
+        "current_env_fallback": "current",
+        "live": "Live",
+        "unstamped": "unstamped",
+        "sha": "sha {{sha}}",
+        "up_since": "• up {{when}}",
+        "not_configured": "Not configured",
+        "online": "Online",
+        "unreachable": "Unreachable",
+        "ok": "ok",
+        "health_failed": "Health check failed",
+        "configure_hint": "Set lane/prod health URL in server env to monitor live builds."
+      },
+      "flags": {
+        "heading": "MMX Feature Flags ({{count}})",
+        "read_only": "Read-only — only the owner of the configured admin workspace can toggle flags.",
+        "source_env_kill": "Env Kill-Switch",
+        "source_db_override": "DB Override",
+        "source_default_on": "Default (ON)",
+        "source_default_off": "Default (OFF)",
+        "effective_on": "Effective: ON",
+        "effective_off": "Effective: OFF",
+        "env_forced_off": "Forced OFF by server env {{envVar}}.",
+        "override_updated": "Override updated {{when}}",
+        "reset": "Reset",
+        "reset_title": "Reset to code default",
+        "toggle_aria": "Toggle {{name}}",
+        "empty": "No feature flags returned by server."
+      },
+      "queue": {
+        "heading": "Owner Release Queue ({{count}})",
+        "subtitle": "Recent {{status}} issues carrying a {{marker}} action",
+        "open": "Open",
+        "empty": "No {{status}} issues currently carry a {{marker}} action."
       }
     },
     "properties": {

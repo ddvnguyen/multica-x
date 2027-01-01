@@ -21,12 +21,38 @@ import (
 )
 
 // InitMMXFeatureFlags wraps base with DB-backed mmx_* overrides, loads any
-// persisted overrides from pool, and records the running server build identity.
+// persisted overrides from pool, starts a periodic reloader so multi-replica
+// servers converge and transient startup load failures recover, and records
+// the running server build identity.
 func InitMMXFeatureFlags(ctx context.Context, pool *pgxpool.Pool, base *featureflag.Service, version, commit string) *featureflag.Service {
 	SetMMXBuildInfo(version, commit)
 	wrapped, provider := featureflags.WrapServiceWithMmxOverrides(base)
 	LoadMMXFlagOverrides(ctx, pool, provider)
+	StartMMXFlagOverrideReloader(ctx, pool, provider, defaultMMXFlagReloadInterval)
 	return wrapped
+}
+
+const defaultMMXFlagReloadInterval = 15 * time.Second
+
+// StartMMXFlagOverrideReloader periodically refreshes mmx_feature_flag_override
+// rows into provider. On any DB error LoadMMXFlagOverrides keeps the previous
+// in-memory snapshot intact so disabled flags never silently flip back ON.
+func StartMMXFlagOverrideReloader(ctx context.Context, pool *pgxpool.Pool, provider *featureflags.MmxOverrideProvider, interval time.Duration) {
+	if pool == nil || provider == nil || interval <= 0 {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				LoadMMXFlagOverrides(ctx, pool, provider)
+			}
+		}
+	}()
 }
 
 type mmxBuildInfo struct {
@@ -105,14 +131,32 @@ type mmxFeatureFlagsResponse struct {
 	CanEdit bool                        `json:"can_edit"`
 }
 
+func isMMXFlagAdminWorkspace(workspaceID string) bool {
+	adminWS := strings.TrimSpace(os.Getenv("MMX_FLAG_ADMIN_WORKSPACE_ID"))
+	if adminWS == "" || workspaceID == "" {
+		return false
+	}
+	return strings.EqualFold(adminWS, strings.TrimSpace(workspaceID))
+}
+
+func (h *Handler) resolveMMXWorkspaceID(r *http.Request) string {
+	if wsID := ctxWorkspaceID(r.Context()); wsID != "" {
+		return wsID
+	}
+	if m, ok := ctxMember(r.Context()); ok {
+		return uuidToString(m.WorkspaceID)
+	}
+	return ""
+}
+
 func (h *Handler) canEditMMXFeatureFlags(r *http.Request, workspaceID string) bool {
-	if isMachineCredentialActor(r) {
+	if isMachineCredentialActor(r) || !isMMXFlagAdminWorkspace(workspaceID) {
 		return false
 	}
 	if m, ok := ctxMember(r.Context()); ok {
 		return m.Role == "owner"
 	}
-	if h.Queries == nil || workspaceID == "" {
+	if h.DB == nil || workspaceID == "" {
 		return false
 	}
 	userID := requestUserID(r)
@@ -127,15 +171,23 @@ func (h *Handler) canEditMMXFeatureFlags(r *http.Request, workspaceID string) bo
 	return err == nil && role == "owner"
 }
 
+func (h *Handler) requireMMXFlagAdminOwner(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+		return "", false
+	}
+	workspaceID := h.resolveMMXWorkspaceID(r)
+	if !h.canEditMMXFeatureFlags(r, workspaceID) {
+		writeError(w, http.StatusForbidden, "only the owner of the configured admin workspace can access features and releases")
+		return "", false
+	}
+	return workspaceID, true
+}
+
 // ListMMXFeatureFlags returns all mmx_* feature flags with metadata, default,
 // env kill-switch state, DB override, and effective live state.
 func (h *Handler) ListMMXFeatureFlags(w http.ResponseWriter, r *http.Request) {
-	workspaceID := ctxWorkspaceID(r.Context())
-	if workspaceID == "" {
-		if m, ok := ctxMember(r.Context()); ok {
-			workspaceID = uuidToString(m.WorkspaceID)
-		}
-	}
+	workspaceID := h.resolveMMXWorkspaceID(r)
 	states := featureflags.BuildMmxFlagStates(r.Context(), h.FeatureFlags)
 	writeJSON(w, http.StatusOK, mmxFeatureFlagsResponse{
 		Flags:   states,
@@ -148,21 +200,10 @@ type updateMMXFeatureFlagRequest struct {
 }
 
 // UpdateMMXFeatureFlag persists or clears a DB override for one mmx_* flag.
-// Only a human workspace Owner may mutate flags; non-Owners and agent/machine
-// credentials receive HTTP 403.
+// Only a human workspace Owner of MMX_FLAG_ADMIN_WORKSPACE_ID may mutate flags;
+// non-Owners, other workspaces, and agent/machine credentials receive HTTP 403.
 func (h *Handler) UpdateMMXFeatureFlag(w http.ResponseWriter, r *http.Request) {
-	if isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
-		return
-	}
-	workspaceID := ctxWorkspaceID(r.Context())
-	if workspaceID == "" {
-		if m, ok := ctxMember(r.Context()); ok {
-			workspaceID = uuidToString(m.WorkspaceID)
-		}
-	}
-	if !h.canEditMMXFeatureFlags(r, workspaceID) {
-		writeError(w, http.StatusForbidden, "only a workspace owner can change feature flag overrides")
+	if _, ok := h.requireMMXFlagAdminOwner(w, r); !ok {
 		return
 	}
 
@@ -297,7 +338,12 @@ func probeMMXHealth(ctx context.Context, label, rawURL string) mmxEnvHealth {
 
 // GetMMXReleaseStatus returns the running server build identity and optional
 // health probes for lane (dsh-z) and production (dsh-x) endpoints.
+// Restricted to the human owner of MMX_FLAG_ADMIN_WORKSPACE_ID because target
+// URLs and error strings may disclose internal topology.
 func (h *Handler) GetMMXReleaseStatus(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireMMXFlagAdminOwner(w, r); !ok {
+		return
+	}
 	info := getMMXBuildInfo()
 	currentEnv := strings.TrimSpace(os.Getenv("MMX_ENV_LABEL"))
 	if currentEnv == "" {
@@ -333,11 +379,9 @@ type mmxReleaseQueueResponse struct {
 // action in title, description, or comments so Owner can track pending
 // lane-to-prod promotions without sifting through all historical in_review cards.
 func (h *Handler) ListMMXReleaseQueue(w http.ResponseWriter, r *http.Request) {
-	workspaceID := ctxWorkspaceID(r.Context())
-	if workspaceID == "" {
-		if m, ok := ctxMember(r.Context()); ok {
-			workspaceID = uuidToString(m.WorkspaceID)
-		}
+	workspaceID, ok := h.requireMMXFlagAdminOwner(w, r)
+	if !ok {
+		return
 	}
 	if workspaceID == "" || h.DB == nil {
 		writeJSON(w, http.StatusOK, mmxReleaseQueueResponse{Items: []mmxReleaseQueueItem{}})
