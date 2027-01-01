@@ -2421,6 +2421,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		}
 		d.closeSessionMCPProxy()
 		d.closeLarkProxy()
+		d.shutdownOtelMMX()
 	}()
 
 	agentNames := make([]string, 0, len(d.agents()))
@@ -11243,6 +11244,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		d.applyDshSessionEnvMMX(agentEnv, dshStoreRoot)
 	}
 	taskWarmPool := selectTaskWarmPool(d.warmPool, provider, usesCustomProfileCommand, env.LocalWorktree != nil)
+	if mmxOtelForcesColdStartMMX(provider) {
+		// M-1257: pooled processes strip volatile env, so a native-child
+		// runtime (claude) would never see the telemetry env. Run it cold.
+		taskWarmPool = nil
+	}
+	otelFinish := d.startOtelTaskMMX(ctx, task, provider, taskWarmPool != nil, agentEnv)
+	defer otelFinish(&taskResult, &returnErr)
 	if taskWarmPool == nil && agentEnv[agent.ManagedGHProxyEnv] != "1" && (agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
 		if err := agent.PrepareColdManagedGHEnv(taskTempDir, agentEnv); err != nil {
 			return TaskResult{}, fmt.Errorf("prepare managed gh environment: %w", err)
@@ -12972,6 +12980,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				if isTaskToolUse(msg) {
 					phaseRecorder.Mark(taskPhaseFirstToolUse)
 				}
+				d.observeOtelMessageMMX(taskID, msg)
 				// Stamp activity as soon as a message lands. The idle
 				// watchdog reads this to decide whether the backend has
 				// gone silent — stamping before processing makes sure a
