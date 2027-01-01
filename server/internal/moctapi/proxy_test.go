@@ -17,7 +17,7 @@ func TestAllowlistedRoutesForwardScopedRequests(t *testing.T) {
 	}{
 		{"list", "GET", "/team/v1/memory?limit=8", "", "/team/v1/memory"},
 		{"create", "POST", "/team/v1/memory", `{"type":"rule","title":"t","body":"b","attrs":{"level":"must"}}`, "/team/v1/memory"},
-		{"get", "POST", "/team/v1/memory/get", `{"ids":["mem_1"]}`, "/team/v1/memory/get"},
+		{"get", "POST", "/team/v1/memory/get", `{"ids":["mem_1"]}`, "/team/v1/memory/mem_1"},
 		{"usage", "GET", "/team/v1/memory/usage", "", "/team/v1/memory/usage"},
 		{"versions", "GET", "/team/v1/memory/mem_1/versions", "", "/team/v1/memory/mem_1/versions"},
 		{"approve", "POST", "/team/v1/memory/mem_1/approve", `{"baseVersion":2}`, "/team/v1/memory/mem_1/approve"},
@@ -38,17 +38,18 @@ func TestAllowlistedRoutesForwardScopedRequests(t *testing.T) {
 						t.Errorf("%s workspace scope = %q, want multica:ws:ws-a", r.URL.Path, got)
 					}
 				}
-				if r.URL.Path == "/team/v1/memory/get" && tc.name != "get" {
-					_, _ = io.WriteString(w, `{"records":[{"id":"mem_1","workspaceId":"multica:ws:ws-a"}]}`)
-					return
+				if r.URL.Path == "/team/v1/memory/get" {
+					t.Errorf("proxy must not call POST /team/v1/memory/get; got %s %s", r.Method, r.URL.Path)
 				}
-				if r.URL.Path == "/team/v1/memory/get" && tc.name == "get" {
+				if r.URL.Path == "/team/v1/memory/mem_1" && r.Method == http.MethodGet {
 					if r.URL.Query().Get("workspaceId") != "multica:ws:ws-a" {
 						t.Errorf("workspace scope = %q", r.URL.Query().Get("workspaceId"))
 					}
-					if r.URL.Query().Get("expertId") != "multica:user:user-a" {
+					if tc.name == "get" && r.URL.Query().Get("expertId") != "multica:user:user-a" {
 						t.Errorf("actor scope = %q", r.URL.Query().Get("expertId"))
 					}
+					_, _ = io.WriteString(w, `{"id":"mem_1","workspaceId":"multica:ws:ws-a"}`)
+					return
 				}
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = io.WriteString(w, `{"ok":true}`)
@@ -80,16 +81,16 @@ func TestAllowlistedRoutesForwardScopedRequests(t *testing.T) {
 					t.Errorf("create Authorization = %q, want %q", gotAuth["/team/v1/memory"], wantAuth)
 				}
 			} else if tc.name == "get" {
-				if gotAuth["/team/v1/memory/get"] != wantAuth {
-					t.Errorf("get Authorization = %q, want none", gotAuth["/team/v1/memory/get"])
+				if gotAuth["/team/v1/memory/mem_1"] != wantAuth {
+					t.Errorf("get Authorization = %q, want none", gotAuth["/team/v1/memory/mem_1"])
 				}
 			} else {
 				if gotAuth[tc.upstreamPath] != wantAuth {
 					t.Errorf("%s Authorization = %q, want %q", tc.name, gotAuth[tc.upstreamPath], wantAuth)
 				}
 				if tc.name == "approve" || tc.name == "retract" || tc.name == "purge" {
-					if gotAuth["/team/v1/memory/get"] != "" {
-						t.Errorf("%s lookup carried Authorization %q, want none", tc.name, gotAuth["/team/v1/memory/get"])
+					if gotAuth["/team/v1/memory/mem_1"] != "" {
+						t.Errorf("%s lookup carried Authorization %q, want none", tc.name, gotAuth["/team/v1/memory/mem_1"])
 					}
 				}
 			}
@@ -130,8 +131,8 @@ func TestApproveRequiresAdminAndRejectsForeignWorkspaceRecord(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/team/v1/memory/get" {
-					_, _ = io.WriteString(w, `{"records":[{"id":"mem_1","workspaceId":"`+tc.recordWorkspace+`"}]}`)
+				if r.URL.Path == "/team/v1/memory/mem_1" && r.Method == http.MethodGet {
+					_, _ = io.WriteString(w, `{"id":"mem_1","workspaceId":"`+tc.recordWorkspace+`"}`)
 					return
 				}
 				_, _ = io.WriteString(w, `{"ok":true}`)
@@ -223,8 +224,8 @@ func TestPurgeNeedsAdminAndOwnWorkspace(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var gotActor map[string]any
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/team/v1/memory/get" {
-					_, _ = io.WriteString(w, `{"records":[{"id":"mem_1","workspaceId":"`+tc.recordWorkspace+`"}]}`)
+				if r.URL.Path == "/team/v1/memory/mem_1" && r.Method == http.MethodGet {
+					_, _ = io.WriteString(w, `{"id":"mem_1","workspaceId":"`+tc.recordWorkspace+`"}`)
 					return
 				}
 				if r.URL.Path != "/team/v1/memory/mem_1/purge" || r.Method != http.MethodPost {
@@ -344,8 +345,8 @@ func TestVersionsContainsNullWorkspaceRoleKnowledge(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/team/v1/memory/get" {
-					_, _ = io.WriteString(w, `{"records":[`+tc.record+`]}`)
+				if r.URL.Path == "/team/v1/memory/mem_r" && r.Method == http.MethodGet {
+					_, _ = io.WriteString(w, tc.record)
 					return
 				}
 				_, _ = io.WriteString(w, `{"versions":[]}`)
@@ -648,8 +649,10 @@ func TestMachineIdentityReadsStayOpenWithoutCredential(t *testing.T) {
 					sawAuth = true
 				}
 				switch r.URL.Path {
+				case "/team/v1/memory/mem_1":
+					_, _ = io.WriteString(w, `{"id":"mem_1","workspaceId":"multica:ws:ws-a"}`)
 				case "/team/v1/memory/get":
-					_, _ = io.WriteString(w, `{"records":[{"id":"mem_1","workspaceId":"multica:ws:ws-a"}]}`)
+					t.Errorf("proxy must not call POST /team/v1/memory/get")
 				case "/team/v1/health":
 					_, _ = io.WriteString(w, `{"ok":true,"schema":9}`)
 				default:
