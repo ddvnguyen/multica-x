@@ -26,6 +26,9 @@ func roleFlagService(enabled bool, workspaceID string) *featureflag.Service {
 		rule = featureflag.Rule{Default: false, AllowBy: "workspace_id", Allow: []string{workspaceID}}
 	}
 	provider.Set(featureflags.AgentRoleType, rule)
+	// Keep the M-1208/M-1313 Orchestrator-only wakeup target guard off in
+	// Role-focused fixtures unless a test opts into mmx_orchestrator_wake.
+	provider.Set(featureflags.MmxOrchestratorWake, featureflag.Rule{Default: false})
 	return featureflag.NewService(provider)
 }
 

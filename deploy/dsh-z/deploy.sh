@@ -225,6 +225,24 @@ umask 077
   # it. dsh-z.env (lane-z only) is the single source of truth; default to true
   # so a stale/partial env cannot silently turn the Role subtype back off.
   echo "FF_AGENT_ROLE_TYPE=${FF_AGENT_ROLE_TYPE:-true}"
+  # M-1313: per-feature MMX kill-switches. Emit only when explicitly set so an
+  # unset flag keeps its compiled default (true). Setting FF_MMX_<KEY>=false in
+  # dsh-z.env or caller env survives redeploys.
+  for _ff_key in \
+    FF_MMX_TIERS \
+    FF_MMX_SESSION_POLICY \
+    FF_MMX_ASK_PLAN \
+    FF_MMX_DECISIONS \
+    FF_MMX_CONTEXT_SUMMARY \
+    FF_MMX_SKILL_TIERED_LOADING \
+    FF_MMX_THREADS \
+    FF_MMX_SHARED_CONFIG \
+    FF_MMX_RUN_SCORING \
+    FF_MMX_ORCHESTRATOR_WAKE; do
+    if [ -n "${!_ff_key:-}" ]; then
+      echo "$_ff_key=${!_ff_key}"
+    fi
+  done
   # M-578: dsh session seam (M-132 E1/E3 revalidation). These two are the only
   # operator-facing dsh knobs the server reads; dsh-z.env (lane-z only) is the
   # single source of truth and they default to empty (no link, legacy rows) so

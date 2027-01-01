@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,12 @@ import (
 // ErrWakeupCreatorNotAllowed is returned when a non-Owner, non-Orchestrator
 // caller tries to create an issue_wakeup. M-1208 L0 guard.
 var ErrWakeupCreatorNotAllowed = errors.New("worker agents cannot call issue_wakeup create; use the wake_orchestrator tool (or 'multica wake orchestrator') so waits are batched through Orchestrator")
+
+// ErrWakeupTargetNotOrchestrator is returned when mmx_orchestrator_wake is on
+// and an issue_wakeup create/update/enable targets a non-Orchestrator agent.
+// M-1208 / M-1313: enforced on the save path only so dispatch does not
+// permanently disable existing worker rules.
+var ErrWakeupTargetNotOrchestrator = fmt.Errorf("%w: issue_wakeup can only target the workspace Orchestrator while mmx_orchestrator_wake is enabled; use the wake_orchestrator tool (or 'multica wake orchestrator') so waits are batched through Orchestrator", ErrWakeupAgentNotInvocable)
 
 // isWorkspaceOrchestrator reports whether agentID is the workspace Orchestrator.
 // Queries run through the caller's db.DBTX (tx inside IssueWakeupService.save)
@@ -166,13 +173,33 @@ func mmxDeferWakeupAtSave(ctx context.Context, tx pgx.Tx, kind string, agentID p
 	return next
 }
 
-// mmxCheckWakeupSave runs the target, creator (M-1208), authorization, and
-// quota-defer (M-989) checks for IssueWakeupService.save.
+// mmxWakeupTargetAllowed enforces the M-1313 Orchestrator-only target guard on
+// the save path. When mmx_orchestrator_wake is off, it is a no-op.
+func (s *IssueWakeupService) mmxWakeupTargetAllowed(ctx context.Context, dbtx db.DBTX, q *db.Queries, ws, agentID pgtype.UUID) error {
+	if !featureflags.MmxOrchestratorWakeEnabled(ctx, s.Tasks.FeatureFlags) {
+		return nil
+	}
+	ok, err := isWorkspaceOrchestrator(ctx, dbtx, q, ws, agentID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrWakeupTargetNotOrchestrator
+	}
+	return nil
+}
+
+// mmxCheckWakeupSave runs the target, creator (M-1208), Orchestrator-only
+// target (M-1313), authorization, and quota-defer (M-989) checks for
+// IssueWakeupService.save.
 func (s *IssueWakeupService) mmxCheckWakeupSave(ctx context.Context, tx pgx.Tx, q *db.Queries, workspace, issueWS, member, source pgtype.UUID, agent db.Agent, kind string, now time.Time, next pgtype.Timestamptz) (pgtype.Timestamptz, error) {
 	if !wakeupTargetAllowed(ctx, q, agent) {
 		return next, ErrWakeupTargetNotAllowed
 	}
 	if err := s.mmxWakeupCreatorAllowed(ctx, tx, q, workspace, member, source); err != nil {
+		return next, err
+	}
+	if err := s.mmxWakeupTargetAllowed(ctx, tx, q, workspace, agent.ID); err != nil {
 		return next, err
 	}
 	if err := s.authorize(ctx, q, issueWS, member, agent); err != nil {

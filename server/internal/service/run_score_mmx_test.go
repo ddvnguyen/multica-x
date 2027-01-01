@@ -9,18 +9,26 @@ import (
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
-func TestMmxRunScoringOffByDefault(t *testing.T) {
+func TestMmxRunScoringOnByDefaultAndKillSwitch(t *testing.T) {
 	ctx := context.Background()
 	provider := featureflag.NewStaticProvider()
 	flags := featureflag.NewService(provider)
-	if featureflags.MmxRunScoringEnabled(ctx, flags) {
-		t.Fatal("expected mmx_run_scoring off by default")
+	if !featureflags.MmxRunScoringEnabled(ctx, flags) {
+		t.Fatal("expected mmx_run_scoring on by default")
 	}
 	svc := &MmxRunScoringService{FeatureFlags: flags}
+	if !svc.Enabled(ctx) {
+		t.Fatal("service should report enabled by default")
+	}
+	// explicit kill-switch -> off
+	provider.Set(featureflags.MmxRunScoring, featureflag.Rule{Default: false})
+	if featureflags.MmxRunScoringEnabled(ctx, flags) {
+		t.Fatal("expected mmx_run_scoring off when explicitly disabled")
+	}
 	if svc.Enabled(ctx) {
 		t.Fatal("service should report disabled when flag off")
 	}
-	// nil flags -> off
+	// nil flags -> off (harness compatibility)
 	if featureflags.MmxRunScoringEnabled(ctx, nil) {
 		t.Fatal("nil flags should resolve to off")
 	}
