@@ -19,7 +19,7 @@ import { TestApiClient } from "./fixtures";
 interface LayoutLocale {
   rail: Record<RailSpaceId, string>;
   spaces: { work: string; team: string };
-  nav: { docs: string; chat: string; autopilots: string; decisions: string };
+  nav: { docs: string; chat: string; autopilots: string };
 }
 
 const localeLabels = Object.fromEntries(
@@ -27,13 +27,16 @@ const localeLabels = Object.fromEntries(
     const layout = JSON.parse(
       readFileSync(new URL(`../packages/views/locales/${locale}/layout.json`, import.meta.url), "utf8"),
     ) as LayoutLocale;
+    const moct = JSON.parse(
+      readFileSync(new URL(`../packages/views/locales/${locale}/moct.json`, import.meta.url), "utf8"),
+    ) as { layout: { nav: { decisions: string } } };
     const full: Record<RailSpaceId, string> = {
       work: layout.spaces.work,
       docs: layout.nav.docs,
       team: layout.spaces.team,
       chat: layout.nav.chat,
       autopilots: layout.nav.autopilots,
-      decisions: layout.nav.decisions,
+      decisions: moct.layout.nav.decisions,
     };
     return [locale, { rail: layout.rail, full }];
   }),
