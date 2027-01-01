@@ -7217,14 +7217,19 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		// shape of the failure (provider 5xx, network, process crash,
 		// …) rather than the coarse legacy "agent_error" bucket.
 		if failErr := d.reportTerminalTask(ctx, terminalTaskReport{
-			kind:             terminalTaskReportFail,
-			taskID:           task.ID,
-			errorMessage:     err.Error(),
-			branchName:       result.BranchName,
-			workDir:          result.WorkDir,
-			durableWorkDir:   result.DurableWorkDir,
-			failureReason:    taskRunFailureReason(err),
-			retiredSessionID: result.RetiredSessionID,
+			kind:               terminalTaskReportFail,
+			taskID:             task.ID,
+			errorMessage:       err.Error(),
+			branchName:         result.BranchName,
+			workDir:            result.WorkDir,
+			durableWorkDir:     result.DurableWorkDir,
+			failureReason:      taskRunFailureReason(err),
+			retiredSessionID:   result.RetiredSessionID,
+			initContext:        result.InitContext,
+			sessionStart:       result.SessionStart,
+			sessionStartReason: result.SessionStartReason,
+			lastContextTokens:  result.LastContextTokens,
+			model:              result.Model,
 		}); failErr != nil {
 			taskLog.Error("fail task callback failed", "error", failErr)
 		}

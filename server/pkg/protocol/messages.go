@@ -349,6 +349,15 @@ type TaskFailRequest struct {
 	// daemon keeps checking whether the run's leftover processes exit and will
 	// confirm the exit. Later work of the agent waits for it instead of failing.
 	ProcessCleanupCheck bool `json:"process_cleanup_check,omitempty"`
+	// InitContext is the run's per-part init-context report (M-140), carried
+	// on failed runs as well so post-run scoring and diagnostics retain it.
+	InitContext json.RawMessage `json:"init_context,omitempty"`
+	// SessionStart is how a dsh run opened its session (S3-B2/M-138).
+	SessionStart string `json:"session_start,omitempty"`
+	// Model is the resolved model the run executed with (S1/M-667).
+	Model string `json:"model,omitempty"`
+	// LastContextTokens is the run's last request context size (S1/M-667).
+	LastContextTokens int64 `json:"last_context_tokens,omitempty"`
 }
 
 // TaskCompletedPayload is sent from daemon to server when a task finishes.
