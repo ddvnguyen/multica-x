@@ -9,7 +9,7 @@ consume, and how it is expected to diverge.
 
 | | |
 | --- | --- |
-| Upstream | `multica-ai/multica` at `v0.15.0` |
+| Upstream | `multica-ai/multica` at `v0.17.4` (`62f74502cde24882c5cced6ee8d96310112c1274`) |
 | Fork base | `996ac633a` |
 | Fork of record | this repository, target branch `multica-moct` |
 | Island UI baseline | upstream `v0.15.0` rail/panel/theme/header surface (M-846 Slice A) |

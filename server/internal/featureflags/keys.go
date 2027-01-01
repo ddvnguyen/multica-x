@@ -80,12 +80,6 @@ const (
 	// gate the Docs space on this config decision and default to false, show
 	// it too.
 	docsCompat = "docs_v1"
-	// AgentRoleType gates the additive agent subtype (`agent` | `role`) and the
-	// implements_role_id / tier_role fields on the agent API (M-499 slice 1).
-	// Off by default: enable it for a single workspace with an allow rule keyed
-	// on workspace_id. Existing Agents and their direct/use_tiers flows never
-	// read this flag.
-	AgentRoleType = "agent_role_type"
 )
 
 var frontendPublicFlags = []string{
@@ -127,17 +121,6 @@ func DashboardHistory365dEnabled(ctx context.Context, flags *featureflag.Service
 	return flags.IsEnabled(ctx, DashboardHistory365d, true)
 }
 
-// AgentRoleTypeEnabledForWorkspace evaluates AgentRoleType with the workspace
-// attached to the flag context, so `allow_by: workspace_id` rules can enable
-// the Role subtype for one workspace (lane z) while the default stays off.
-// An empty workspace id fails closed.
-func AgentRoleTypeEnabledForWorkspace(ctx context.Context, flags *featureflag.Service, workspaceID string) bool {
-	if workspaceID == "" || flags == nil {
-		return false
-	}
-	scoped := featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: workspaceID})
-	return flags.IsEnabled(scoped, AgentRoleType, false)
-}
 
 func MulticaV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, MulticaV1, false)

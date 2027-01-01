@@ -95,13 +95,31 @@ jobs:
       - name: Test the fork diff ratchet
         run: node --test scripts/check-mmx-diff-ratchet.test.mjs
 
+      - name: Test the fork migration guard
+        run: node --test scripts/check-fork-migration-guard.test.mjs
+
+      - name: Check fork migrations do not alter upstream tables
+        # M-1315 (F3): fork migrations must not ALTER TABLE on upstream-created
+        # tables; existing offenders are grandfathered by explicit list.
+        run: node scripts/check-fork-migration-guard.mjs
+
       - name: Check the fork upstream diff ratchet
         # M-965 (S3): the modified-upstream-file and changed-line counts may
         # not grow above the recorded baseline (docs/moct-x/FORK-MODULES.md).
+        # M-1315 (F3): also rejects baseline-number raises above the base branch
+        # unless the baseline carries a waiver (reason, approver Owner/Claude Arc,
+        # link). An upstream_base change (upstream sync) is exempt.
         # Fetch only the baseline's upstream commit; the checkout has the head tree.
+        env:
+          BASE_REF: ${{ github.base_ref || '' }}
         run: |
           git fetch --no-tags --depth=1 origin 62f74502cde24882c5cced6ee8d96310112c1274
-          node scripts/check-mmx-diff-ratchet.mjs
+          if [ -n "$BASE_REF" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE_REF"
+            node scripts/check-mmx-diff-ratchet.mjs --baseline-base-ref "origin/$BASE_REF"
+          else
+            node scripts/check-mmx-diff-ratchet.mjs
+          fi
 
       - name: Filter paths
         id: filter
