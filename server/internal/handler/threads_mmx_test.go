@@ -40,8 +40,8 @@ func threadResolveRequest(wsID, projectID, userID string) *http.Request {
 	return req
 }
 
-// The mmx_threads flag defaults off: the gate must 404 and never reach the
-// handler, while an explicit nil service keeps the safe default.
+// M-1313: the mmx_threads flag defaults on; nil service stays 404 (harness
+// compatibility) and an explicit false kill-switch returns 404.
 func TestThreadsGateOffState(t *testing.T) {
 	called := false
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })
@@ -57,12 +57,12 @@ func TestThreadsGateOffState(t *testing.T) {
 	}
 	provider := featureflag.NewStaticProvider()
 	hFlags := featureflag.NewService(provider)
-	if code := serve(hFlags); code != http.StatusNotFound || called {
-		t.Fatalf("unset flag: code=%d called=%v, want 404/false", code, called)
-	}
-	provider.Set(featureflags.MmxThreads, featureflag.Rule{Default: true})
 	if code := serve(hFlags); code != http.StatusOK || !called {
-		t.Fatalf("on flag: code=%d called=%v, want 200/true", code, called)
+		t.Fatalf("unset flag: code=%d called=%v, want 200/true", code, called)
+	}
+	provider.Set(featureflags.MmxThreads, featureflag.Rule{Default: false})
+	if code := serve(hFlags); code != http.StatusNotFound || called {
+		t.Fatalf("off flag: code=%d called=%v, want 404/false", code, called)
 	}
 }
 

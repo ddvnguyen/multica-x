@@ -1,10 +1,11 @@
 # Fork and upstream
 
-Verified against `multica-moct` at `ac8a04078`; upstream sync to `v0.16.1`
-(`c0409c266`) landed 2026-12-17 (M-963, PR2).
+Verified against `multica-moct` at `7bbd76fff`; upstream base is `v0.17.4`
+(`62f74502cde24882c5cced6ee8d96310112c1274`, M-953 A1 / PR #703). The v0.16.1
+sync (`c0409c266`) landed 2026-12-17 (M-963, PR2).
 
-`packages/dsh-plugin/FORK.md:8-19` records upstream `v0.6.5`, fork base
-`cbd75011` and `multica-moct` as the target branch. The current fork has
+`packages/dsh-plugin/FORK.md` "Bases" records upstream `v0.17.4`, the plugin's
+fork base commit and `multica-moct` as the target branch. The current fork has
 changes across the daemon, handlers, MOCT client and dsh plugin; inspect the
 actual diff before a sync rather than assuming a fixed list of files. The
 upstream sync runbook lists fork-owned conflict areas, including daemon,

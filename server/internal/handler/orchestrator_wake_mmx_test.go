@@ -36,12 +36,12 @@ func TestOrchestratorWakeGateOffState(t *testing.T) {
 	}
 	provider := featureflag.NewStaticProvider()
 	hFlags := featureflag.NewService(provider)
-	if code := serve(hFlags); code != http.StatusNotFound || called {
-		t.Fatalf("unset flag: code=%d called=%v, want 404/false", code, called)
-	}
-	provider.Set(featureflags.MmxOrchestratorWake, featureflag.Rule{Default: true})
 	if code := serve(hFlags); code != http.StatusOK || !called {
-		t.Fatalf("on flag: code=%d called=%v, want 200/true", code, called)
+		t.Fatalf("unset flag: code=%d called=%v, want 200/true", code, called)
+	}
+	provider.Set(featureflags.MmxOrchestratorWake, featureflag.Rule{Default: false})
+	if code := serve(hFlags); code != http.StatusNotFound || called {
+		t.Fatalf("off flag: code=%d called=%v, want 404/false", code, called)
 	}
 }
 
