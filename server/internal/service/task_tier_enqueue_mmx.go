@@ -62,6 +62,9 @@ func (s *TaskService) createDeferredChannelIssueTaskWithActor(ctx context.Contex
 // EnqueueTaskForIssueWithHandoff: override carries the tier-picker (or
 // runtime+model) selection for the assign-triggered run.
 func (s *TaskService) EnqueueTaskForIssueWithTierHandoff(ctx context.Context, issue db.Issue, handoffNote string, actorUserID pgtype.UUID, wasCorrected bool, override TierTriggerOverride) (db.AgentTaskQueue, error) {
+	if actorUserID.Valid && issue.AssigneeID.Valid {
+		s.ClearCardTierFailuresForAgent(ctx, issue, issue.AssigneeID)
+	}
 	return s.enqueueIssueTaskWithOverride(ctx, issue, pgtype.UUID{}, false, handoffNote, actorUserID, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, wasCorrected, override)
 }
 

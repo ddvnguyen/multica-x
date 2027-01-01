@@ -255,11 +255,6 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 	}
 	switch trigger.AssigneeType {
 	case "agent":
-		// M-1332: a member's manual assign/reassign releases the card's
-		// circuit breaker counts and escalation marker for the target agent.
-		if actorType == "member" && issue.AssigneeID.Valid {
-			h.TaskService.ClearCardTierFailuresForAgent(ctx, issue, issue.AssigneeID)
-		}
 		// The member who performed this assign/promote is the accountable human
 		// for the run (MUL-4302 §4). An agent actor is not a human, so only a
 		// member actor is threaded; otherwise attribution falls back to the chain.
@@ -414,9 +409,6 @@ func (h *Handler) writeTierPickError(w http.ResponseWriter, err error) {
 func (h *Handler) dispatchIssueRunWithTier(ctx context.Context, issue db.Issue, trigger service.IssueRunTrigger, actorType, actorID, handoffNote string, override service.TierTriggerOverride, roleRequester pgtype.UUID) (DispatchStatus, DispatchReasonCode) {
 	switch trigger.AssigneeType {
 	case "agent":
-		if actorType == "member" && issue.AssigneeID.Valid {
-			h.TaskService.ClearCardTierFailuresForAgent(ctx, issue, issue.AssigneeID)
-		}
 		var mentionComments []string
 		if run, ok := middleware.TaskRunFromContext(ctx); ok && run.TaskID.Valid {
 			mentionComments = h.recentMentionCommentIDs(ctx, uuidToString(issue.ID), uuidToString(issue.AssigneeID), uuidToString(run.TaskID))

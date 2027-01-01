@@ -93,10 +93,13 @@ func cardTierFailureTimestamps(issue db.Issue, agentID pgtype.UUID) map[string]i
 	return ts
 }
 
-// cardTierFailureCountsAt reads agentID's active (non-expired) per-tier
-// failure counts from a card's metadata as of now. Entries with a timestamp
-// older than cardTierFailureTTL are dropped so transient failures release after
-// the tier cooldown; legacy entries without timestamps stay active.
+// cardTierFailureCountsAt reads agentID's active per-tier failure counts from
+// a card's metadata as of now. Only tripped tiers (count >=
+// cardTierFailureThreshold) expire after cardTierFailureTTL, downgrading to
+// cardTierFailureThreshold-1 so the exclusion releases after the cooldown while
+// one more failure immediately re-trips. A count of 1 never expires, so slow
+// failures more than cardTierFailureTTL apart still trip the breaker (M-1332).
+// Legacy entries without timestamps stay active.
 func cardTierFailureCountsAt(issue db.Issue, agentID pgtype.UUID, now time.Time) map[string]int {
 	raw, ok := util.JSONObjectOrEmpty(issue.Metadata)[cardTierFailuresKey(agentID)].(string)
 	if !ok || raw == "" {
@@ -110,11 +113,19 @@ func cardTierFailureCountsAt(issue db.Issue, agentID pgtype.UUID, now time.Time)
 	}
 	timestamps := cardTierFailureTimestamps(issue, agentID)
 	for tierID, unixSec := range timestamps {
-		if unixSec > 0 && now.Sub(time.Unix(unixSec, 0)) >= cardTierFailureTTL {
-			delete(counts, tierID)
+		if n := counts[tierID]; n >= cardTierFailureThreshold && unixSec > 0 && now.Sub(time.Unix(unixSec, 0)) >= cardTierFailureTTL {
+			counts[tierID] = cardTierFailureThreshold - 1
 		}
 	}
 	return counts
+}
+
+// clearCardTierFailuresOnManualRerunMMX clears the card's breaker state when a
+// human member manually triggers RerunIssue.
+func (s *TaskService) clearCardTierFailuresOnManualRerunMMX(ctx context.Context, issue db.Issue, actorUserID, agentID pgtype.UUID) {
+	if actorUserID.Valid && agentID.Valid {
+		s.ClearCardTierFailuresForAgent(ctx, issue, agentID)
+	}
 }
 
 // cardTierFailureCounts reads agentID's active per-tier failure counts from a

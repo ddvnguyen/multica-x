@@ -365,6 +365,53 @@ func TestM1332_ManualRerunClearsCardTierBreaker(t *testing.T) {
 	}
 }
 
+// M-1332 round 2 item 3: when fail #2 trips the breaker on a reason outside
+// tierFailoverEligible (e.g., timeout), the breaker trip itself must fail over
+// onto a healthy alternate tier instead of stranding the card.
+func TestM1332_BreakerTripFailsOverOnTimeout(t *testing.T) {
+	s := tier423Fixture(t)
+	ctx := context.Background()
+	rt := s.runtime(t, "breaker timeout rt")
+	eng := s.agentWithRole(t, "breaker timeout eng", rt, "engineer")
+	tierX := s.tier(t, "breaker-to-x", 0, rt, []string{"engineer"}, false, i32(60))
+	tierY := s.tier(t, "breaker-to-y", 1, rt, []string{"engineer"}, false, i32(60))
+	s.selectTiers(t, eng, tierX, tierY)
+	issueID := util.MustParseUUID(s.fx.Issue(t, "breaker timeout issue", testutil.Cols{"priority": "low"}))
+	issue, err := s.qq.GetIssue(ctx, issueID)
+	if err != nil {
+		t.Fatalf("load issue: %v", err)
+	}
+
+	// Seed 1 prior failure on tierX, then fail a timeout run on tierX.
+	s.svc.recordCardTierFailure(ctx, issue, eng.ID, tierX.ID)
+	task, err := s.svc.enqueueIssueTaskWithOverride(ctx, issue, pgtype.UUID{}, false, "", util.MustParseUUID(s.fx.UserID), pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, false, TierTriggerOverride{})
+	if err != nil {
+		t.Fatalf("enqueue task: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE agent_task_queue SET status = 'running', started_at = now(), tier_id = $2 WHERE id = $1`, task.ID, tierX.ID); err != nil {
+		t.Fatalf("mark task running on tierX: %v", err)
+	}
+	if _, err := s.svc.FailTask(ctx, task.ID, "timed out", "", "", "", "timeout", false, "", ""); err != nil {
+		t.Fatalf("FailTask timeout: %v", err)
+	}
+	tasks, err := s.qq.ListTasksByIssue(ctx, issueID)
+	if err != nil {
+		t.Fatalf("list tasks: %v", err)
+	}
+	if len(tasks) != 2 {
+		t.Fatalf("expected breaker-trip failover to enqueue a replacement run (2 tasks total), got %d", len(tasks))
+	}
+	var replacement db.AgentTaskQueue
+	for _, tk := range tasks {
+		if tk.ID != task.ID {
+			replacement = tk
+		}
+	}
+	if util.UUIDToString(replacement.TierID) != util.UUIDToString(tierY.ID) {
+		t.Fatalf("failover replacement tier = %s, want healthy alternate tier %s", util.UUIDToString(replacement.TierID), util.UUIDToString(tierY.ID))
+	}
+}
+
 func containsAll(s string, subs ...string) bool {
 	for _, sub := range subs {
 		found := false
