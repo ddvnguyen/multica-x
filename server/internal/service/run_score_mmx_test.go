@@ -229,19 +229,45 @@ func TestMmxProviderHasObservableSkillLoads(t *testing.T) {
 	}
 }
 
+func TestMmxProviderHasObservableMCPCalls(t *testing.T) {
+	cases := []struct {
+		provider string
+		want     bool
+	}{
+		{"claude", true},
+		{"codebuddy", true},
+		{"dsh", true},
+		{"antigravity", true},
+		{"opencode", false},
+		{"freebuff", false},
+		{"unknown", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := mmxProviderHasObservableMCPCalls(tc.provider); got != tc.want {
+			t.Errorf("mmxProviderHasObservableMCPCalls(%q) = %v, want %v", tc.provider, got, tc.want)
+		}
+	}
+}
+
 func TestExtractSkillNamesFromToolCalls(t *testing.T) {
 	calls := []mmxSkillToolCall{
 		{Tool: "Skill", Input: []byte(`{"skill":"mmx"}`)},
 		{Tool: "skill", Input: []byte(`{"name":"tdd"}`)},
 		{Tool: "Bash", Input: []byte(`{"command":"multica skill catalog load planning-gate --output json"}`)},
+		{Tool: "run_terminal_command", Input: []byte(`{"command":"\"$MULTICA_CLI_PATH\" skill catalog load diagnose-problem --output json"}`)},
 		{Tool: "run_command", Input: []byte(`{"CommandLine":"\"$MULTICA_CLI_PATH\" skill catalog load mmx-lifecycle --output json && multica skill catalog load mmx"}`)},
 		{Tool: "bash", Input: []byte(`{"cmd":"multica skill catalog load <name> --output json"}`)},
 		{Tool: "Read", Input: []byte(`{"file_path":"/work/.agents/skills/code-review/SKILL.md"}`)},
 		{Tool: "read_file", Input: []byte(`{"Path":"/mnt/ws/.agents/skills/pr/SKILL.md"}`)},
+		{Tool: "read_files", Input: []byte(`{"paths":[{"path":"/mnt/ws/.agents/skills/mmx-thinking/SKILL.md"},{"path":"/mnt/ws/README.md"}]}`)},
 		{Tool: "read", Input: []byte(`{"path":"/tmp/not-a-skill.md"}`)},
 	}
-	got := extractSkillNamesFromToolCalls(calls)
-	want := []string{"code-review", "mmx", "mmx-lifecycle", "planning-gate", "pr", "tdd"}
+	got, missing := extractSkillNamesFromToolCallsWithMissing(calls)
+	if missing {
+		t.Fatalf("unexpected missing input flag")
+	}
+	want := []string{"code-review", "diagnose-problem", "mmx", "mmx-lifecycle", "mmx-thinking", "planning-gate", "pr", "tdd"}
 	if len(got) != len(want) {
 		t.Fatalf("extractSkillNamesFromToolCalls = %v, want %v", got, want)
 	}
@@ -252,5 +278,36 @@ func TestExtractSkillNamesFromToolCalls(t *testing.T) {
 	}
 	if empty := extractSkillNamesFromToolCalls(nil); empty == nil || len(empty) != 0 {
 		t.Fatalf("empty call slice must return non-nil empty slice, got %#v", empty)
+	}
+}
+
+func TestExtractSkillNamesFromToolCallsWithMissing(t *testing.T) {
+	got, missing := extractSkillNamesFromToolCallsWithMissing([]mmxSkillToolCall{
+		{Tool: "run_command", Input: nil},
+		{Tool: "read_file", Input: []byte(`{}`)},
+	})
+	if !missing {
+		t.Fatal("expected missing=true for empty/null tool inputs")
+	}
+	if len(got) != 0 {
+		t.Fatalf("expected no names, got %v", got)
+	}
+}
+
+func TestExtractMCPServersFromCallMCPToolInputs(t *testing.T) {
+	got, missing := extractMCPServersFromCallMCPToolInputs([][]byte{
+		[]byte(`{"ServerName":"multica","ToolName":"ask"}`),
+		[]byte(`{"ServerName":"moct","ToolName":"memory_search"}`),
+		[]byte(`{"ServerName":"multica","ToolName":"plan"}`),
+	})
+	if missing {
+		t.Fatal("unexpected missing=true")
+	}
+	want := []string{"moct", "multica"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if _, miss := extractMCPServersFromCallMCPToolInputs([][]byte{[]byte(`{}`)}); !miss {
+		t.Fatal("expected missing=true for empty call_mcp_tool input")
 	}
 }
