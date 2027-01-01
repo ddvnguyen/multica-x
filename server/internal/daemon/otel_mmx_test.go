@@ -575,8 +575,12 @@ func TestOtelSynthAndRootOnlyProvidersMMX(t *testing.T) {
 	d.observeOtelMessageMMX(task.ID, agent.Message{Type: agent.MessageToolUse, Tool: "bash", CallID: "c1"})
 	d.observeOtelMessageMMX(task.ID, agent.Message{Type: agent.MessageToolResult, Tool: "bash", CallID: "c1"})
 	finish(&TaskResult{Status: "completed"}, nil)
-	if n := len(recorder.Ended()); n != 2 {
+	spans := recorder.Ended()
+	if n := len(spans); n != 2 {
 		t.Fatalf("opencode expected root + 1 tool span, got %d", n)
+	}
+	if v, ok := mmxAttr(spans[1].Attributes(), "mmx.token_source"); !ok || v.String() != "daemon_synth" {
+		t.Errorf("opencode mmx.token_source = %v (ok=%v), want daemon_synth", v, ok)
 	}
 	for provider, want := range map[string]string{
 		"claude": mmxChildSourceNative, "opencode": mmxChildSourceSynth, "antigravity": mmxChildSourceSynth,
@@ -585,6 +589,23 @@ func TestOtelSynthAndRootOnlyProvidersMMX(t *testing.T) {
 		if got := mmxOtelChildSource(provider); got != want {
 			t.Errorf("child source(%s) = %s, want %s", provider, got, want)
 		}
+	}
+	if got := mmxOtelTokenSource(mmxChildSourceNone); got != "" {
+		t.Errorf("root_only token source = %q, want empty", got)
+	}
+	rootRec := mmxWithRecordingProvider(t)
+	rootTask := mmxTestTask(t)
+	rootEnv := map[string]string{}
+	rootFinish := d.startOtelTaskMMX(context.Background(), rootTask, "dsh", false, rootEnv)
+	d.observeOtelMessageMMX(rootTask.ID, agent.Message{Type: agent.MessageToolUse, Tool: "bash", CallID: "c2"})
+	d.observeOtelMessageMMX(rootTask.ID, agent.Message{Type: agent.MessageToolResult, Tool: "bash", CallID: "c2"})
+	rootFinish(&TaskResult{Status: "completed"}, nil)
+	rootSpans := rootRec.Ended()
+	if len(rootSpans) != 1 {
+		t.Fatalf("dsh root_only expected 1 root span, got %d", len(rootSpans))
+	}
+	if v, ok := mmxAttr(rootSpans[0].Attributes(), "mmx.token_source"); ok {
+		t.Errorf("dsh root_only must not emit mmx.token_source, got %v", v)
 	}
 }
 
