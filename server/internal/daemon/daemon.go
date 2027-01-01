@@ -8514,7 +8514,7 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] != "workdir" {
 		return "", false
 	}
-	if task.AgentID == "" || (task.IssueID == "" && task.ChatSessionID == "" && task.DocID == "") {
+	if task.AgentID == "" || (task.IssueID == "" && task.ChatSessionID == "" && task.DocID == "" && task.AutopilotSessionKey == "" && task.AutopilotID == "") {
 		return "", false
 	}
 	// Managed-env provenance is written only for non-local resumable envs, so
@@ -8556,6 +8556,12 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 			return "", false
 		}
 		return workdir, true
+	}
+	if task.ChatSessionID == "" {
+		if shouldReuseAutopilotWorkdir(task, prov, data) {
+			return workdir, true
+		}
+		return "", false
 	}
 	if prov.ChatSessionID != task.ChatSessionID || marker.ChatSessionID != task.ChatSessionID {
 		return "", false
@@ -9817,6 +9823,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ReplyActionsEnabled:           task.ReplyActionsEnabled,
 		AutopilotRunID:                task.AutopilotRunID,
 		AutopilotID:                   task.AutopilotID,
+		AutopilotSessionKey:           task.AutopilotSessionKey,
 		AutopilotTitle:                task.AutopilotTitle,
 		AutopilotDescription:          task.AutopilotDescription,
 		AutopilotSource:               task.AutopilotSource,
