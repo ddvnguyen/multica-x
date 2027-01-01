@@ -749,7 +749,7 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 			logger.Warn("execenv: write managed env provenance failed (non-fatal); a follow-up may start a fresh session", "error", err)
 		}
 	}
-	stampAutopilotReuseMetadata(envRoot, workDir, params)
+	stampAutopilotReuseMetadata(envRoot, workDir, params.WorkspaceID, params.LocalWorkDir != "", params.Task)
 
 	// For Codex, set up a per-task CODEX_HOME seeded from ~/.codex/ with skills.
 	// Quick-create skips personal skills, personal MCP servers, and user hooks
@@ -1058,6 +1058,7 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 		logger.Warn("execenv: refresh project resources failed (non-fatal)", "error", err)
 	}
 	env.PreparedSkillNames = preparedSkillNames
+	stampAutopilotReuseMetadata(env.RootDir, params.WorkDir, "", params.LocalDirectory, params.Task)
 	if params.Provider == "pi" {
 		env.PiSkillPaths = manifest.skillFiles(skillsDirPath(params.WorkDir, params.Provider))
 	}

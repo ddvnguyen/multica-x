@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -201,4 +203,67 @@ func TestGCDecisionAutopilotRunRetainsSessionKeyedEnvRoot(t *testing.T) {
 			t.Fatalf("gc action = %v, want gcActionClean for failed session-keyed autopilot run", action)
 		}
 	})
+}
+
+// TestAutopilotPrepareReusePrepareChain verifies the real Prepare -> Reuse ->
+// shouldReusePriorWorkdir flow so tick 3 stays warm instead of losing
+// autopilot_id / autopilot_session_key when Reuse rewrites the marker (M-1209).
+func TestAutopilotPrepareReusePrepareChain(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	tick1Ctx := execenv.TaskContextForEnv{
+		AgentID:             "agent-orch",
+		AgentName:           "Orchestrator",
+		AutopilotRunID:      "run-1",
+		AutopilotID:         "ap-l1",
+		AutopilotSessionKey: "group:orchestrator",
+	}
+	env1, err := execenv.Prepare(execenv.PrepareParams{
+		WorkspacesRoot: root,
+		WorkspaceID:    "ws-orch",
+		TaskID:         "task-1",
+		Provider:       "claude",
+		Task:           tick1Ctx,
+	}, logger)
+	if err != nil {
+		t.Fatalf("Prepare tick 1: %v", err)
+	}
+
+	tick2 := leaderReuseTestTask("task-2")
+	tick2.WorkspaceID = "ws-orch"
+	tick2.IssueID = ""
+	tick2.AgentID = "agent-orch"
+	tick2.AutopilotID = "ap-l2"
+	tick2.AutopilotSessionKey = "group:orchestrator"
+	tick2.IsLeaderTask = false
+	tick2.PriorWorkDir = env1.WorkDir
+	if _, ok := shouldReusePriorWorkdir(tick2, nil, root); !ok {
+		t.Fatalf("tick 2 shouldReusePriorWorkdir declined Prepare workdir %q", env1.WorkDir)
+	}
+
+	env2 := execenv.Reuse(execenv.ReuseParams{
+		WorkspacesRoot: root,
+		WorkDir:        env1.WorkDir,
+		Provider:       "claude",
+		Task: execenv.TaskContextForEnv{
+			AgentID:             "agent-orch",
+			AgentName:           "Orchestrator",
+			AutopilotRunID:      "run-2",
+			AutopilotID:         "ap-l2",
+			AutopilotSessionKey: "group:orchestrator",
+		},
+	}, logger)
+	if env2 == nil {
+		t.Fatal("Reuse tick 2 returned nil")
+	}
+
+	tick3 := tick2
+	tick3.ID = "task-3"
+	tick3.AutopilotID = "ap-l1"
+	if _, ok := shouldReusePriorWorkdir(tick3, nil, root); !ok {
+		t.Fatalf("tick 3 shouldReusePriorWorkdir declined workdir %q after Reuse rewrote marker", env2.WorkDir)
+	}
 }
