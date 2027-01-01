@@ -293,12 +293,15 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 
 	// Timing from agent_task_queue. Active worktime is the run wall clock
 	// (no pause tracking exists yet).
-	var queueSec, wallSec, ttfoSec pgtype.Float8
+	var queueSec, wallSec, ttfoSec, worktimeRatio pgtype.Float8
 	if c.DispatchedAt.Valid && c.CreatedAt.Valid {
 		queueSec = secondsF8(c.DispatchedAt.Time.Sub(c.CreatedAt.Time))
 	}
 	if c.StartedAt.Valid && c.CompletedAt.Valid {
 		wallSec = secondsF8(c.CompletedAt.Time.Sub(c.StartedAt.Time))
+	}
+	if !infra && wallSec.Valid && wallSec.Float64 > 0 && hasBudget && budget.WorktimeMin > 0 {
+		worktimeRatio = pgtype.Float8{Float64: (wallSec.Float64 / 60.0) / budget.WorktimeMin, Valid: true}
 	}
 	if c.StartedAt.Valid && msgs.FirstOutputAt.Valid {
 		ttfoSec = secondsF8(msgs.FirstOutputAt.Time.Sub(c.StartedAt.Time))
@@ -323,7 +326,7 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 	if err != nil {
 		return err
 	}
-	if cost.Valid && hasBudget && budget.Weight > 0 {
+	if !infra && cost.Valid && hasBudget && budget.Weight > 0 {
 		costPerCx = pgtype.Float8{Float64: cost.Float64 / budget.Weight, Valid: true}
 	}
 
@@ -354,7 +357,7 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		turnsCount = pgtype.Int4{Int32: int32(steps.Turns), Valid: true}
 		stepsCount = pgtype.Int4{Int32: int32(steps.StepRows), Valid: true}
 		compactions = pgtype.Int4{Int32: int32(steps.Compactions), Valid: true}
-		if hasBudget && steps.Turns > 0 {
+		if !infra && hasBudget && steps.Turns > 0 {
 			turnsRatio = pgtype.Float8{Float64: float64(budget.Turns) / float64(steps.Turns), Valid: true}
 		}
 	}
@@ -472,6 +475,7 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		QueueWaitSec:          queueSec,
 		WallClockSec:          wallSec,
 		ActiveWorktimeSec:     wallSec,
+		WorktimeRatio:         worktimeRatio,
 		TimeToFirstOutputSec:  ttfoSec,
 		InputTokens:           inputTok,
 		OutputTokens:          outputTok,
