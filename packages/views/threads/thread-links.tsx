@@ -9,15 +9,24 @@ import { useIsGuest } from "@multica/core/permissions";
 import { threadListOptions } from "@multica/core/threads";
 import { useNavigation } from "../navigation";
 
-const ThreadLinksContext = createContext(false);
+const ThreadLinksContext = createContext({ hosted: false, isGuest: false });
 
 /**
- * Mounted by a host that has a Threads page (MMX-web). Without it, links to a
- * thread's backing issue open the issue view as before: desktop and DSH have
- * no `/threads` route yet.
+ * Mounted by a host that has a Threads page (MMX-web, MMX-DSH). Without it,
+ * links to a thread's backing issue open the issue view as before.
+ *
+ * Reads `useIsGuest` here (where the auth store and workspace context are
+ * initialized) rather than inside `useThreadRedirect`, so unhosted unit tests
+ * that render `IssueDetailRoute` without an auth store never throw.
  */
 export function ThreadLinksProvider({ children }: { children: ReactNode }) {
-  return <ThreadLinksContext.Provider value={true}>{children}</ThreadLinksContext.Provider>;
+  const wsId = useWorkspaceId();
+  const isGuest = useIsGuest(wsId);
+  return (
+    <ThreadLinksContext.Provider value={{ hosted: true, isGuest }}>
+      {children}
+    </ThreadLinksContext.Provider>
+  );
 }
 
 /**
@@ -27,10 +36,9 @@ export function ThreadLinksProvider({ children }: { children: ReactNode }) {
  * skip rendering the issue view.
  */
 export function useThreadRedirect(issueId: string | null | undefined, commentId?: string): boolean {
-  const hosted = useContext(ThreadLinksContext);
+  const { hosted, isGuest } = useContext(ThreadLinksContext);
   const enabled = useFeatureEnabled("mmx_threads");
   const wsId = useWorkspaceId();
-  const isGuest = useIsGuest(wsId);
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
   // GET /api/workspaces/:id/mmx/threads is member-only (403 for guests).
