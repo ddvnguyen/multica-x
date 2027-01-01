@@ -58,14 +58,14 @@ function UnreadDot({ className }: { className?: string }) {
  * that the Owner left: MOCT only calls offline after its 150s beat expiry.
  */
 function OwnerPresenceMark({ presence }: { presence: OwnerPresenceSnapshot | undefined }) {
-  const { t } = useT("layout");
+  const { t } = useT("moct");
   const state = presence?.state ?? "unknown";
   const label =
     state === "online"
-      ? t(($) => $.rail.owner_online)
+      ? t(($) => $.layout.rail.owner_online)
       : state === "offline"
-        ? t(($) => $.rail.owner_offline)
-        : t(($) => $.rail.owner_presence_unknown);
+        ? t(($) => $.layout.rail.owner_offline)
+        : t(($) => $.layout.rail.owner_presence_unknown);
   return (
     <span
       data-owner-presence={state}

@@ -264,11 +264,7 @@
     "history_group": "Historique des discussions",
     "agent_filter_placeholder": "Rechercher des agents...",
     "agent_needs_runtime": "Runtime requis",
-    "agent_needs_runtime_hint": "Associez un runtime avant de démarrer une discussion avec cet agent",
-    "tier": {
-      "tier_for_next_turn": "Tier pour le prochain tour",
-      "tier_auto": "Auto (le résolveur choisit)"
-    }
+    "agent_needs_runtime_hint": "Associez un runtime avant de démarrer une discussion avec cet agent"
   },
   "empty_state": {
     "first_time_title": "Discutez avec vos agents",
@@ -372,7 +368,6 @@
     "archive": "Archiver la discussion",
     "unarchive": "Désarchiver la discussion",
     "delete": "Supprimer la discussion",
-    "view_profile": "Voir le profil de l'agent",
     "title_menu_hint": "Cliquer pour les options, double-cliquer pour renommer"
   },
   "wakeup": {

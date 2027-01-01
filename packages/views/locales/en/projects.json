@@ -97,14 +97,7 @@
     "no_archived": "No archived projects",
     "search": "Search projects",
     "group_none": "No grouping",
-    "board_column_empty": "No projects",
-    "view_cards": "Cards",
-    "empty": "No projects yet",
-    "create_first": "Create your first project",
-    "search_placeholder": "Search projects...",
-    "selected_one": "{{count}} selected",
-    "selected_other": "{{count}} selected",
-    "clear_selection": "Clear selection"
+    "board_column_empty": "No projects"
   },
   "table": {
     "name": "Name",
@@ -301,17 +294,7 @@
     "section_status": "Status",
     "section_priority": "Priority",
     "section_lead": "Lead",
-    "view": "View",
-    "result_count_title": "Matching projects / all projects",
-    "filter_label": "Filter",
-    "filter_active_count_one": "{{count}} filter",
-    "filter_active_count_other": "{{count}} filters",
-    "clear_filters": "Clear filters",
-    "display": "Display",
-    "sort_by": "Sort by",
-    "direction_asc": "Ascending",
-    "direction_desc": "Descending",
-    "section_columns": "Columns"
+    "view": "View"
   },
   "intro": {
     "title": "Break big work into projects",
@@ -365,8 +348,7 @@
     "publish_title": "Make this project visible to the workspace?",
     "publish_description": "All workspace members will be able to see this project and its issues, comments, and attachments.",
     "done": "Done",
-    "retry": "Retry",
-    "admin_notice": "Workspace owners and admins always have access."
+    "retry": "Retry"
   },
   "archive": {
     "badge": "Archived",

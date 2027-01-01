@@ -78,7 +78,7 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 export function FreebuffAccountCard({ runtime }: { runtime: AgentRuntime }) {
-  const { t } = useT("runtimes");
+  const { t } = useT("moct");
   const [, setTick] = useState(0);
   const isFreebuff = runtime.provider === FREEBUFF_PROVIDER;
 
@@ -107,7 +107,7 @@ export function FreebuffAccountCard({ runtime }: { runtime: AgentRuntime }) {
     try {
       await addAccount.mutateAsync(runtime.id);
     } catch (error) {
-      toast.error(errorMessage(error, t(($) => $.freebuff.toast_add_failed)));
+      toast.error(errorMessage(error, t(($) => $.runtimes.freebuff.toast_add_failed)));
     }
   };
 
@@ -115,7 +115,7 @@ export function FreebuffAccountCard({ runtime }: { runtime: AgentRuntime }) {
     try {
       await setEngine.mutateAsync({ runtimeId: runtime.id, version });
     } catch (error) {
-      toast.error(errorMessage(error, t(($) => $.freebuff.engine_select_failed)));
+      toast.error(errorMessage(error, t(($) => $.runtimes.freebuff.engine_select_failed)));
     }
   };
 
@@ -123,7 +123,7 @@ export function FreebuffAccountCard({ runtime }: { runtime: AgentRuntime }) {
     <div className="rounded-lg border">
       <div className="flex items-center justify-between border-b px-4 py-2">
         <span className="text-caption font-semibold">
-          {t(($) => $.freebuff.title)}
+          {t(($) => $.runtimes.freebuff.title)}
         </span>
         <Button
           size="sm"
@@ -132,7 +132,7 @@ export function FreebuffAccountCard({ runtime }: { runtime: AgentRuntime }) {
           disabled={addAccount.isPending}
         >
           <Plus className="h-3.5 w-3.5" />
-          {t(($) => $.freebuff.add_account)}
+          {t(($) => $.runtimes.freebuff.add_account)}
         </Button>
       </div>
 
@@ -145,7 +145,7 @@ export function FreebuffAccountCard({ runtime }: { runtime: AgentRuntime }) {
 
       {accounts.length === 0 ? (
         <p className="px-4 py-3 text-caption text-muted-foreground">
-          {t(($) => $.freebuff.empty)}
+          {t(($) => $.runtimes.freebuff.empty)}
         </p>
       ) : (
         <ul className="divide-y">
@@ -178,28 +178,28 @@ function FreebuffEngineRow({
   pending: boolean;
   onChange: (version: string) => void | Promise<void>;
 }) {
-  const { t } = useT("runtimes");
+  const { t } = useT("moct");
   if (versions.length === 0) return null;
 
   return (
     <div className="flex items-center justify-between gap-3 border-b px-4 py-2">
       <span className="text-caption font-medium">
-        {t(($) => $.freebuff.engine_title)}
+        {t(($) => $.runtimes.freebuff.engine_title)}
       </span>
       <div className="flex items-center gap-2">
         {pinned ? (
           <span className="text-caption text-muted-foreground">
-            {t(($) => $.freebuff.engine_pinned_note)}
+            {t(($) => $.runtimes.freebuff.engine_pinned_note)}
           </span>
         ) : null}
         <select
           value={pinned}
           disabled={pending}
-          aria-label={t(($) => $.freebuff.engine_title)}
+          aria-label={t(($) => $.runtimes.freebuff.engine_title)}
           onChange={(e) => onChange(e.target.value)}
           className="rounded-md border bg-muted px-2 py-1 text-caption"
         >
-          <option value="">{t(($) => $.freebuff.engine_default)}</option>
+          <option value="">{t(($) => $.runtimes.freebuff.engine_default)}</option>
           {versions.map((v) => (
             <option key={v.version} value={v.version}>
               {v.commit ? `${v.version} (${v.commit.slice(0, 7)})` : v.version}
@@ -222,7 +222,7 @@ function FreebuffAccountRow({
   isDefault: boolean;
   onlyAccount: boolean;
 }) {
-  const { t } = useT("runtimes");
+  const { t } = useT("moct");
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [copied, setCopied] = useState(false);
   const removeAccount = useRemoveFreebuffAccount();
@@ -232,7 +232,7 @@ function FreebuffAccountRow({
   const expiry = useMemo(() => formatClock(account.expires_at), [account.expires_at]);
   const loginUrl = account.login_url ?? null;
   const state = account.state;
-  const name = account.label || t(($) => $.freebuff.new_account);
+  const name = account.label || t(($) => $.runtimes.freebuff.new_account);
 
   const run = async (action: () => Promise<unknown>, failed: string) => {
     try {
@@ -246,10 +246,10 @@ function FreebuffAccountRow({
     if (!loginUrl) return;
     if (await copyText(loginUrl)) {
       setCopied(true);
-      toast.success(t(($) => $.freebuff.link_copied));
+      toast.success(t(($) => $.runtimes.freebuff.link_copied));
       setTimeout(() => setCopied(false), 1500);
     } else {
-      toast.error(t(($) => $.freebuff.link_copy_failed));
+      toast.error(t(($) => $.runtimes.freebuff.link_copy_failed));
     }
   };
 
@@ -258,17 +258,17 @@ function FreebuffAccountRow({
       case "connected":
         return null;
       case "requested":
-        return t(($) => $.freebuff.state_requested);
+        return t(($) => $.runtimes.freebuff.state_requested);
       case "awaiting_login":
-        return t(($) => $.freebuff.state_awaiting_login);
+        return t(($) => $.runtimes.freebuff.state_awaiting_login);
       case "signed_out":
-        return t(($) => $.freebuff.state_signed_out);
+        return t(($) => $.runtimes.freebuff.state_signed_out);
       case "failed":
-        return t(($) => $.freebuff.state_failed);
+        return t(($) => $.runtimes.freebuff.state_failed);
       case "removing":
-        return t(($) => $.freebuff.state_removing);
+        return t(($) => $.runtimes.freebuff.state_removing);
       default:
-        return t(($) => $.freebuff.state_unknown);
+        return t(($) => $.runtimes.freebuff.state_unknown);
     }
   })();
 
@@ -280,7 +280,7 @@ function FreebuffAccountRow({
             <span className="truncate text-caption font-medium">{name}</span>
             {isDefault ? (
               <span className="rounded-xs bg-muted px-1.5 py-0.5 text-caption text-muted-foreground">
-                {t(($) => $.freebuff.default_badge)}
+                {t(($) => $.runtimes.freebuff.default_badge)}
               </span>
             ) : null}
           </div>
@@ -298,11 +298,11 @@ function FreebuffAccountRow({
               onClick={() =>
                 run(
                   () => setDefault.mutateAsync({ runtimeId, accountId: account.id }),
-                  t(($) => $.freebuff.toast_action_failed),
+                  t(($) => $.runtimes.freebuff.toast_action_failed),
                 )
               }
             >
-              {t(($) => $.freebuff.make_default)}
+              {t(($) => $.runtimes.freebuff.make_default)}
             </Button>
           ) : null}
           {state === "signed_out" || state === "failed" ? (
@@ -313,11 +313,11 @@ function FreebuffAccountRow({
               onClick={() =>
                 run(
                   () => retryLogin.mutateAsync({ runtimeId, accountId: account.id }),
-                  t(($) => $.freebuff.toast_action_failed),
+                  t(($) => $.runtimes.freebuff.toast_action_failed),
                 )
               }
             >
-              {t(($) => $.freebuff.sign_in_again)}
+              {t(($) => $.runtimes.freebuff.sign_in_again)}
             </Button>
           ) : null}
           {state === "removing" ? null : confirmingRemove ? (
@@ -329,19 +329,19 @@ function FreebuffAccountRow({
                 onClick={() =>
                   run(
                     () => removeAccount.mutateAsync({ runtimeId, accountId: account.id }),
-                    t(($) => $.freebuff.toast_action_failed),
+                    t(($) => $.runtimes.freebuff.toast_action_failed),
                   )
                 }
               >
-                {t(($) => $.freebuff.confirm_remove)}
+                {t(($) => $.runtimes.freebuff.confirm_remove)}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setConfirmingRemove(false)}>
-                {t(($) => $.freebuff.cancel)}
+                {t(($) => $.runtimes.freebuff.cancel)}
               </Button>
             </>
           ) : (
             <Button size="sm" variant="ghost" onClick={() => setConfirmingRemove(true)}>
-              {t(($) => $.freebuff.remove)}
+              {t(($) => $.runtimes.freebuff.remove)}
             </Button>
           )}
         </div>
@@ -350,20 +350,20 @@ function FreebuffAccountRow({
       {state === "awaiting_login" && loginUrl ? (
         <div className="space-y-2">
           <p className="text-caption text-muted-foreground">
-            {t(($) => $.freebuff.open_link_hint)}
-            {expiry ? ` · ${t(($) => $.freebuff.link_expires, { time: expiry })}` : ""}
+            {t(($) => $.runtimes.freebuff.open_link_hint)}
+            {expiry ? ` · ${t(($) => $.runtimes.freebuff.link_expires, { time: expiry })}` : ""}
           </p>
           <div className="flex items-stretch gap-1.5">
             <input
               readOnly
               value={loginUrl}
-              aria-label={t(($) => $.freebuff.link_label)}
+              aria-label={t(($) => $.runtimes.freebuff.link_label)}
               onFocus={(e) => e.currentTarget.select()}
               className="min-w-0 flex-1 rounded-md border bg-muted px-3 py-1.5 text-caption"
             />
             <Button size="sm" variant="outline" onClick={handleCopy}>
               {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              {t(($) => $.freebuff.copy_link)}
+              {t(($) => $.runtimes.freebuff.copy_link)}
             </Button>
             <Button
               size="sm"
@@ -371,7 +371,7 @@ function FreebuffAccountRow({
               onClick={() => openExternal(loginUrl, { webTarget: "new-tab" })}
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              {t(($) => $.freebuff.open_link)}
+              {t(($) => $.runtimes.freebuff.open_link)}
             </Button>
           </div>
         </div>
@@ -389,7 +389,7 @@ function FreebuffAccountRow({
 // What a connected account is worth right now. Every part is optional: the
 // daemon reports whatever the account host told it.
 function FreebuffStatusDetails({ account }: { account: FreebuffAccount }) {
-  const { t } = useT("runtimes");
+  const { t } = useT("moct");
   const status = account.status ?? null;
   const credit = status?.credit ?? null;
   const prices = status?.prices ?? null;
@@ -408,13 +408,13 @@ function FreebuffStatusDetails({ account }: { account: FreebuffAccount }) {
       <div className="flex items-start gap-2">
         <Timer className="mt-0.5 h-4 w-4 shrink-0 text-faint-foreground" />
         <div className="min-w-0 flex-1">
-          <div className="text-caption font-medium">{t(($) => $.freebuff.session_title)}</div>
+          <div className="text-caption font-medium">{t(($) => $.runtimes.freebuff.session_title)}</div>
           <div className="mt-0.5 text-caption text-muted-foreground">
             {sessionState
-              ? `${t(($) => $.freebuff.session_state, { state: sessionState })}${
-                  remaining ? ` · ${t(($) => $.freebuff.session_remaining, { time: remaining })}` : ""
+              ? `${t(($) => $.runtimes.freebuff.session_state, { state: sessionState })}${
+                  remaining ? ` · ${t(($) => $.runtimes.freebuff.session_remaining, { time: remaining })}` : ""
                 }`
-              : t(($) => $.freebuff.session_none)}
+              : t(($) => $.runtimes.freebuff.session_none)}
           </div>
         </div>
       </div>
@@ -422,16 +422,16 @@ function FreebuffStatusDetails({ account }: { account: FreebuffAccount }) {
       <div className="flex items-start gap-2">
         <Wallet className="mt-0.5 h-4 w-4 shrink-0 text-faint-foreground" />
         <div className="min-w-0 flex-1">
-          <div className="text-caption font-medium">{t(($) => $.freebuff.credit_title)}</div>
+          <div className="text-caption font-medium">{t(($) => $.runtimes.freebuff.credit_title)}</div>
           <div className="mt-0.5 text-caption text-muted-foreground">
-            {t(($) => $.freebuff.credit_daily, {
+            {t(($) => $.runtimes.freebuff.credit_daily, {
               remaining: credit?.dailyRemaining ?? 0,
               limit: credit?.dailyLimit ?? 0,
             })}
           </div>
           {credit?.balance != null ? (
             <div className="text-caption text-muted-foreground">
-              {t(($) => $.freebuff.credit_total, { total: credit.balance })}
+              {t(($) => $.runtimes.freebuff.credit_total, { total: credit.balance })}
             </div>
           ) : null}
         </div>
@@ -439,7 +439,7 @@ function FreebuffStatusDetails({ account }: { account: FreebuffAccount }) {
 
       {prices && Object.keys(prices).length > 0 ? (
         <div className="text-caption">
-          <div className="font-medium">{t(($) => $.freebuff.prices_title)}</div>
+          <div className="font-medium">{t(($) => $.runtimes.freebuff.prices_title)}</div>
           <div className="mt-1 space-y-0.5">
             {Object.entries(prices).map(([model, price]) => (
               <div key={model} className="flex justify-between gap-3 text-muted-foreground">

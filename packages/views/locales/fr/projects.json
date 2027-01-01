@@ -97,14 +97,7 @@
     "no_archived": "Aucun projet archivé",
     "search": "Rechercher des projets",
     "group_none": "Aucun regroupement",
-    "board_column_empty": "Aucun projet",
-    "view_cards": "Cartes",
-    "empty": "Aucun projet pour l'instant",
-    "create_first": "Créez votre premier projet",
-    "search_placeholder": "Rechercher des projets...",
-    "selected_one": "{{count}} sélectionné",
-    "selected_other": "{{count}} sélectionnés",
-    "clear_selection": "Effacer la sélection"
+    "board_column_empty": "Aucun projet"
   },
   "table": {
     "name": "Nom",
@@ -301,17 +294,7 @@
     "section_status": "Statut",
     "section_priority": "Priorité",
     "section_lead": "Responsable",
-    "view": "Vue",
-    "result_count_title": "Projets correspondants / tous les projets",
-    "filter_label": "Filtrer",
-    "filter_active_count_one": "{{count}} filtre",
-    "filter_active_count_other": "{{count}} filtres",
-    "clear_filters": "Effacer les filtres",
-    "display": "Affichage",
-    "sort_by": "Trier par",
-    "direction_asc": "Croissant",
-    "direction_desc": "Décroissant",
-    "section_columns": "Colonnes"
+    "view": "Vue"
   },
   "intro": {
     "title": "Découpez les grands chantiers en projets",
@@ -365,8 +348,7 @@
     "publish_title": "Rendre ce projet visible à tout l’espace de travail ?",
     "publish_description": "Tous les membres pourront voir ce projet, ses tâches, commentaires et pièces jointes.",
     "done": "Terminé",
-    "retry": "Réessayer",
-    "admin_notice": "Les owner et admin de l’espace de travail ont toujours accès."
+    "retry": "Réessayer"
   },
   "archive": {
     "badge": "Archivé",

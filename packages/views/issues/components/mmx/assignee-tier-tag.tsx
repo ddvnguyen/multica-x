@@ -89,6 +89,7 @@ function InlineTierTag({
   runtimeId?: string | null;
 }) {
   const { t: tAgents } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const wsId = useWorkspaceId();
   const { data: tiers } = useQuery({
     ...modelTiersOptions(wsId),
@@ -129,7 +130,7 @@ function InlineTierTag({
           render={
             <span
               data-testid="assignee-tier-info"
-              aria-label={tAgents(($) => $.profile_card.tier_label)}
+              aria-label={tMoct(($) => $.agents.profile_card.tier_label)}
               tabIndex={0}
               className="inline-flex shrink-0 cursor-default items-center text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring @min-[12rem]/assignee:hidden"
             >
@@ -139,7 +140,7 @@ function InlineTierTag({
         />
         <TooltipContent side="top" className="flex-col items-start gap-0.5">
           <span>
-            {tAgents(($) => $.profile_card.tier_label)}: {name || (tierId ? tierId.slice(0, 8) : "auto")}
+            {tMoct(($) => $.agents.profile_card.tier_label)}: {name || (tierId ? tierId.slice(0, 8) : "auto")}
           </span>
           <span>
             {tAgents(($) => $.profile_card.runtime_label)}: {runtimeLabel}

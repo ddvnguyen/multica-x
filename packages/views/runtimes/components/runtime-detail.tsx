@@ -417,6 +417,7 @@ function RuntimeProperties({
 }) {
   const { t } = useT("runtimes");
   const { t: tLayout } = useT("layout");
+  const { t: tMoct } = useT("moct");
   const healthLabel = useHealthLabel();
   const daemonShort = shortDaemonId(runtime.daemon_id);
   const wsId = useWorkspaceId();
@@ -504,7 +505,7 @@ function RuntimeProperties({
         </div>
       </ObjectPanelSection>
       <MachineRuntimeLimitField runtime={runtime} canEdit={canEditVisibility} />
-      <ObjectPanelSection title={t(($) => $.session_policy.title)}>
+      <ObjectPanelSection title={tMoct(($) => $.runtimes.session_policy.title)}>
         <div className="px-3 py-2">
           <SessionPolicyEditor
             level={runtime.session_policy ?? null}

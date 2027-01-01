@@ -32,18 +32,7 @@
       "fallback": "拉取 skill 列表時出錯。",
       "retry": "重試"
     },
-    "supporting_data_warning": "部分工作區資料載入失敗。建立者歸屬、執行時名稱、編輯權限可能顯示不完整。",
-    "learn_more": "瞭解更多 →",
-    "search_placeholder": "搜尋 skill...",
-    "empty": {
-      "title": "還沒有 skill",
-      "description": "建立或匯入一個 skill。"
-    },
-    "intro_banner": {
-      "title": "在工作區內共享。",
-      "body": "任何成員都可以建立 skill、從 URL 或本地資料夾匯入、或從本地執行時複製——之後所有智慧體都能用它。",
-      "highlight": "本地執行時裡的 skill 在你複製過來之前是私有的。"
-    }
+    "supporting_data_warning": "部分工作區資料載入失敗。建立者歸屬、執行時名稱、編輯權限可能顯示不完整。"
   },
   "table": {
     "name": "名稱",
@@ -61,7 +50,6 @@
     "source_clawhub": "來自 ClawHub",
     "source_skills_sh": "來自 Skills.sh",
     "source_github": "來自 GitHub",
-    "by_creator": "由 {{name}} 建立",
     "restricted_tooltip": "僅指定成員可以檢視"
   },
   "actions": {
@@ -94,27 +82,14 @@
     "cancel": "取消",
     "add_confirm": "新增（{{num}}）",
     "adding": "新增中...",
-    "added_multi_toast_other": "已新增到 {{count}} 個 AI 代理",
-    "selected": "已選 {{count}} 項",
-    "clear_selection": "清除選擇"
+    "added_multi_toast_other": "已新增到 {{count}} 個 AI 代理"
   },
   "toolbar": {
     "section_usage": "使用狀態",
     "section_labels": "標籤",
     "filter_search_placeholder": "篩選...",
     "no_labels": "還沒有標籤",
-    "no_results": "無結果",
-    "manage_labels": "管理標籤...",
-    "manage_labels_title": "Skill 標籤",
-    "result_count_title": "當前結果 / 全部 skill",
-    "filter_label": "篩選",
-    "filter_active_count_other": "{{count}} 項篩選",
-    "clear_filters": "清除篩選",
-    "display": "顯示",
-    "sort_by": "排序",
-    "direction_asc": "升序",
-    "direction_desc": "降序",
-    "section_columns": "顯示列"
+    "no_results": "無結果"
   },
   "detail": {
     "read_only": "只讀",
@@ -147,6 +122,10 @@
       "fallback": "這個 skill 可能已被刪除，或你沒有訪問權限。",
       "back": "返回 Skills"
     },
+    "no_access": {
+      "title": "你沒有存取該技能的權限",
+      "hint": "請聯絡它的建立者或工作區管理員新增你。"
+    },
     "toast_saved": "已儲存 skill",
     "toast_save_failed": "儲存 skill 失敗",
     "toast_saved_version": "已儲存為 v{{version}}",
@@ -166,9 +145,7 @@
         "cancel": "取消",
         "confirm": "更新",
         "refreshing": "更新中..."
-      },
-      "button": "更新",
-      "tooltip": "從來源重新下載這個 skill"
+      }
     },
     "delete_dialog": {
       "title": "刪除這個 skill？",
@@ -194,10 +171,7 @@
       }
     },
     "header": {
-      "files_other": "{{count}} 個檔案",
-      "used_by_other": "{{count}} 個智慧體在用",
-      "updated": "{{when}}更新",
-      "updated_by": "{{name}} 於{{when}}更新"
+      "files_other": "{{count}} 個檔案"
     },
     "overview": {
       "properties": "屬性",
@@ -209,11 +183,7 @@
       "permissions_owner": "你可以編輯和刪除該技能。改動將在 AI 代理下次執行時生效。",
       "permissions_locked_creator": "只有建立者（{{name}}）或工作區管理員可以編輯該技能。",
       "permissions_locked": "只有建立者或工作區管理員可以編輯該技能。",
-      "character_count_other": "{{count}} 個字元",
-      "character_count": "{{count}} 個字元",
-      "properties_hint": "這些欄位與 SKILL.md 的 frontmatter 保持同步。",
-      "used_by_other": "被 {{count}} 個智慧體使用",
-      "properties_help": "關於 skill 屬性"
+      "character_count_other": "{{count}} 個字元"
     },
     "files": {
       "list_aria": "技能檔案",
@@ -273,18 +243,6 @@
       "version": "版本",
       "no_versions": "暫無版本"
     },
-    "all_skills": "全部 skill",
-    "delete_aria": "刪除 skill",
-    "delete_tooltip": "刪除 skill",
-    "tabs": {
-      "aria": "技能分區",
-      "overview": "概覽",
-      "files_other": "檔案 {{count}}"
-    },
-    "no_access": {
-      "title": "你沒有存取該技能的權限",
-      "hint": "請聯絡它的建立者或工作區管理員新增你。"
-    },
     "access": {
       "title": "存取權限",
       "group_label": "誰可以檢視該技能",
@@ -325,10 +283,6 @@
       "runtime": {
         "title": "從執行時複製",
         "desc": "把本地執行時裡已裝好的 skill 提升到工作區。"
-      },
-      "chooser": {
-        "title": "新建 skill",
-        "desc": "選擇新增 skill 的方式。"
       }
     },
     "manual": {
@@ -369,9 +323,7 @@
       "uncertain_manual": "匯入結果尚不確定，且無法確認壓縮包內的 skill 名稱。再次匯入此壓縮包前，請先手動核對 skill 列表。",
       "check_failed": "無法核對 skill 列表，結果不確定的匯入項目仍保持鎖定。請重新核對，或前往列表手動查看。",
       "workspace_changed": "工作區已切換，後續匯入已停止。請關閉此對話框，並在目標工作區重新開啟。",
-      "summary": "成功 {{success}} 個 · 失敗或待核對 {{failed}} 個",
-      "folder_label": "資料夾",
-      "archive_label": "壓縮包"
+      "summary": "成功 {{success}} 個 · 失敗或待核對 {{failed}} 個"
     },
     "url": {
       "url_label": "Skill URL",
@@ -385,9 +337,7 @@
       "fallback_error": "匯入失敗",
       "cancel": "取消",
       "toast_imported": "已匯入 skill"
-    },
-    "back": "返回",
-    "back_aria": "返回方式選擇"
+    }
   },
   "runtime_import": {
     "runtime_label": "執行時",
@@ -441,11 +391,7 @@
     "bulk_ready_other": "已選擇 {{count}} 個 skill",
     "bulk_import_button_other": "匯入 {{count}} 個 skill",
     "conflict_bulk_title_other": "{{count}} 個 skill 需要處理衝突",
-    "conflict_footer_other": "還有 {{count}} 個衝突決策待處理。",
-    "bulk_ready": "已選擇 {{count}} 個 skill",
-    "bulk_import_button": "匯入 {{count}} 個 skill",
-    "conflict_bulk_title": "{{count}} 個 skill 需要處理衝突",
-    "conflict_footer": "還有 {{count}} 個衝突決策待處理。"
+    "conflict_footer_other": "還有 {{count}} 個衝突決策待處理。"
   },
   "file_tree": {
     "no_files": "無檔案",

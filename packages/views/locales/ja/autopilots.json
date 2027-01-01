@@ -15,14 +15,6 @@
     },
     "no_matches": "該当する自動化はありません",
     "retry": "再試行",
-    "last_run_empty": "--",
-    "title": "オートパイロット",
-    "start_blank": "ゼロから始める",
-    "empty": {
-      "title": "まだオートパイロットがありません",
-      "hint": "AI エージェントの繰り返し作業をスケジュールしましょう。テンプレートを選ぶか、ゼロから始められます。"
-    },
-    "scope_all": "すべて",
     "next_run_after": "{{date}}以降"
   },
   "status": {
@@ -124,10 +116,7 @@
       "confirm": "削除",
       "deleting": "削除中..."
     },
-    "paused_project_archived": "プロジェクトがアーカイブされたため一時停止しました。プロジェクトを復元してから再度有効にしてください。",
-    "run_blocked_issue_limit_reached": "実行されませんでした — ワークスペースのタスク数上限に達しました",
-    "section_properties": "プロパティ",
-    "section_danger": "危険な操作"
+    "paused_project_archived": "プロジェクトがアーカイブされたため一時停止しました。プロジェクトを復元してから再度有効にしてください。"
   },
   "access": {
     "title": "アクセス管理",
@@ -404,11 +393,7 @@
         "description": "タスクを作成せず、静かに実行します"
       }
     },
-    "event_filter_condition_all": "かつ本文がすべての条件を満たす",
-    "section_agent": "エージェント",
-    "subscribers_empty": "購読者はいません。チームメイトを追加すると、毎回通知されます",
-    "subscribers_no_results": "一致するメンバーはいません",
-    "event_filter_add": "追加"
+    "event_filter_condition_all": "かつ本文がすべての条件を満たす"
   },
   "schedule_editor": {
     "time_label": "時刻",
@@ -513,16 +498,7 @@
     "section_assignee": "担当",
     "section_mode": "モード",
     "section_trigger": "トリガー",
-    "section_creator": "作成者",
-    "result_count_title": "該当する自動化 / すべての自動化",
-    "filter_label": "フィルター",
-    "filter_active_count_other": "{{count}} 件のフィルター",
-    "clear_filters": "フィルターをクリア",
-    "display": "表示",
-    "sort_by": "並び替え",
-    "direction_asc": "昇順",
-    "direction_desc": "降順",
-    "section_columns": "列"
+    "section_creator": "作成者"
   },
   "actions": {
     "row_menu": "自動化の操作",
@@ -538,9 +514,7 @@
       "deleting": "削除中…",
       "title_multiple": "{{count}} 件のオートパイロットを削除しますか？",
       "description_single": "「{{name}}」とその実行履歴を完全に削除します。"
-    },
-    "selected_other": "{{count}} 件選択中",
-    "clear_selection": "選択を解除"
+    }
   },
   "wakeups": {
     "title": "タスクのウェイクアップ",
@@ -639,17 +613,7 @@
       "edit_instruction": "既定の指示を編集",
       "view_instruction": "既定の指示を表示"
     },
-    "banner_single": "1 件のウェイクアップが自動一時停止されました：{{issue}}「{{condition}}」— {{reason}}",
-    "batch_result": "無効化：{{succeeded}} 件。失敗：{{failed}} 件。",
-    "scope": "範囲",
-    "search": "タスク・エージェントを検索",
-    "empty": "ルールはまだありません",
-    "selected": "{{count}} 件選択中",
-    "clear": "選択を解除",
-    "results": "{{page}} ページ · {{count}} 件",
-    "previous": "前へ",
-    "next_page": "次へ",
-    "clear_filters": "フィルターを解除"
+    "banner_single": "1 件のウェイクアップが自動一時停止されました：{{issue}}「{{condition}}」— {{reason}}"
   },
   "intro": {
     "label": "オートパイロット",

@@ -1456,7 +1456,7 @@ function MentionRow({
       {item.type === "agent" && (
         <span className="ml-auto shrink-0 text-micro text-muted-foreground">
           {item.isRole
-            ? t(($) => $.mention.role_badge)
+            ? tMoct(($) => $.editor.mention.role_badge)
             : t(($) => $.mention.agent_badge)}
         </span>
       )}
@@ -2098,7 +2098,7 @@ export function buildTierPickItems(qc: QueryClient, query: string, role?: string
 
 export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; command: (item: TierPickItem) => void }>(
   function TierPickList({ items, command }, ref) {
-    const { t } = useT("editor");
+    const { t } = useT("moct");
     const [selected, setSelected] = useState(0);
     const wsId = getCurrentWsId() ?? "";
     const qc = useQueryClient();
@@ -2135,7 +2135,7 @@ export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; 
         data-mc="editor-menu"
         data-kind="tier"
         role="listbox"
-        aria-label={t(($) => $.mention.tier_list_label)}
+        aria-label={t(($) => $.editor.mention.tier_list_label)}
         className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto overscroll-contain rounded-md border bg-popover py-1 shadow-surface"
       >
         {items.map((item, i) => {
@@ -2165,7 +2165,7 @@ export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; 
             onMouseEnter={() => setSelected(i)}
           >
             {item.isAuto ? (
-              <span className="font-medium">{t(($) => $.mention.tier_auto)}</span>
+              <span className="font-medium">{t(($) => $.editor.mention.tier_auto)}</span>
             ) : (
               <span className="block min-w-0 flex-1">
                 <span className="block truncate text-label font-medium">#{item.name}</span>
@@ -2184,8 +2184,8 @@ export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; 
             {item.disabled ? (
               <span className="ml-auto shrink-0 text-muted-foreground">
                 {item.disabledReason === "owner_only"
-                  ? t(($) => $.mention.tier_owner_only)
-                  : t(($) => $.mention.tier_disabled)}
+                  ? t(($) => $.editor.mention.tier_owner_only)
+                  : t(($) => $.editor.mention.tier_disabled)}
               </span>
             ) : null}
           </button>

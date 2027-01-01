@@ -256,11 +256,7 @@
     "history_group": "歷史對話",
     "agent_filter_placeholder": "搜尋 AI 代理...",
     "agent_needs_runtime": "需繫結執行時",
-    "agent_needs_runtime_hint": "請先繫結執行時，再與該 AI 代理開始對話",
-    "tier": {
-      "tier_for_next_turn": "下一回合的層級",
-      "tier_auto": "自動（由解析器選擇）"
-    }
+    "agent_needs_runtime_hint": "請先繫結執行時，再與該 AI 代理開始對話"
   },
   "empty_state": {
     "first_time_title": "和你的 AI 代理對話",
@@ -364,7 +360,6 @@
     "delete": "刪除會話",
     "archive": "歸檔會話",
     "unarchive": "取消歸檔",
-    "view_profile": "檢視智慧體資料",
     "title_menu_hint": "按一下展開選單，連按兩下重新命名"
   },
   "wakeup": {

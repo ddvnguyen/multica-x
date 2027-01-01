@@ -25,6 +25,7 @@ export function MachinePropertiesPanel({
 }) {
   const { t } = useT("runtimes");
   const { t: tLayout } = useT("layout");
+  const { t: tMoct } = useT("moct");
   const healthLabel = useHealthLabel();
   const timeAgo = useTimeAgo();
   const wsId = useWorkspaceId();
@@ -112,7 +113,7 @@ export function MachinePropertiesPanel({
         )}
       </ObjectPanelSection>
       {runtime && (
-        <ObjectPanelSection title={t(($) => $.session_policy.title)}>
+        <ObjectPanelSection title={tMoct(($) => $.runtimes.session_policy.title)}>
           <div className="px-3 py-2 space-y-2">
             {machine.runtimes.length > 1 && (
               <select

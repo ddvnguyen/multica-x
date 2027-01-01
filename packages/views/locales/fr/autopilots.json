@@ -15,14 +15,6 @@
     },
     "no_matches": "Aucune automatisation correspondante",
     "retry": "Réessayer",
-    "last_run_empty": "--",
-    "title": "Automatisation",
-    "start_blank": "Partir de zéro",
-    "empty": {
-      "title": "Aucune automatisation pour l'instant",
-      "hint": "Planifiez du travail récurrent pour vos agents IA. Choisissez un modèle ou partez de zéro."
-    },
-    "scope_all": "Toutes",
     "next_run_after": "Après le {{date}}"
   },
   "status": {
@@ -124,10 +116,7 @@
       "confirm": "Supprimer",
       "deleting": "Suppression..."
     },
-    "paused_project_archived": "En pause car son projet a été archivé. Restaurez le projet, puis réactivez cette automatisation.",
-    "run_blocked_issue_limit_reached": "Non déclenchée : l'espace de travail a atteint sa limite de tâches",
-    "section_properties": "Propriétés",
-    "section_danger": "Zone de danger"
+    "paused_project_archived": "En pause car son projet a été archivé. Restaurez le projet, puis réactivez cette automatisation."
   },
   "access": {
     "title": "Gérer l'accès",
@@ -405,11 +394,7 @@
         "description": "Exécution silencieuse, aucune tâche créée"
       }
     },
-    "event_filter_condition_all": "Et la charge utile remplit toutes les conditions",
-    "section_agent": "Agent",
-    "subscribers_empty": "Aucun abonné — ajoutez un coéquipier pour le notifier à chaque exécution",
-    "subscribers_no_results": "Aucun membre correspondant",
-    "event_filter_add": "Ajouter"
+    "event_filter_condition_all": "Et la charge utile remplit toutes les conditions"
   },
   "schedule_editor": {
     "time_label": "Heure",
@@ -514,17 +499,7 @@
     "section_assignee": "Assigné à",
     "section_mode": "Mode",
     "section_trigger": "Déclencheur",
-    "section_creator": "Créé par",
-    "result_count_title": "Automatisations correspondantes / toutes les automatisations",
-    "filter_label": "Filtrer",
-    "filter_active_count_one": "{{count}} filtre",
-    "filter_active_count_other": "{{count}} filtres",
-    "clear_filters": "Effacer les filtres",
-    "display": "Affichage",
-    "sort_by": "Trier par",
-    "direction_asc": "Croissant",
-    "direction_desc": "Décroissant",
-    "section_columns": "Colonnes"
+    "section_creator": "Créé par"
   },
   "actions": {
     "row_menu": "Actions de l'automatisation",
@@ -541,10 +516,7 @@
       "deleting": "Suppression…",
       "title_multiple": "Supprimer {{count}} autopilotes ?",
       "description_single": "« {{name}} » et son historique d'exécution seront définitivement supprimés."
-    },
-    "selected_one": "{{count}} sélectionnée",
-    "selected_other": "{{count}} sélectionnées",
-    "clear_selection": "Effacer la sélection"
+    }
   },
   "wakeups": {
     "title": "Réveils de tâches",
@@ -645,17 +617,7 @@
       "edit_instruction": "Modifier l’instruction par défaut",
       "view_instruction": "Voir l’instruction par défaut"
     },
-    "banner_single": "1 réveil a été mis en pause automatiquement : {{issue}} « {{condition}} » — {{reason}}",
-    "batch_result": "Désactivés : {{succeeded}}. Échecs : {{failed}}.",
-    "scope": "Périmètre",
-    "search": "Rechercher des tâches ou agents",
-    "empty": "Aucune règle de réveil",
-    "selected": "{{count}} sélectionnés",
-    "clear": "Effacer la sélection",
-    "results": "Page {{page}} · {{count}} résultats",
-    "previous": "Précédent",
-    "next_page": "Suivant",
-    "clear_filters": "Effacer les filtres"
+    "banner_single": "1 réveil a été mis en pause automatiquement : {{issue}} « {{condition}} » — {{reason}}"
   },
   "intro": {
     "label": "Automatisation",

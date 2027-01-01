@@ -13,7 +13,6 @@
     "no_matches": "No squads match",
     "row_menu": "Squad actions",
     "archive_action": "Archive",
-    "empty_no_squads": "No squads yet.",
     "create_blank": "Create blank squad",
     "create_blank_desc": "Start from scratch with agents in this workspace",
     "import_action": "Import squad",
@@ -73,10 +72,7 @@
     "status_unstable": "Unstable",
     "status_archived": "Archived",
     "issue_status_blocked": "blocked",
-    "active_issue_more": "and {{count}} more",
-    "section_count_one": "{{count}} member in this squad",
-    "section_count_other": "{{count}} members in this squad",
-    "last_active_label": "last active {{time}}"
+    "active_issue_more": "and {{count}} more"
   },
   "detail": {
     "assign_work": "Assign work",
@@ -179,32 +175,6 @@
       "role_testing": "Testing",
       "role_product": "Product"
     }
-  },
-  "toolbar": {
-    "display": "Display",
-    "sort_by": "Sort by",
-    "direction_asc": "Ascending",
-    "direction_desc": "Descending",
-    "section_columns": "Columns",
-    "result_count_title": "Matching squads / all squads",
-    "filter_label": "Filter",
-    "filter_active_count_one": "{{count}} filter",
-    "filter_active_count_other": "{{count}} filters",
-    "clear_filters": "Clear filters"
-  },
-  "inspector": {
-    "details_section": "Details",
-    "archive_button": "Archive"
-  },
-  "discard_changes_dialog": {
-    "title": "Discard unsaved changes?",
-    "description": "You have unsaved changes on this tab. Switching tabs will discard them.",
-    "keep_editing": "Keep editing",
-    "discard_button": "Discard"
-  },
-  "detail_tabs": {
-    "members": "Members",
-    "instructions": "Instructions"
   },
   "export_dialog": {
     "title": "Export {{name}}",
