@@ -1465,7 +1465,7 @@ func (s *TaskService) EnqueueTaskForIssueByActor(ctx context.Context, issue db.I
 // persisted on the task so both old and current daemons can render it in the
 // run's opening prompt. Empty text behaves like EnqueueTaskForIssueByActor.
 func (s *TaskService) EnqueueTaskForIssueWithHandoff(ctx context.Context, issue db.Issue, handoffNote string, actorUserID pgtype.UUID) (db.AgentTaskQueue, error) {
-	return s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, handoffNote, actorUserID, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived)
+	return s.EnqueueTaskForIssueWithTierHandoff(ctx, issue, handoffNote, actorUserID, false, TierTriggerOverride{})
 }
 
 // EnqueueTaskForWorkflowHandoff starts the agent assignee's run for a workflow
@@ -1918,8 +1918,6 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 	if err != nil {
 		return db.AgentTaskQueue{}, err
 	}
-	// M-351 auto path, or the M-359 explicit pick when override is set. A Role
-	// pick is authorized against the human the actor acts for (M-597).
 	tierRequester := actorUserID
 	if roleRunEnabled(ctx, s, agent) {
 		tierRequester = rolePickRequester(actorUserID, rolePickOriginator)
