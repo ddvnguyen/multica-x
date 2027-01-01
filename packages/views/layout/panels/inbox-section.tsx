@@ -61,6 +61,7 @@ import { useTypeLabels } from "../../inbox/components/inbox-detail-label";
 import { InboxActorAvatar, InboxActorLine } from "../../inbox/components/inbox-actor";
 import { InboxFilterMenu } from "../../inbox/components/inbox-filter-menu";
 import { InboxSnoozeMenu } from "../../inbox/components/inbox-snooze-menu";
+import { InboxRowTier } from "../../inbox/components/mmx/inbox-row-tier";
 import { useInboxSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
 import { useInboxIssuePrefetch, useRowHoverIntent } from "../../inbox/components/use-inbox-issue-prefetch";
@@ -1206,6 +1207,7 @@ const InboxRow = memo(function InboxRow({
               <>
                 {titleText}
                 {statusText}
+                <InboxRowTier stamp={item.latest_run} compact />
                 {agentBadge}
                 {kept ? (
                   <>
@@ -1245,6 +1247,7 @@ const InboxRow = memo(function InboxRow({
                   </span>
                   {/* The agents hold the title line's time slot, so the time moves down. */}
                   {agents && <span className={timeClass}>{timeAgo(at)}</span>}
+                  <InboxRowTier stamp={item.latest_run} compact={false} />
                   {dot}
                 </span>
               </>

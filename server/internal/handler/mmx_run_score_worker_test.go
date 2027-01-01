@@ -199,8 +199,46 @@ func TestMmxRunScoreWorker_UnsourcedMetricsStayNull(t *testing.T) {
 		t.Fatalf("read row: %v", err)
 	}
 	if turns != nil || inputTok != nil || expected != nil || lift != nil || ciFirst != nil ||
-		acEvidence != nil || skills != nil || identity != nil || warm != nil || cost != nil || tier != nil {
+		acEvidence != nil || skills != nil || warm != nil || cost != nil || tier != nil {
 		t.Fatal("unsourced metrics must be NULL, never 0")
+	}
+	// Identity is derived server-side, so it is set even for an otherwise
+	// unsourced run.
+	if identity == nil {
+		t.Fatal("identity_score must be derived, not NULL")
+	}
+}
+
+func TestMmxRunScoreWorker_IdentityChecks(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	issueID := createIssueForMmxIntake(t, "mmx run score identity")
+	agentID := dbfx.Agent(t, "mmx-run-score-identity-agent", testRuntimeID)
+	taskID := insertMmxScoreTask(t, agentID, issueID, "completed", "", "", true)
+	// Two comments break the budget; the system row must not count as a third.
+	for _, kind := range []string{"comment", "comment", "system"} {
+		dbfx.Insert(t, "comment", testutil.Cols{
+			"workspace_id": testWorkspaceID, "issue_id": issueID, "author_type": "agent",
+			"author_id": agentID, "content": "done", "type": kind, "source_task_id": taskID,
+		})
+	}
+	runMmxWorkerUntilScored(t, []string{taskID})
+
+	var score int
+	var commentOK, handoffOK bool
+	var turnEnd *bool
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT identity_score,
+		       (identity_behavior_json->>'comment_budget_ok')::bool,
+		       (identity_behavior_json->>'handoff_discipline_ok')::bool,
+		       (identity_behavior_json->>'turn_end_legal')::bool
+		FROM mmx_run_score WHERE task_id = $1`, taskID).Scan(&score, &commentOK, &handoffOK, &turnEnd); err != nil {
+		t.Fatalf("read row: %v", err)
+	}
+	if score != 66 || commentOK || !handoffOK || turnEnd != nil {
+		t.Fatalf("identity = %d comment=%v handoff=%v turnEnd=%v, want 66 false true nil", score, commentOK, handoffOK, turnEnd)
 	}
 }
 
@@ -371,7 +409,7 @@ func TestMmxRunScoreWorker_WorktimeRatioAndInfraFailureGuards(t *testing.T) {
 	runMmxWorkerUntilScored(t, []string{goodTask, infraTask})
 
 	// Non-infra task: worktime_ratio = 7m / 20m = 0.35, cost_per_complexity = $3.0 / 1.5 = 2.0, turns_ratio = 15 / 3 = 5.0.
-	// identity_score and digest_bypass_ok stay NULL.
+	// identity_score is derived server-side, while digest_bypass_ok stays NULL.
 	var goodWT, goodCostCx, goodTurns *float64
 	var goodIdentity *int
 	var goodDigest *bool
@@ -394,8 +432,11 @@ func TestMmxRunScoreWorker_WorktimeRatioAndInfraFailureGuards(t *testing.T) {
 	if goodTurns == nil || math.Abs(*goodTurns-5.0) > 1e-6 {
 		t.Fatalf("good task turns_ratio = %v, want 5.0", goodTurns)
 	}
-	if goodIdentity != nil || goodDigest != nil {
-		t.Fatalf("unsourced identity_score=%v digest_bypass_ok=%v; want NULL", goodIdentity, goodDigest)
+	if goodIdentity == nil {
+		t.Fatalf("good task identity_score = nil, want derived non-NULL score")
+	}
+	if goodDigest != nil {
+		t.Fatalf("unsourced digest_bypass_ok=%v; want NULL", goodDigest)
 	}
 
 	// Infra-failed task: efficiency ratios must all be NULL.

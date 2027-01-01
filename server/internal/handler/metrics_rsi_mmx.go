@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -143,6 +144,9 @@ func (h *Handler) putMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 // mmxRollupRoleCap bounds the summary's by_role list so the summary stays under
 // the 4KB budget however many roles exist. The cells view is not capped.
 const mmxRollupRoleCap = 10
+
+// mmxRollupPruneCap bounds the summary's prune_set for the same 4KB budget.
+const mmxRollupPruneCap = 10
 
 // mmxRollupQualityOrder is the fixed order of model-quality buckets in the summary.
 var mmxRollupQualityOrder = []string{"low", "mid", "high", "unrated"}
@@ -715,6 +719,56 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		bottomRuns = bottomRuns[:3]
 	}
 
+	// prune_set: top unused skills/MCPs per role (injected/attached but never
+	// loaded/used). Runs with no receipt or unobservable loads are already
+	// excluded from skillsByRole/mcpByRole.
+	pruneSet := []map[string]any{}
+	for role, m := range skillsByRole {
+		for name, v := range m {
+			if v.InjectedRuns > 0 && v.LoadedRuns == 0 {
+				pruneSet = append(pruneSet, map[string]any{
+					"kind":          "skill",
+					"name":          name,
+					"agent_role":    role,
+					"injected_runs": v.InjectedRuns,
+					"loaded_runs":   v.LoadedRuns,
+				})
+			}
+		}
+	}
+	for role, m := range mcpByRole {
+		for name, v := range m {
+			if v.AttachedRuns > 0 && v.UsedRuns == 0 {
+				pruneSet = append(pruneSet, map[string]any{
+					"kind":          "mcp",
+					"name":          name,
+					"agent_role":    role,
+					"attached_runs": v.AttachedRuns,
+					"used_runs":     v.UsedRuns,
+				})
+			}
+		}
+	}
+	// Most often injected/attached first; name then role keep ties stable.
+	pruneKey := func(e map[string]any) (int64, string) {
+		n, _ := e["injected_runs"].(int64)
+		if n == 0 {
+			n, _ = e["attached_runs"].(int64)
+		}
+		return n, fmt.Sprintf("%s\x00%s\x00%s", e["name"], e["agent_role"], e["kind"])
+	}
+	sort.Slice(pruneSet, func(i, j int) bool {
+		ni, ki := pruneKey(pruneSet[i])
+		nj, kj := pruneKey(pruneSet[j])
+		if ni != nj {
+			return ni > nj
+		}
+		return ki < kj
+	})
+	if len(pruneSet) > mmxRollupPruneCap {
+		pruneSet = pruneSet[:mmxRollupPruneCap]
+	}
+
 	// active WIP by role: currently queued/dispatched/running tasks, scoped to
 	// non-hidden projects. Best-effort; an empty map when the query fails.
 	activeWipByRole := map[string]any{}
@@ -888,7 +942,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			}
 			return cellList[i]["quality_bucket"].(string) < cellList[j]["quality_bucket"].(string)
 		})
-		// digest bypass rate
+		// digest bypass rate (null when no samples)
 		var digestRate *float64
 		if digest.N > 0 {
 			v := digest.Sum / float64(digest.N)
@@ -983,7 +1037,8 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		}
 		byRoleOut = append(byRoleOut, m)
 	}
-	var infraRate, agentRate, digestRate *float64
+	var infraRate *float64
+	var agentRate *float64
 	if totalRuns > 0 {
 		v := float64(infraFailures) / float64(totalRuns)
 		infraRate = &v
@@ -992,6 +1047,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		v := float64(agentFailures) / float64(agentRunsTotal)
 		agentRate = &v
 	}
+	var digestRate *float64
 	if digest.N > 0 {
 		v := digest.Sum / float64(digest.N)
 		digestRate = &v
@@ -1014,6 +1070,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		"digest_bypass_rate":   digestRate,
 		"active_wip_by_role":   activeWipByRole,
 		"bottom_runs":          bottomRuns,
+		"prune_set":            pruneSet,
 		"since":                since.Format(time.RFC3339),
 		"until":                untilOut,
 	}
