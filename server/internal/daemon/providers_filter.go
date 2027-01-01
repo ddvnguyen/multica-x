@@ -55,28 +55,6 @@ func applyProviderFilterMMX(agents map[string]AgentEntry) (map[string]AgentEntry
 	return filtered, providers, nil
 }
 
-// filterAgentsByProvidersAndExcludesMMX applies MULTICA_DAEMON_PROVIDERS
-// (include) first and then MULTICA_DAEMON_EXCLUDE_PROVIDERS (exclude), so
-// the ddv-server main generation can keep every provider except dsh without
-// enumerating them, including custom profiles discovered later.
-func filterAgentsByProvidersAndExcludesMMX(agents map[string]AgentEntry, providers, excludes []string) map[string]AgentEntry {
-	out := filterAgentsByProviders(agents, providers)
-	if len(excludes) == 0 {
-		return out
-	}
-	drop := make(map[string]bool, len(excludes))
-	for _, p := range excludes {
-		drop[p] = true
-	}
-	filtered := make(map[string]AgentEntry, len(out))
-	for name, entry := range out {
-		if !drop[name] {
-			filtered[name] = entry
-		}
-	}
-	return filtered
-}
-
 // filterAgentsByProviders restricts a probed agent map to the named
 // providers. A nil/empty filter returns the map unchanged. The input is
 // never mutated; a filtered copy is returned.
