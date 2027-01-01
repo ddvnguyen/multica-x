@@ -22,7 +22,16 @@ const (
 	ownerReturnDigestSweepInterval = 1 * time.Minute
 )
 
+// ownerReturnDigestEnabled reports whether the digest sweeper runs. The Owner
+// turned the "Owner returned" notification off, so it is opt-in.
+func ownerReturnDigestEnabled() bool {
+	return os.Getenv("MULTICA_OWNER_RETURN_DIGEST_ENABLED") == "true"
+}
+
 func runOwnerReturnDigestSweeper(ctx context.Context, queries *db.Queries, bus *events.Bus) {
+	if !ownerReturnDigestEnabled() {
+		return
+	}
 	runPeriodicSweep(ctx, ownerReturnDigestSweepInterval, func() {
 		if emitted, err := sweepOwnerReturnDigest(ctx, queries, bus); err != nil {
 			slog.Warn("owner return digest sweeper: round failed", "error", err)
