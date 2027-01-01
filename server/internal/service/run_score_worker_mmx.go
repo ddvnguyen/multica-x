@@ -238,6 +238,19 @@ func mmxIdentity(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandidatesR
 	return behavior, score, nil
 }
 
+// resolveAgentRole prefers the agent's explicit role and falls back to the
+// Role-subtype tier_role. Role-subtype agents leave role NULL, so without the
+// fallback their run scores collapse to an empty agent_role.
+func resolveAgentRole(role, tierRole pgtype.Text) pgtype.Text {
+	if role.Valid && role.String != "" {
+		return role
+	}
+	if tierRole.Valid && tierRole.String != "" {
+		return tierRole
+	}
+	return pgtype.Text{}
+}
+
 func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandidatesRow, now time.Time) error {
 	q := db.New(tx)
 	tier := ""
@@ -301,7 +314,7 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		agent, err := q.GetAgent(ctx, c.AgentID)
 		switch {
 		case err == nil:
-			role = agent.Role
+			role = resolveAgentRole(agent.Role, agent.TierRole)
 		case errors.Is(err, pgx.ErrNoRows):
 		default:
 			return fmt.Errorf("agent: %w", err)
