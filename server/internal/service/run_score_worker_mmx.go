@@ -164,58 +164,87 @@ func classifyMmxRun(status, errText, reason string, messageCount int64) (outcome
 
 // mmxIdentity derives the identity checks the server can source (design §2.6).
 // turn_end_legal is stored as null: ask, plan, wakeup and PR actions are not all
-// visible here. The score uses the design weights of the known checks only
-// (handoff 20, comment 10). A run that never started has nothing to judge.
-func mmxIdentity(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandidatesRow) ([]byte, pgtype.Int4, error) {
+// visible here. Polling <60m is also unchecked. comment_budget_ok and
+// handoff_discipline_ok require an issue_id; without one they stay null.
+// handoff_discipline_ok is false on any assignment to the deprecated lead role,
+// true/false against intake.expected_handoffs when present, and null otherwise.
+// The score uses the design weights of the known checks only (handoff 20,
+// comment 10). A run that never started has nothing to judge.
+func mmxIdentity(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandidatesRow, expectedHandoffs pgtype.Int4) ([]byte, pgtype.Int4, error) {
 	var score pgtype.Int4
 	if !c.StartedAt.Valid || !c.CompletedAt.Valid {
 		return nil, score, nil
 	}
-	var comments, maxLines, leadHandoffs int64
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*),
-			COALESCE(MAX(array_length(string_to_array(rtrim(content, E'\n'), E'\n'), 1)), 0)
-		FROM comment WHERE source_task_id = $1 AND author_type = 'agent' AND type = 'comment'`,
-		c.TaskID).Scan(&comments, &maxLines); err != nil {
-		return nil, score, fmt.Errorf("identity comment budget: %w", err)
+	var commentOK, handoffOK *bool
+	if c.IssueID.Valid {
+		var comments, maxLines int64
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*),
+				COALESCE(MAX(array_length(string_to_array(rtrim(content, E'\n'), E'\n'), 1)), 0)
+			FROM comment WHERE issue_id = $1 AND source_task_id = $2 AND author_type = 'agent' AND type = 'comment'`,
+			c.IssueID, c.TaskID).Scan(&comments, &maxLines); err != nil {
+			return nil, score, fmt.Errorf("identity comment budget: %w", err)
+		}
+		ok := comments <= 1 && maxLines <= 15
+		commentOK = &ok
+
+		var handoffs, leadHandoffs int64
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*),
+				COUNT(*) FILTER (WHERE COALESCE(NULLIF(target.role, ''), target.tier_role) = 'lead')
+			FROM activity_log al
+			LEFT JOIN agent target ON target.id = CASE WHEN al.details->>'to_id' ~ '^[0-9a-fA-F-]{36}$'
+				THEN (al.details->>'to_id')::uuid END
+			WHERE al.issue_id = $1 AND al.action = 'assignee_changed'
+			  AND al.actor_type = 'agent' AND al.actor_id = $2
+			  AND al.created_at >= $3 AND al.created_at <= $4`,
+			c.IssueID, c.AgentID, c.StartedAt, c.CompletedAt).Scan(&handoffs, &leadHandoffs); err != nil {
+			return nil, score, fmt.Errorf("identity handoff discipline: %w", err)
+		}
+		switch {
+		case leadHandoffs > 0:
+			f := false
+			handoffOK = &f
+		case expectedHandoffs.Valid:
+			within := handoffs <= int64(expectedHandoffs.Int32)
+			handoffOK = &within
+		}
 	}
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM activity_log al
-		JOIN agent target ON target.id = CASE WHEN al.details->>'to_id' ~ '^[0-9a-fA-F-]{36}$'
-			THEN (al.details->>'to_id')::uuid END
-		WHERE al.issue_id = $1 AND al.action = 'assignee_changed'
-		  AND al.actor_type = 'agent' AND al.actor_id = $2
-		  AND al.created_at >= $3 AND al.created_at <= $4
-		  AND COALESCE(NULLIF(target.role, ''), target.tier_role) = 'lead'`,
-		c.IssueID, c.AgentID, c.StartedAt, c.CompletedAt).Scan(&leadHandoffs); err != nil {
-		return nil, score, fmt.Errorf("identity handoff discipline: %w", err)
+	var totalWeight, points int32
+	if handoffOK != nil {
+		totalWeight += 20
+		if *handoffOK {
+			points += 20
+		}
 	}
-	commentOK := comments <= 1 && maxLines <= 15
-	handoffOK := leadHandoffs == 0
-	var points int32
-	if handoffOK {
-		points += 20
+	if commentOK != nil {
+		totalWeight += 10
+		if *commentOK {
+			points += 10
+		}
 	}
-	if commentOK {
-		points += 10
+	if totalWeight > 0 {
+		score = pgtype.Int4{Int32: points * 100 / totalWeight, Valid: true}
 	}
 	behavior, err := json.Marshal(map[string]*bool{
-		"comment_budget_ok":     &commentOK,
-		"handoff_discipline_ok": &handoffOK,
+		"comment_budget_ok":     commentOK,
+		"handoff_discipline_ok": handoffOK,
 		"turn_end_legal":        nil,
 	})
 	if err != nil {
 		return nil, score, fmt.Errorf("identity behavior: %w", err)
 	}
-	return behavior, pgtype.Int4{Int32: points * 100 / 30, Valid: true}, nil
+	return behavior, score, nil
 }
 
 func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandidatesRow, now time.Time) error {
 	q := db.New(tx)
 	tier := ""
 	var expectedEffTokens *int64
+	var expectedHandoffs pgtype.Int4
 	intake, err := q.GetMmxTaskIntakeByIssue(ctx, c.IssueID)
 	switch {
 	case err == nil:
 		tier = textOf(intake.ComplexityTier)
+		expectedHandoffs = intake.ExpectedHandoffs
 		if intake.ExpectedEffTokens.Valid && intake.ExpectedEffTokens.Int64 > 0 {
 			v := intake.ExpectedEffTokens.Int64
 			expectedEffTokens = &v
@@ -390,6 +419,16 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		}
 	}
 
+	identityBehavior, identityScore, err := mmxIdentity(ctx, tx, c, expectedHandoffs)
+	if err != nil {
+		return err
+	}
+	var identityVal *float64
+	if identityScore.Valid {
+		v := float64(identityScore.Int32)
+		identityVal = &v
+	}
+
 	// Scoring. Components not sourced above stay nil and drop out.
 	in := ScoreInput{
 		Tier:              tier,
@@ -399,6 +438,7 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		TurnsCount:        turnsPtr,
 		ExpectedEffTokens: expectedEffTokens,
 		EffectiveTokens:   effective,
+		Identity:          identityVal,
 		ModelQuality:      modelQ,
 	}
 	if hasBudget {
@@ -406,11 +446,6 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		in.ExpectedTurns = budget.Turns
 	}
 	out := ScoreRun(in)
-
-	identityBehavior, identityScore, err := mmxIdentity(ctx, tx, c)
-	if err != nil {
-		return err
-	}
 
 	outcomeClass := pgtype.Text{}
 	switch {
