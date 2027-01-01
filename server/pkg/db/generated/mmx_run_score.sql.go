@@ -340,6 +340,7 @@ func (q *Queries) GetMmxTaskIntakeByIssue(ctx context.Context, issueID pgtype.UU
 
 const getMmxTaskMessageStats = `-- name: GetMmxTaskMessageStats :one
 SELECT COUNT(*)::bigint AS total_messages,
+    COUNT(*) FILTER (WHERE type <> 'question')::bigint AS transcript_messages,
     COUNT(*) FILTER (WHERE type = 'text')::bigint AS text_messages,
     COUNT(*) FILTER (WHERE type = 'tool_use')::bigint AS tool_calls,
     MIN(created_at) FILTER (WHERE type IN ('text', 'thinking', 'tool_use'))::timestamptz AS first_output_at
@@ -348,10 +349,11 @@ WHERE task_id = $1
 `
 
 type GetMmxTaskMessageStatsRow struct {
-	TotalMessages int64              `json:"total_messages"`
-	TextMessages  int64              `json:"text_messages"`
-	ToolCalls     int64              `json:"tool_calls"`
-	FirstOutputAt pgtype.Timestamptz `json:"first_output_at"`
+	TotalMessages      int64              `json:"total_messages"`
+	TranscriptMessages int64              `json:"transcript_messages"`
+	TextMessages       int64              `json:"text_messages"`
+	ToolCalls          int64              `json:"tool_calls"`
+	FirstOutputAt      pgtype.Timestamptz `json:"first_output_at"`
 }
 
 func (q *Queries) GetMmxTaskMessageStats(ctx context.Context, taskID pgtype.UUID) (GetMmxTaskMessageStatsRow, error) {
@@ -359,6 +361,7 @@ func (q *Queries) GetMmxTaskMessageStats(ctx context.Context, taskID pgtype.UUID
 	var i GetMmxTaskMessageStatsRow
 	err := row.Scan(
 		&i.TotalMessages,
+		&i.TranscriptMessages,
 		&i.TextMessages,
 		&i.ToolCalls,
 		&i.FirstOutputAt,
@@ -461,7 +464,7 @@ func (q *Queries) InsertMmxRetroEvent(ctx context.Context, arg InsertMmxRetroEve
 const listMmxRunScoreCandidates = `-- name: ListMmxRunScoreCandidates :many
 SELECT t.id AS task_id, t.issue_id, t.agent_id, t.runtime_id, t.status,
     t.error, t.failure_reason, t.created_at, t.dispatched_at, t.started_at,
-    t.completed_at, i.workspace_id
+    t.completed_at, t.session_id, t.work_dir, i.workspace_id
 FROM agent_task_queue t
 JOIN issue i ON i.id = t.issue_id
 LEFT JOIN mmx_run_score_failure f ON f.task_id = t.id
@@ -494,6 +497,8 @@ type ListMmxRunScoreCandidatesRow struct {
 	DispatchedAt  pgtype.Timestamptz `json:"dispatched_at"`
 	StartedAt     pgtype.Timestamptz `json:"started_at"`
 	CompletedAt   pgtype.Timestamptz `json:"completed_at"`
+	SessionID     pgtype.Text        `json:"session_id"`
+	WorkDir       pgtype.Text        `json:"work_dir"`
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
 }
 
@@ -528,6 +533,8 @@ func (q *Queries) ListMmxRunScoreCandidates(ctx context.Context, arg ListMmxRunS
 			&i.DispatchedAt,
 			&i.StartedAt,
 			&i.CompletedAt,
+			&i.SessionID,
+			&i.WorkDir,
 			&i.WorkspaceID,
 		); err != nil {
 			return nil, err
@@ -755,7 +762,7 @@ SELECT input
 FROM task_message
 WHERE task_id = $1
   AND type = 'tool_use'
-  AND tool = 'Skill'
+  AND LOWER(tool) = 'skill'
   AND input IS NOT NULL
 ORDER BY seq ASC
 `

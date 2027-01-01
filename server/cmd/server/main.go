@@ -917,7 +917,7 @@ func main() {
 	// escalated to the project lead — its own 30s tick, since each candidate is
 	// judged against its project's override rather than a shared wall clock.
 	go runAskPlanTimeoutSweeper(sweepCtx, queries, taskSvc)
-	go runMmxRunScoreWorker(sweepCtx, pool, flags)
+	go runMmxRunScoreWorker(sweepCtx, pool, flags, h.ReadDshEvents)
 	// M-570: pending memory records are announced to workspace managers on
 	// their own 5-minute tick — the poll is one moct-be read per workspace,
 	// not per project, so it stays off the 30-second liveness tick.
