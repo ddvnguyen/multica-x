@@ -540,6 +540,30 @@ func (q *Queries) CountWorkspaceTurnEndRouterRunsSince(ctx context.Context, work
 	return i, err
 }
 
+const delegatedHandbackStatsForIssue = `-- name: DelegatedHandbackStatsForIssue :one
+SELECT max(created_at)::timestamptz AS last_at,
+       count(*) FILTER (WHERE created_at >= now() - interval '24 hours')::bigint AS recent_count
+FROM agent_task_queue
+WHERE issue_id = $1
+  AND context -> 'turn_end_router' ->> 'origin' = 'derived'
+  AND context -> 'turn_end_router' ->> 'reason' = 'delegated_handback'
+`
+
+type DelegatedHandbackStatsForIssueRow struct {
+	LastAt      pgtype.Timestamptz `json:"last_at"`
+	RecentCount int64              `json:"recent_count"`
+}
+
+// M-1300: cooldown + 24h-cap stats for delegated handbacks on this issue.
+// last_at is the newest delegated_handback run's created_at (NULL when none);
+// recent_count counts delegated_handback runs created in the last 24 hours.
+func (q *Queries) DelegatedHandbackStatsForIssue(ctx context.Context, issueID pgtype.UUID) (DelegatedHandbackStatsForIssueRow, error) {
+	row := q.db.QueryRow(ctx, delegatedHandbackStatsForIssue, issueID)
+	var i DelegatedHandbackStatsForIssueRow
+	err := row.Scan(&i.LastAt, &i.RecentCount)
+	return i, err
+}
+
 const failParkedTierTask = `-- name: FailParkedTierTask :one
 UPDATE agent_task_queue
 SET status = 'failed',
@@ -771,6 +795,31 @@ func (q *Queries) GetLatestTerminalTaskStatusForIssue(ctx context.Context, issue
 	var status string
 	err := row.Scan(&status)
 	return status, err
+}
+
+const hasActiveTaskForAgentOnIssue = `-- name: HasActiveTaskForAgentOnIssue :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_task_queue
+    WHERE issue_id = $1
+      AND agent_id = $2
+      AND status IN ('queued','deferred','dispatched','running','waiting_local_directory')
+) AS exists
+`
+
+type HasActiveTaskForAgentOnIssueParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID pgtype.UUID `json:"agent_id"`
+}
+
+// M-1300 bounded delegated-run handback: true when the agent already has a
+// live run on the issue (queued/deferred/dispatched/running/waiting). Handing
+// the card back to a busy agent would only stack work, so the router
+// suppresses the handback instead.
+func (q *Queries) HasActiveTaskForAgentOnIssue(ctx context.Context, arg HasActiveTaskForAgentOnIssueParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasActiveTaskForAgentOnIssue, arg.IssueID, arg.AgentID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const hasActiveTurnEndRouterTaskForIssue = `-- name: HasActiveTurnEndRouterTaskForIssue :one
