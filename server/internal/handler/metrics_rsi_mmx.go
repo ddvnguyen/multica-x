@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -143,6 +144,9 @@ func (h *Handler) putMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 // mmxRollupRoleCap bounds the summary's by_role list so the summary stays under
 // the 4KB budget however many roles exist. The cells view is not capped.
 const mmxRollupRoleCap = 10
+
+// mmxRollupPruneCap bounds the summary's prune_set for the same 4KB budget.
+const mmxRollupPruneCap = 10
 
 // mmxRollupQualityOrder is the fixed order of model-quality buckets in the summary.
 var mmxRollupQualityOrder = []string{"low", "mid", "high", "unrated"}
@@ -745,29 +749,25 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Most often injected/attached first; name then role keep ties stable.
+	pruneKey := func(e map[string]any) (int64, string) {
+		n, _ := e["injected_runs"].(int64)
+		if n == 0 {
+			n, _ = e["attached_runs"].(int64)
+		}
+		return n, fmt.Sprintf("%s\x00%s\x00%s", e["name"], e["agent_role"], e["kind"])
+	}
 	sort.Slice(pruneSet, func(i, j int) bool {
-		// higher injection/attachment first, then name
-		li := 0
-		if v, ok := pruneSet[i]["injected_runs"].(int64); ok {
-			li = int(v)
+		ni, ki := pruneKey(pruneSet[i])
+		nj, kj := pruneKey(pruneSet[j])
+		if ni != nj {
+			return ni > nj
 		}
-		if v, ok := pruneSet[i]["attached_runs"].(int64); ok {
-			li = int(v)
-		}
-		lj := 0
-		if v, ok := pruneSet[j]["injected_runs"].(int64); ok {
-			lj = int(v)
-		}
-		if v, ok := pruneSet[j]["attached_runs"].(int64); ok {
-			lj = int(v)
-		}
-		if li != lj {
-			return li > lj
-		}
-		ni, _ := pruneSet[i]["name"].(string)
-		nj, _ := pruneSet[j]["name"].(string)
-		return ni < nj
+		return ki < kj
 	})
+	if len(pruneSet) > mmxRollupPruneCap {
+		pruneSet = pruneSet[:mmxRollupPruneCap]
+	}
 
 	// active WIP by role: currently queued/dispatched/running tasks, scoped to
 	// non-hidden projects. Best-effort; an empty map when the query fails.

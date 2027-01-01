@@ -162,6 +162,52 @@ func classifyMmxRun(status, errText, reason string, messageCount int64) (outcome
 	}
 }
 
+// mmxIdentity derives the identity checks the server can source (design §2.6).
+// turn_end_legal is stored as null: ask, plan, wakeup and PR actions are not all
+// visible here. The score uses the design weights of the known checks only
+// (handoff 20, comment 10). A run that never started has nothing to judge.
+func mmxIdentity(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandidatesRow) ([]byte, pgtype.Int4, error) {
+	var score pgtype.Int4
+	if !c.StartedAt.Valid || !c.CompletedAt.Valid {
+		return nil, score, nil
+	}
+	var comments, maxLines, leadHandoffs int64
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*),
+			COALESCE(MAX(array_length(string_to_array(rtrim(content, E'\n'), E'\n'), 1)), 0)
+		FROM comment WHERE source_task_id = $1 AND author_type = 'agent' AND type = 'comment'`,
+		c.TaskID).Scan(&comments, &maxLines); err != nil {
+		return nil, score, fmt.Errorf("identity comment budget: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM activity_log al
+		JOIN agent target ON target.id = CASE WHEN al.details->>'to_id' ~ '^[0-9a-fA-F-]{36}$'
+			THEN (al.details->>'to_id')::uuid END
+		WHERE al.issue_id = $1 AND al.action = 'assignee_changed'
+		  AND al.actor_type = 'agent' AND al.actor_id = $2
+		  AND al.created_at >= $3 AND al.created_at <= $4
+		  AND COALESCE(NULLIF(target.role, ''), target.tier_role) = 'lead'`,
+		c.IssueID, c.AgentID, c.StartedAt, c.CompletedAt).Scan(&leadHandoffs); err != nil {
+		return nil, score, fmt.Errorf("identity handoff discipline: %w", err)
+	}
+	commentOK := comments <= 1 && maxLines <= 15
+	handoffOK := leadHandoffs == 0
+	var points int32
+	if handoffOK {
+		points += 20
+	}
+	if commentOK {
+		points += 10
+	}
+	behavior, err := json.Marshal(map[string]*bool{
+		"comment_budget_ok":     &commentOK,
+		"handoff_discipline_ok": &handoffOK,
+		"turn_end_legal":        nil,
+	})
+	if err != nil {
+		return nil, score, fmt.Errorf("identity behavior: %w", err)
+	}
+	return behavior, pgtype.Int4{Int32: points * 100 / 30, Valid: true}, nil
+}
+
 func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandidatesRow, now time.Time) error {
 	q := db.New(tx)
 	tier := ""
@@ -361,61 +407,10 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 	}
 	out := ScoreRun(in)
 
-	// Identity checks derivable server-side (design §2.6). Unsourced checks
-	// stay absent; only the known weights contribute to identity_score.
-	commentBudgetOk := true
-	var commentCount, maxLines int64
-	start := c.CreatedAt.Time
-	if c.StartedAt.Valid {
-		start = c.StartedAt.Time
+	identityBehavior, identityScore, err := mmxIdentity(ctx, tx, c)
+	if err != nil {
+		return err
 	}
-	end := now
-	if c.CompletedAt.Valid {
-		end = c.CompletedAt.Time
-	}
-	_ = tx.QueryRow(ctx, `SELECT COUNT(*), COALESCE(MAX(array_length(string_to_array(content, E'\n'), 1)), 0)
-		FROM comment WHERE issue_id = $1 AND author_type = 'agent'
-		  AND ($2::uuid IS NULL OR author_id = $2)
-		  AND created_at >= $3 AND created_at <= $4`,
-		c.IssueID, c.AgentID, pgtype.Timestamptz{Time: start, Valid: true}, pgtype.Timestamptz{Time: end, Valid: true}).
-		Scan(&commentCount, &maxLines)
-	if commentCount > 1 || maxLines > 15 {
-		commentBudgetOk = false
-	}
-	handoffDisciplineOk := true
-	var badHandoffs int64
-	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM activity_log al
-		JOIN agent target ON target.id = CASE WHEN al.details->>'to_id' ~ '^[0-9a-fA-F-]{36}$'
-			THEN (al.details->>'to_id')::uuid END
-		WHERE al.issue_id = $1 AND al.action = 'assignee_changed' AND al.actor_type = 'agent'
-		  AND COALESCE(NULLIF(target.role, ''), target.tier_role) = 'lead'`, c.IssueID).
-		Scan(&badHandoffs)
-	if badHandoffs > 0 {
-		handoffDisciplineOk = false
-	}
-	turnEndLegal := true
-	if c.Status != "completed" && c.Status != "failed" && c.Status != "cancelled" {
-		turnEndLegal = false
-	}
-	known := 0
-	trueCount := 0
-	for _, v := range []bool{commentBudgetOk, handoffDisciplineOk, turnEndLegal} {
-		known++
-		if v {
-			trueCount++
-		}
-	}
-	identityScore := 0
-	if known > 0 {
-		identityScore = trueCount * 100 / known
-	}
-	identityBehavior, _ := json.Marshal(map[string]bool{
-		"comment_budget_ok":     commentBudgetOk,
-		"handoff_discipline_ok": handoffDisciplineOk,
-		"turn_end_legal":        turnEndLegal,
-	})
-	var identityScorePtr pgtype.Int4
-	identityScorePtr = pgtype.Int4{Int32: int32(identityScore), Valid: true}
 
 	outcomeClass := pgtype.Text{}
 	switch {
@@ -464,7 +459,7 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		SkillsLoadedNames:     skillsLoadedNames,
 		SkillUtilizationRatio: skillUtilRatio,
 		IdentityBehaviorJson:  identityBehavior,
-		IdentityScore:         identityScorePtr,
+		IdentityScore:         identityScore,
 		OutcomeClass:          outcomeClass,
 		InfraFailure:          infra,
 		RawScore:              intPtrToInt4(out.Raw),

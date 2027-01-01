@@ -11,6 +11,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // insertMmxScoreTask inserts one terminal, issue-bound task with a text
@@ -184,8 +185,7 @@ func TestMmxRunScoreWorker_UnsourcedMetricsStayNull(t *testing.T) {
 	taskID := insertMmxScoreTask(t, agentID, issueID, "completed", "", "", true)
 	runMmxWorkerUntilScored(t, []string{taskID})
 
-	var turns, inputTok, expected, lift, ciFirst, acEvidence, skills *int
-	var identity *int
+	var turns, inputTok, expected, lift, ciFirst, acEvidence, skills, identity *int
 	var warm *bool
 	var cost *float64
 	var tier *string
@@ -201,10 +201,43 @@ func TestMmxRunScoreWorker_UnsourcedMetricsStayNull(t *testing.T) {
 		acEvidence != nil || skills != nil || warm != nil || cost != nil || tier != nil {
 		t.Fatal("unsourced metrics must be NULL, never 0")
 	}
-	// Identity is now derived server-side, so it must be populated even for an
-	// otherwise-unsourced run.
+	// Identity is derived server-side, so it is set even for an otherwise
+	// unsourced run.
 	if identity == nil {
 		t.Fatal("identity_score must be derived, not NULL")
+	}
+}
+
+func TestMmxRunScoreWorker_IdentityChecks(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	issueID := createIssueForMmxIntake(t, "mmx run score identity")
+	agentID := dbfx.Agent(t, "mmx-run-score-identity-agent", testRuntimeID)
+	taskID := insertMmxScoreTask(t, agentID, issueID, "completed", "", "", true)
+	// Two comments break the budget; the system row must not count as a third.
+	for _, kind := range []string{"comment", "comment", "system"} {
+		dbfx.Insert(t, "comment", testutil.Cols{
+			"workspace_id": testWorkspaceID, "issue_id": issueID, "author_type": "agent",
+			"author_id": agentID, "content": "done", "type": kind, "source_task_id": taskID,
+		})
+	}
+	runMmxWorkerUntilScored(t, []string{taskID})
+
+	var score int
+	var commentOK, handoffOK bool
+	var turnEnd *bool
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT identity_score,
+		       (identity_behavior_json->>'comment_budget_ok')::bool,
+		       (identity_behavior_json->>'handoff_discipline_ok')::bool,
+		       (identity_behavior_json->>'turn_end_legal')::bool
+		FROM mmx_run_score WHERE task_id = $1`, taskID).Scan(&score, &commentOK, &handoffOK, &turnEnd); err != nil {
+		t.Fatalf("read row: %v", err)
+	}
+	if score != 66 || commentOK || !handoffOK || turnEnd != nil {
+		t.Fatalf("identity = %d comment=%v handoff=%v turnEnd=%v, want 66 false true nil", score, commentOK, handoffOK, turnEnd)
 	}
 }
 
