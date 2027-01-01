@@ -121,7 +121,6 @@ func DashboardHistory365dEnabled(ctx context.Context, flags *featureflag.Service
 	return flags.IsEnabled(ctx, DashboardHistory365d, true)
 }
 
-
 func MulticaV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, MulticaV1, false)
 }

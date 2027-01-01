@@ -77,3 +77,17 @@ test("CLI passes on the real repo state", () => {
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.match(r.stdout, /Fork migration guard OK/);
 });
+
+test("catches quoted upstream tables and files numbered below 952", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "mmx-guard-quoted-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const upstreamDir = join(root, "up");
+  const forkDir = join(root, "fork");
+  mkdirSync(upstreamDir);
+  mkdirSync(forkDir);
+  writeFileSync(join(upstreamDir, "001_init.up.sql"), 'CREATE TABLE "user" (id UUID);\n');
+  writeFileSync(join(forkDir, "950_x.up.sql"), 'ALTER TABLE public."user" ADD COLUMN mmx TEXT;\n');
+  const result = evaluateForkMigrationGuard({ upstreamDir, forkDir, grandfathered: new Set() });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.violations[0].tables, ["user"]);
+});

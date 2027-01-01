@@ -17,6 +17,25 @@ export const DEFAULT_FORK_DIR = "server/migrations/fork";
 // Existing fork migrations that alter upstream-created tables. Do not add new
 // entries; move MMX state to MMX-owned tables instead (fork-and-upstream.md).
 export const GRANDFATHERED_UPSTREAM_ALTER_FILES = new Set([
+  "865_runtime_profile_add_freebuff.up.sql",
+  "869_agent_task_queue_blocked.up.sql",
+  "870_project_settings.up.sql",
+  "871_workspace_account.up.sql",
+  "872_task_supplement_mode.up.sql",
+  "886_issue_workflow_continue_unfinished.up.sql",
+  "895_runtime_profile_fork_union.up.sql",
+  "898_agent_use_tiers.up.sql",
+  "900_task_tier_explicit.up.sql",
+  "903_model_tier_roles.up.sql",
+  "908_model_tier_members.up.sql",
+  "914_drop_tier_role_vocabulary.up.sql",
+  "915_agent_role_subtype.up.sql",
+  "926_agent_type_conversion.up.sql",
+  "933_agent_runtime_session_policy.up.sql",
+  "935_agent_trusted_automation.up.sql",
+  "936_task_step_telemetry.up.sql",
+  "938_feedback_report_fields.up.sql",
+  "951_agent_runtime_host_telemetry.up.sql",
   "954_agent_task_queue_warm_resume.up.sql",
   "983_runtime_profile_source_profile.up.sql",
   "994_drop_workspace_account_fks.up.sql",
@@ -36,7 +55,7 @@ export function collectCreatedTables(dir) {
   const tables = new Set();
   for (const name of listUpSql(dir)) {
     const sql = readSql(dir, name);
-    for (const m of sql.matchAll(/^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[a-zA-Z_][a-zA-Z0-9_]*\.)?([a-zA-Z_][a-zA-Z0-9_]*)/gim)) {
+    for (const m of sql.matchAll(/^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?([a-zA-Z_][a-zA-Z0-9_]*)/gim)) {
       tables.add(m[1].toLowerCase());
     }
   }
@@ -45,7 +64,7 @@ export function collectCreatedTables(dir) {
 
 export function collectAlteredTables(sql) {
   const tables = [];
-  for (const m of sql.matchAll(/^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:[a-zA-Z_][a-zA-Z0-9_]*\.)?([a-zA-Z_][a-zA-Z0-9_]*)/gim)) {
+  for (const m of sql.matchAll(/^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?([a-zA-Z_][a-zA-Z0-9_]*)/gim)) {
     tables.push(m[1].toLowerCase());
   }
   return tables;
@@ -58,8 +77,6 @@ export function evaluateForkMigrationGuard({ upstreamDir, forkDir, grandfathered
   const grandfatheredHits = [];
 
   for (const name of listUpSql(forkDir)) {
-    const num = Number(name.split("_", 1)[0]);
-    if (!Number.isFinite(num) || num < 952) continue;
     const altered = collectAlteredTables(readSql(forkDir, name));
     const bad = altered.filter((t) => upstreamTables.has(t) && !forkTables.has(t));
     if (bad.length === 0) continue;

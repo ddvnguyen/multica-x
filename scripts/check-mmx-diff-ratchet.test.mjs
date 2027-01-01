@@ -276,3 +276,29 @@ test("CLI allows baseline raise when upstream_base changes (upstream sync)", (t)
   assert.equal(pass.status, 0, pass.stderr + pass.stdout);
   assert.match(pass.stdout, /upstream sync/);
 });
+
+test("evaluateBaselineRaise rejects a waiver inherited from the base branch", () => {
+  const waiver = { reason: "earlier PR", approver: "Owner", link: "https://github.com/ddvnguyen/multica-x/pull/1" };
+  const base = { upstream_base: "abc", modified_files: 10, changed_lines: 100, waiver };
+  const result = evaluateBaselineRaise({ current: { ...base, changed_lines: 600 }, base, waiver: { ...waiver } });
+  assert.equal(result.ok, false);
+  assert.match(result.violations.join("\n"), /cannot be reused/);
+});
+
+test("CLI fails closed when the base ref cannot be resolved", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "mmx-ratchet-noref-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  git(root, ["init", "-q"]);
+  git(root, ["config", "user.email", "test@example.com"]);
+  git(root, ["config", "user.name", "Test"]);
+  writeFileSync(join(root, "upstream.txt"), "one\n");
+  git(root, ["add", "."]);
+  git(root, ["commit", "-q", "-m", "upstream"]);
+  const base = git(root, ["rev-parse", "HEAD"]);
+  writeFileSync(join(root, "baseline.json"), JSON.stringify({ upstream_base: base, modified_files: 0, changed_lines: 0 }));
+  const run = spawnSync(process.execPath, [script, "--base", base, "--baseline", "baseline.json", "--baseline-base-ref", "origin/missing"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+});

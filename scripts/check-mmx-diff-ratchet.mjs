@@ -98,7 +98,9 @@ export function evaluateBaselineRaise({ current, base, waiver }) {
   if (filesRaised) reasons.push(`modified_files raised above base branch: ${curFiles} > ${baseFiles} (+${curFiles - baseFiles})`);
   if (linesRaised) reasons.push(`changed_lines raised above base branch: ${curLines} > ${baseLines} (+${curLines - baseLines})`);
 
-  const w = waiver && typeof waiver === "object" ? waiver : null;
+  // A waiver already on the base branch covered an earlier PR, not this one.
+  const inherited = JSON.stringify(waiver) === JSON.stringify(base.waiver);
+  const w = !inherited && waiver && typeof waiver === "object" ? waiver : null;
   const reason = typeof w?.reason === "string" ? w.reason.trim() : "";
   const approver = typeof w?.approver === "string" ? w.approver.trim() : "";
   const link = typeof w?.link === "string" ? w.link.trim() : "";
@@ -114,7 +116,7 @@ export function evaluateBaselineRaise({ current, base, waiver }) {
   if (!linkOk) missing.push("link (https://...)");
   const violations = [
     ...reasons,
-    `baseline raise requires a waiver (reason, approver Owner or Claude Arc, link) in ${"docs/moct-x/fork-diff-baseline.json"}; missing/invalid: ${missing.join(", ")}`,
+    `baseline raise requires a waiver (reason, approver Owner or Claude Arc, link) in ${"docs/moct-x/fork-diff-baseline.json"}; missing/invalid${inherited && waiver ? " (the waiver on the base branch cannot be reused)" : ""}: ${missing.join(", ")}`,
   ];
   return { ok: false, violations, raised: true, exempt: false, waived: false, reasons };
 }
@@ -188,13 +190,11 @@ function main(argv) {
   // the base branch, unless the same PR adds a waiver, or upstream_base changed
   // (an upstream sync, which is exempt).
   if (opts.baselineBaseRef) {
-    let baseBaseline = null;
-    try {
-      const raw = git(["show", `${opts.baselineBaseRef}:${opts.baseline}`]);
-      baseBaseline = JSON.parse(raw);
-    } catch {
-      baseBaseline = null;
-    }
+    // An unresolvable ref throws (exit 2): the guard must not pass unchecked.
+    // Only a baseline file that is absent on the base branch is skipped.
+    git(["rev-parse", "--verify", `${opts.baselineBaseRef}^{commit}`]);
+    const listed = git(["ls-tree", "--name-only", opts.baselineBaseRef, "--", opts.baseline]).trim();
+    const baseBaseline = listed ? JSON.parse(git(["show", `${opts.baselineBaseRef}:${opts.baseline}`])) : null;
     if (baseBaseline) {
       const raiseResult = evaluateBaselineRaise({ current: baseline, base: baseBaseline, waiver: baseline.waiver });
       if (!raiseResult.ok) {
