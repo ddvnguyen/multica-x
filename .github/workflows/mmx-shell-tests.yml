@@ -1,0 +1,42 @@
+name: MMX shell tests
+
+# Fork-owned runner for shell test suites not wired into upstream ci.yml
+# (M-1357). Kept in its own workflow so the upstream ci.yml diff does not
+# grow (fork-diff ratchet).
+on:
+  pull_request:
+    branches: [main, multica-moct, integration]
+    paths:
+      - "scripts/**/*.sh"
+      - "deploy/runit/**"
+      - ".github/workflows/mmx-shell-tests.yml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/mmx-containment.yml"
+      - ".github/workflows/nightly.yml"
+  push:
+    branches: [main, multica-moct, integration]
+    paths:
+      - "scripts/**/*.sh"
+      - "deploy/runit/**"
+      - ".github/workflows/mmx-shell-tests.yml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/mmx-containment.yml"
+      - ".github/workflows/nightly.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  shell-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Run fork-owned shell tests and discovery parity check
+        run: bash scripts/run-mmx-shell-tests.sh
