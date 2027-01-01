@@ -85,10 +85,12 @@ type WarmSessionPool struct {
 	maxIdle int
 	logger  *slog.Logger
 
-	mu      sync.Mutex
-	closed  bool
-	onEvict func(provider, sessionID string)
-	entries map[warmPoolKey]*warmPoolEntry
+	mu        sync.Mutex
+	closed    bool
+	closeDone chan struct{}
+	closeRes  bool
+	onEvict   func(provider, sessionID string)
+	entries   map[warmPoolKey]*warmPoolEntry
 }
 
 // NewWarmSessionPool creates a new pool with bounded idle TTL and capacity.
@@ -333,10 +335,16 @@ func (p *WarmSessionPool) Close() bool {
 	}
 	p.mu.Lock()
 	if p.closed {
+		done := p.closeDone
 		p.mu.Unlock()
-		return true
+		if done != nil {
+			<-done
+		}
+		return p.closeRes
 	}
 	p.closed = true
+	done := make(chan struct{})
+	p.closeDone = done
 	entries := make([]*warmPoolEntry, 0, len(p.entries))
 	for k, e := range p.entries {
 		delete(p.entries, k)
@@ -348,6 +356,8 @@ func (p *WarmSessionPool) Close() bool {
 	p.mu.Unlock()
 
 	if len(entries) == 0 {
+		p.closeRes = true
+		close(done)
 		return true
 	}
 	p.logger.Info("warm pool: closing idle sessions", "count", len(entries))
@@ -369,6 +379,8 @@ func (p *WarmSessionPool) Close() bool {
 		}(entry)
 	}
 	wg.Wait()
+	p.closeRes = allClean
+	close(done)
 	return allClean
 }
 

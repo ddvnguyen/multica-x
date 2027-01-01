@@ -431,6 +431,56 @@ func TestDrainRetire_EvictsIdleWarmPoolImmediately(t *testing.T) {
 	}
 }
 
+type blockingWarmPoolProcess struct {
+	started chan struct{}
+	release chan struct{}
+	closed  atomic.Bool
+}
+
+func (p *blockingWarmPoolProcess) Fingerprint() string { return "fp" }
+func (p *blockingWarmPoolProcess) Alive() bool         { return true }
+func (p *blockingWarmPoolProcess) Close() bool {
+	close(p.started)
+	<-p.release
+	p.closed.Store(true)
+	return true
+}
+
+// M-1310: a concurrent shutdown warmPool.Close() must wait for an in-flight
+// Close() started by beginDrainRetire rather than returning early and letting
+// the daemon exit mid-close.
+func TestWarmPoolCloseWaitsForInFlightClose(t *testing.T) {
+	pool := agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{MaxIdle: 4})
+	proc := &blockingWarmPoolProcess{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	if !pool.Park("claude", "slow-session", proc) {
+		t.Fatal("failed to park blocking warm session")
+	}
+
+	firstDone := make(chan bool, 1)
+	go func() { firstDone <- pool.Close() }()
+	<-proc.started
+
+	secondDone := make(chan bool, 1)
+	go func() { secondDone <- pool.Close() }()
+
+	select {
+	case <-secondDone:
+		t.Fatal("second Close() returned before in-flight Close() finished")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(proc.release)
+	if !<-firstDone || !<-secondDone {
+		t.Fatal("expected both Close() calls to return true")
+	}
+	if !proc.closed.Load() {
+		t.Fatal("expected parked process to be closed before second Close() returned")
+	}
+}
+
 func TestDrainRetire_DrainsSkipsDeregisterAndCancelsRoot(t *testing.T) {
 	d := drainTestDaemon(t)
 	base, token := drainServer(t, d)

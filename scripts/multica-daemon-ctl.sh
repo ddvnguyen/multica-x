@@ -473,12 +473,18 @@ PRIV='$RUNIT_PRIV'
 if [ "\$rc" = "0" ] && [ -f "\$GEN_DIR/retired" ]; then
   : > "\$GEN_DIR/down"
   : > "\$GEN_DIR/finished"
+  # Stop and exit runsv while cwd (.) is still valid, BEFORE unlinking.
   if [ -n "\$PRIV" ]; then
+    \$PRIV "\$SV_CMD" once . >/dev/null 2>&1 || true
+    \$PRIV "\$SV_CMD" down . >/dev/null 2>&1 || true
+    \$PRIV "\$SV_CMD" exit . >/dev/null 2>&1 || true
     \$PRIV rm -f "\$SVDIR/\$SVC" 2>/dev/null || true
   else
+    "\$SV_CMD" once . >/dev/null 2>&1 || true
+    "\$SV_CMD" down . >/dev/null 2>&1 || true
+    "\$SV_CMD" exit . >/dev/null 2>&1 || true
     rm -f "\$SVDIR/\$SVC" 2>/dev/null || true
   fi
-  "\$SV_CMD" exit "\$SVC" >/dev/null 2>&1 || true
   exit 0
 fi
 exit 0
@@ -488,7 +494,7 @@ EOF
   ln -sfn "$sv_dir" "$RUNIT_SVDIR/$svc"
   # runsvdir watches the symlink; an explicit start is harmless when the
   # supervisor has not picked the service up yet.
-  runit_sv start "$svc" >/dev/null 2>&1 || true
+  runit_sv start "$RUNIT_SVDIR/$svc" >/dev/null 2>&1 || true
 }
 
 wait_runit_gen_gone() { # $1 = svc, $2 = gen, $3 = seconds
@@ -510,7 +516,7 @@ wait_runit_legacy_stopped() { # $1 = port, $2 = seconds
       return 0
     fi
     if command -v "$SV_CMD" >/dev/null 2>&1; then
-      st="$("$SV_CMD" status "$LEGACY_SERVICE" 2>&1 || true)"
+      st="$(runit_sv status "$RUNIT_SVDIR/$LEGACY_SERVICE" 2>&1 || true)"
       case "$st" in
         *"down:"*|*"not running"*) return 0 ;;
       esac
@@ -533,6 +539,10 @@ retire_runit_gen() { # $1 = gen, $2 = drain_seconds
     runit_priv rm -f "$RUNIT_SVDIR/$svc" 2>/dev/null || rm -f "$RUNIT_SVDIR/$svc" 2>/dev/null || true
     return 0
   fi
+  # Write the retired sentinel and tell runsv not to respawn BEFORE sending
+  # /drain/retire so a fast exit 0 is guaranteed to see the sentinel.
+  [[ "$DRY_RUN" == 1 ]] || : > "$ROOT/gens/$gen/retired"
+  runit_sv once "$RUNIT_SVDIR/$svc" >/dev/null 2>&1 || true
   local resp code
   resp="$("$CURL_BIN" -sS --max-time 10 -X POST \
     -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
@@ -541,17 +551,19 @@ retire_runit_gen() { # $1 = gen, $2 = drain_seconds
   code="$(printf '%s' "$resp" | tail -n 1)"
   if [[ "$code" == "200" ]]; then
     log "gen $gen: retire accepted; waiting for it to drain, exit 0 and self-clean"
-    [[ "$DRY_RUN" == 1 ]] || : > "$ROOT/gens/$gen/retired"
     wait_runit_gen_gone "$svc" "$gen" "$drain_seconds" && return 0
     die "gen $gen did not exit within ${drain_seconds}s after retire (refusing to kill it; check its log)"
   fi
   if [[ "$code" != "404" ]]; then
+    [[ "$DRY_RUN" == 1 ]] || rm -f "$ROOT/gens/$gen/retired"
+    runit_sv up "$RUNIT_SVDIR/$svc" >/dev/null 2>&1 || true
     die "gen $gen: /drain/retire returned HTTP ${code:-no-response} (body: $resp)"
   fi
   log "gen $gen: no /drain/retire on this binary; falling back to /drain/begin"
   drain_begin_and_wait "$port" "$token" "$svc" "$drain_seconds"
-  [[ "$DRY_RUN" == 1 ]] || : > "$ROOT/gens/$gen/retired"
   runit_priv touch "$RUNIT_SVDIR/$svc/down" 2>/dev/null || touch "$RUNIT_SVDIR/$svc/down" 2>/dev/null || true
+  runit_sv down "$RUNIT_SVDIR/$svc" >/dev/null 2>&1 || true
+  runit_sv exit "$RUNIT_SVDIR/$svc" >/dev/null 2>&1 || true
   runit_priv rm -f "$RUNIT_SVDIR/$svc" 2>/dev/null || rm -f "$RUNIT_SVDIR/$svc" 2>/dev/null || true
   log "gen $gen: drained and stopped gracefully"
   return 0
@@ -566,12 +578,15 @@ retire_runit_legacy_main() { # $1 = drain body, $2 = drain_seconds
   if [[ "$FORCE" == 1 ]]; then
     log "legacy main daemon: force stopping $LEGACY_SERVICE without drain"
     [[ -e "$svc_dir" ]] && { runit_priv touch "$svc_dir/down" 2>/dev/null || touch "$svc_dir/down" 2>/dev/null || true; }
-    runit_sv down "$LEGACY_SERVICE" >/dev/null 2>&1 || true
+    runit_sv down "$svc_dir" >/dev/null 2>&1 || true
     return 0
   fi
   if [[ -z "$port" || -z "$token" ]]; then
     die "legacy main daemon has no readable drain credential; refusing to retire $LEGACY_SERVICE without drain (pass --force for break-glass)"
   fi
+  # Tell runsv not to respawn the legacy daemon BEFORE sending /drain/retire.
+  # Touching down alone does not prevent a running runsv from restarting it.
+  runit_sv once "$svc_dir" >/dev/null 2>&1 || true
   local resp code
   resp="$("$CURL_BIN" -sS --max-time 10 -X POST \
     -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
@@ -579,9 +594,7 @@ retire_runit_legacy_main() { # $1 = drain body, $2 = drain_seconds
     "http://127.0.0.1:$port/drain/retire" 2>/dev/null || true)"
   code="$(printf '%s' "$resp" | tail -n 1)"
   if [[ "$code" == "200" ]]; then
-    log "legacy main daemon: retire accepted; marking $LEGACY_SERVICE down so runsv does not respawn it"
-    # Touch down BEFORE the draining process exits: runsv checks down on
-    # restart, the running process keeps serving its active tasks untouched.
+    log "legacy main daemon: retire accepted; $LEGACY_SERVICE set to once so runsv does not respawn it"
     [[ -e "$svc_dir" ]] && { runit_priv touch "$svc_dir/down" 2>/dev/null || touch "$svc_dir/down" 2>/dev/null || true; }
     wait_runit_legacy_stopped "$port" "$drain_seconds" && return 0
     die "legacy main daemon $LEGACY_SERVICE did not exit within ${drain_seconds}s after retire (refusing to kill it)"
@@ -590,10 +603,11 @@ retire_runit_legacy_main() { # $1 = drain body, $2 = drain_seconds
     log "legacy main daemon: no /drain/retire on this binary; falling back to /drain/begin"
     drain_begin_and_wait "$port" "$token" "$LEGACY_SERVICE" "$drain_seconds"
     [[ -e "$svc_dir" ]] && { runit_priv touch "$svc_dir/down" 2>/dev/null || touch "$svc_dir/down" 2>/dev/null || true; }
-    runit_sv down "$LEGACY_SERVICE" >/dev/null 2>&1 || true
+    runit_sv down "$svc_dir" >/dev/null 2>&1 || true
     wait_runit_legacy_stopped "$port" "$drain_seconds" && return 0
     die "legacy main daemon $LEGACY_SERVICE still active after graceful stop (refusing to kill it)"
   fi
+  runit_sv up "$svc_dir" >/dev/null 2>&1 || true
   die "legacy main daemon: /drain/retire returned HTTP ${code:-no-response} (body: $resp)"
 }
 
@@ -606,12 +620,12 @@ remove_failed_gen() { # $1 = gen
     run "$SYSTEMCTL_BIN" --user disable "$(unit_name "$gen")" || true
   else
     local svc; svc="$(unit_name "$gen")"
+    runit_sv exit "$RUNIT_SVDIR/$svc" >/dev/null 2>&1 || true
     if [[ "$DRY_RUN" == 1 ]]; then
       log "dry-run: would unlink $RUNIT_SVDIR/$svc"
     else
       rm -f "$RUNIT_SVDIR/$svc"
     fi
-    runit_sv exit "$svc" >/dev/null 2>&1 || true
   fi
   if [[ "$DRY_RUN" == 1 ]]; then
     log "dry-run: would remove gens/$gen"
@@ -712,7 +726,13 @@ snapshot_unit_env_runit() { # best-effort: environment of the running legacy dae
 write_gen_env() { # $1 gen, $2 gen_dir, $3 prev_env_file, $4 peer_list, $5 singular_id, $6 singular_port, $7 daemon_id
   local gen="$1" gen_dir="$2" prev_env="$3" peer_list="$4" s_id="$5" s_port="$6" daemon_id="$7"
   local passthrough="MULTICA_WORKSPACES_ROOT TMPDIR MULTICA_AGENT_TEMP_BASE MULTICA_DSH_PATH DSH_HOME MOCT_BASE_URL MOCT_AGENT_TOKENS_FILE POWERCONTEXT_BASE_URL POWERCONTEXT_TOKEN MEMORY_SHADOW MULTICA_COWORKTREE MULTICA_SHARED_CACHE_ROOT MULTICA_SHARED_PNPM_STORE GOCACHE GOMODCACHE XDG_CACHE_HOME npm_config_cache BUN_INSTALL_CACHE_DIR PLAYWRIGHT_BROWSERS_PATH PNPM_HOME npm_config_store_dir MULTICA_SERVER_URL MULTICA_DAEMON_DEVICE_NAME MULTICA_AGENT_RUNTIME_NAME FREEBUFF_RUNTIME_DIR FREEBUFF_PROFILES_DIR HOME XDG_RUNTIME_DIR"
-  local inherit_re='^(PATH|MULTICA_DAEMON_PROVIDERS|MULTICA_DAEMON_EXCLUDE_PROVIDERS|MULTICA_DAEMON_GENERATION|MULTICA_DAEMON_ID|MULTICA_DRAIN_CONTROL_FILE|MESSAGE_SINK|MULTICA_DAEMON_AUTO_RELOAD|MULTICA_DAEMON_AUTO_UPDATE|MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID|MULTICA_DAEMON_PREDECESSOR_ADDR|MULTICA_DAEMON_PREDECESSOR_PEERS)='
+  local inherit_re='^(PATH|MULTICA_DAEMON_GENERATION|MULTICA_DAEMON_ID|MULTICA_DRAIN_CONTROL_FILE|MESSAGE_SINK|MULTICA_DAEMON_AUTO_RELOAD|MULTICA_DAEMON_AUTO_UPDATE|MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID|MULTICA_DAEMON_PREDECESSOR_ADDR|MULTICA_DAEMON_PREDECESSOR_PEERS)='
+  if [[ "$FLAVOR" == dsh || "$PROVIDERS_SET" == 1 ]]; then
+    inherit_re="$inherit_re|^MULTICA_DAEMON_PROVIDERS="
+  fi
+  if [[ "$EXCLUDE_SET" == 1 ]]; then
+    inherit_re="$inherit_re|^MULTICA_DAEMON_EXCLUDE_PROVIDERS="
+  fi
   local v inherited_ws="" inherited_path=""
   for v in $passthrough; do
     [[ -n "${!v:-}" ]] && inherit_re="$inherit_re|^${v}="
@@ -732,10 +752,12 @@ write_gen_env() { # $1 gen, $2 gen_dir, $3 prev_env_file, $4 peer_list, $5 singu
     done
     if [[ "$FLAVOR" == dsh ]]; then
       printf 'MULTICA_DAEMON_PROVIDERS=dsh\n'
-    else
-      [[ -n "$PROVIDERS" ]] && printf 'MULTICA_DAEMON_PROVIDERS=%s\n' "$PROVIDERS"
+    elif [[ "$PROVIDERS_SET" == 1 && -n "$PROVIDERS" ]]; then
+      printf 'MULTICA_DAEMON_PROVIDERS=%s\n' "$PROVIDERS"
     fi
-    [[ -n "$EXCLUDE_PROVIDERS" ]] && printf 'MULTICA_DAEMON_EXCLUDE_PROVIDERS=%s\n' "$EXCLUDE_PROVIDERS"
+    if [[ "$EXCLUDE_SET" == 1 && -n "$EXCLUDE_PROVIDERS" ]]; then
+      printf 'MULTICA_DAEMON_EXCLUDE_PROVIDERS=%s\n' "$EXCLUDE_PROVIDERS"
+    fi
     printf 'MULTICA_DAEMON_GENERATION=%s\n' "$gen"
     printf 'MULTICA_DAEMON_ID=%s\n' "$daemon_id"
     printf 'MULTICA_DRAIN_CONTROL_FILE=%s\n' "$gen_dir/daemon-drain.json"

@@ -1,0 +1,275 @@
+#!/usr/bin/env bash
+# multica-daemon-ctl tests (M-1310): covers main flavor (systemd),
+# MULTICA_DAEMON_EXCLUDE_PROVIDERS / MULTICA_DAEMON_PROVIDERS inheritance
+# across rollouts, runit legacy retire (sv once before POST, sv up on
+# failure), runit gen retire (sentinel before POST, finish self-cleanup
+# with real runsv/sv asserting NO restart after retire).
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="$REPO_ROOT/scripts/multica-daemon-ctl.sh"
+SANDBOX="$(mktemp -d "$REPO_ROOT/.multica-daemon-ctl-test.XXXXXX")"
+trap 'rm -rf "$SANDBOX"' EXIT
+
+fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
+assert_contains() { grep -qF -- "$2" "$1" || fail "expected '$2' in $1"; }
+assert_not_contains() { ! grep -qF -- "$2" "$1" || fail "did not expect '$2' in $1"; }
+line_of() { grep -nF -- "$2" "$1" | head -n 1 | cut -d: -f1; }
+
+mkdir -p "$SANDBOX/bin" "$SANDBOX/home/.multica"
+printf '{"token":"mul_fake"}\n' > "$SANDBOX/home/.multica/config.json"
+printf 'machine-daemon-id-1\n' > "$SANDBOX/home/.multica/daemon.id"
+printf '#!/bin/sh\necho fake-multica\n' > "$SANDBOX/multica-bin"
+chmod +x "$SANDBOX/multica-bin"
+
+# --- systemd stubs for main flavor -----------------------------------------
+cat > "$SANDBOX/bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+printf 'systemctl %s\n' "$*" >> "$STUB_LOG"
+case "$*" in
+  *daemon-reload*|*enable*|*disable*|*restart*) exit 0 ;;
+  *"show -p MainPID"*) echo 0; exit 0 ;;
+  *"show -p Environment"*) echo "MULTICA_WORKSPACES_ROOT=/mnt/workspace/multica_workspaces"; exit 0 ;;
+  *"start multica-daemon-gen@"*)
+    gen="$(printf '%s' "$*" | sed -n 's/.*multica-daemon-gen@\([0-9]*\)\.service.*/\1/p')"
+    port=$((30000 + gen))
+    mkdir -p "$MAIN_RUNTIME_ROOT/gens/$gen"
+    printf '{"port":%s,"token":"tok-main-%s","instance_id":"main-inst-%s","daemon_id":"machine-daemon-id-1","generation":"%s"}\n' \
+      "$port" "$gen" "$gen" "$gen" > "$MAIN_RUNTIME_ROOT/gens/$gen/daemon-drain.json"
+    : > "$STUB_STATE/main_gen${gen}_active"
+    exit 0 ;;
+  *"stop multica-daemon-gen@"*)
+    gen="$(printf '%s' "$*" | sed -n 's/.*multica-daemon-gen@\([0-9]*\)\.service.*/\1/p')"
+    rm -f "$STUB_STATE/main_gen${gen}_active"
+    exit 0 ;;
+  *"is-active multica-daemon.service"*)
+    if [[ -e "$STUB_STATE/legacy_active" ]]; then echo active; exit 0; fi
+    echo inactive; exit 3 ;;
+  *"is-active multica-daemon-gen@"*)
+    gen="$(printf '%s' "$*" | sed -n 's/.*multica-daemon-gen@\([0-9]*\)\.service.*/\1/p')"
+    [[ -e "$STUB_STATE/main_gen${gen}_active" ]] && { echo active; exit 0; }
+    echo inactive; exit 3 ;;
+  *is-active*) echo inactive; exit 3 ;;
+  *) exit 0 ;;
+esac
+EOF
+
+cat > "$SANDBOX/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+printf 'curl %s\n' "$*" >> "$STUB_LOG"
+url="${@: -1}"
+case "$url" in
+  */health) printf '{"status":"running"}\n'; exit 0 ;;
+  */drain/retire)
+    if [[ -e "$STUB_STATE/retire_fail_500" ]]; then
+      printf '{"error":"boom"}\n500'
+      exit 0
+    fi
+    case "$url" in
+      *30000/drain/retire*)
+        rm -f "$STUB_STATE/legacy_active" ;;
+      *30001/drain/retire*)
+        [[ -f "$MAIN_RUNTIME_ROOT/gens/1/retired" ]] || printf 'missing-sentinel-before-post:1\n' >> "$STUB_LOG"
+        rm -f "$STUB_STATE/main_gen1_active"
+        if [[ -n "${RUNIT_SVDIR:-}" && -f "$MAIN_RUNTIME_ROOT/gens/1/sv/finish" ]]; then
+          printf 'gen1_finish_seen_retired=yes\n' >> "$STUB_LOG"
+        fi ;;
+      *30002/drain/retire*)
+        [[ -f "$MAIN_RUNTIME_ROOT/gens/2/retired" ]] || printf 'missing-sentinel-before-post:2\n' >> "$STUB_LOG"
+        rm -f "$STUB_STATE/main_gen2_active" ;;
+    esac
+    printf '{"status":"draining"}\n200'
+    exit 0 ;;
+  *) printf 'unexpected-url:%s\n' "$url" >> "$STUB_LOG"; exit 9 ;;
+esac
+EOF
+
+cat > "$SANDBOX/bin/sv-stub" <<'EOF'
+#!/usr/bin/env bash
+printf 'sv %s\n' "$*" >> "$STUB_LOG"
+cmd="${1:-}"
+target="${2:-}"
+case "$cmd" in
+  status)
+    if [[ -e "$STUB_STATE/legacy_active" ]]; then echo "run: $target: (pid 123) 10s"; exit 0; fi
+    echo "down: $target: 0s"; exit 0 ;;
+  once)
+    [[ "$target" == /* ]] || { printf 'bare-sv-target:%s\n' "$target" >> "$STUB_LOG"; exit 1; }
+    exit 0 ;;
+  up|down|exit|start)
+    [[ "$target" == /* || "$target" == "." ]] || { printf 'bare-sv-target:%s\n' "$target" >> "$STUB_LOG"; exit 1; }
+    exit 0 ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$SANDBOX/bin/systemctl" "$SANDBOX/bin/curl" "$SANDBOX/bin/sv-stub"
+
+# --- Scenario 1: systemd main flavor + exclude/providers inheritance -------
+export HOME="$SANDBOX/home"
+export SYSTEMCTL_BIN="$SANDBOX/bin/systemctl"
+export CURL_BIN="$SANDBOX/bin/curl"
+export SYSTEMD_USER_DIR="$SANDBOX/systemd-user"
+export MAIN_RUNTIME_ROOT="$SANDBOX/main-rt"
+export STUB_STATE="$SANDBOX/state1"
+export STUB_LOG="$SANDBOX/calls1.log"
+mkdir -p "$STUB_STATE" "$SYSTEMD_USER_DIR"
+: > "$STUB_STATE/legacy_active"
+: > "$STUB_LOG"
+printf '{"port":30000,"token":"tok-leg","instance_id":"leg-inst","daemon_id":"machine-daemon-id-1"}\n' \
+  > "$SANDBOX/home/.multica/daemon-drain.json"
+
+"$SCRIPT" --flavor main --backend systemd \
+  --exclude-providers dsh --providers claude,codex \
+  --legacy-drain-file "$SANDBOX/home/.multica/daemon-drain.json" \
+  rollout 1 --binary "$SANDBOX/multica-bin" --sha sha1 --wait-seconds 10 --drain-seconds 10 \
+  > "$SANDBOX/s1g1.out" 2>&1 || { cat "$SANDBOX/s1g1.out"; fail "main gen 1 rollout failed"; }
+
+assert_contains "$MAIN_RUNTIME_ROOT/gens/1/env" "MULTICA_DAEMON_EXCLUDE_PROVIDERS=dsh"
+assert_contains "$MAIN_RUNTIME_ROOT/gens/1/env" "MULTICA_DAEMON_PROVIDERS=claude,codex"
+assert_contains "$STUB_LOG" "30000/drain/retire"
+assert_contains "$STUB_LOG" "systemctl --user disable multica-daemon.service"
+
+# Roll gen 2 with NO --exclude-providers or --providers flags: both MUST be inherited.
+"$SCRIPT" --flavor main --backend systemd \
+  rollout 2 --binary "$SANDBOX/multica-bin" --sha sha2 --wait-seconds 10 --drain-seconds 10 \
+  > "$SANDBOX/s1g2.out" 2>&1 || { cat "$SANDBOX/s1g2.out"; fail "main gen 2 rollout failed"; }
+
+assert_contains "$MAIN_RUNTIME_ROOT/gens/2/env" "MULTICA_DAEMON_EXCLUDE_PROVIDERS=dsh"
+assert_contains "$MAIN_RUNTIME_ROOT/gens/2/env" "MULTICA_DAEMON_PROVIDERS=claude,codex"
+assert_contains "$MAIN_RUNTIME_ROOT/gens/2/env" "MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID=main-inst-1"
+
+# Roll gen 3 with explicit --exclude-providers override: new value wins.
+"$SCRIPT" --flavor main --backend systemd \
+  --exclude-providers dsh,gemini \
+  rollout 3 --binary "$SANDBOX/multica-bin" --sha sha3 --wait-seconds 10 --drain-seconds 10 \
+  > "$SANDBOX/s1g3.out" 2>&1 || { cat "$SANDBOX/s1g3.out"; fail "main gen 3 rollout failed"; }
+
+assert_contains "$MAIN_RUNTIME_ROOT/gens/3/env" "MULTICA_DAEMON_EXCLUDE_PROVIDERS=dsh,gemini"
+if grep -qxF "MULTICA_DAEMON_EXCLUDE_PROVIDERS=dsh" "$MAIN_RUNTIME_ROOT/gens/3/env"; then
+  fail "did not expect exact line MULTICA_DAEMON_EXCLUDE_PROVIDERS=dsh in gens/3/env"
+fi
+assert_contains "$MAIN_RUNTIME_ROOT/gens/3/env" "MULTICA_DAEMON_PROVIDERS=claude,codex"
+assert_contains "$MAIN_RUNTIME_ROOT/gens/3/env" "MULTICA_DAEMON_PREDECESSOR_PEERS=main-inst-2@127.0.0.1:30002"
+
+# --- Scenario 2: runit legacy retire uses sv once before POST & sv up on fail ---
+export MAIN_RUNTIME_ROOT="$SANDBOX/runit-rt2"
+export RUNIT_SVDIR="$SANDBOX/svdir2"
+export SV_CMD="$SANDBOX/bin/sv-stub"
+export STUB_STATE="$SANDBOX/state2"
+export STUB_LOG="$SANDBOX/calls2.log"
+mkdir -p "$STUB_STATE" "$RUNIT_SVDIR/multica"
+: > "$STUB_STATE/legacy_active"
+: > "$STUB_STATE/retire_fail_500"
+: > "$STUB_LOG"
+
+# Verify sv once before POST and sv up undo when retire returns HTTP 500.
+export LEGACY_DRAIN_JSON='{"port":30000,"token":"tok-leg","instance_id":"leg-inst","daemon_id":"machine-daemon-id-1"}'
+# Pre-create gen 1 fixture so wait_for_health succeeds immediately without real runsv.
+mkdir -p "$MAIN_RUNTIME_ROOT/gens/1"
+printf '{"port":30001,"token":"tok-main-1","instance_id":"main-inst-1","daemon_id":"machine-daemon-id-1","generation":"1"}\n' \
+  > "$MAIN_RUNTIME_ROOT/gens/1/daemon-drain.json"
+
+if "$SCRIPT" --flavor main --backend runit --svdir "$RUNIT_SVDIR" --sv-cmd "$SV_CMD" \
+    --runit-legacy-service multica \
+    rollout 1 --binary "$SANDBOX/multica-bin" --sha sha1 --wait-seconds 5 --drain-seconds 5 \
+    > "$SANDBOX/s2fail.out" 2>&1; then
+  fail "runit legacy retire should have failed on HTTP 500"
+fi
+once_line="$(line_of "$STUB_LOG" "sv once $RUNIT_SVDIR/multica")"
+post_line="$(line_of "$STUB_LOG" "30000/drain/retire")"
+up_line="$(line_of "$STUB_LOG" "sv up $RUNIT_SVDIR/multica")"
+[[ -n "$once_line" && -n "$post_line" && -n "$up_line" ]] \
+  || fail "missing sv once/POST/sv up in $STUB_LOG (once=$once_line post=$post_line up=$up_line)"
+(( once_line < post_line && post_line < up_line )) \
+  || fail "wrong order: once($once_line) < post($post_line) < up($up_line) required"
+assert_not_contains "$STUB_LOG" "bare-sv-target"
+
+# --- Scenario 3: runit gen retire writes sentinel before POST, cleans up ---
+export MAIN_RUNTIME_ROOT="$SANDBOX/runit-rt3"
+export RUNIT_SVDIR="$SANDBOX/svdir3"
+export STUB_STATE="$SANDBOX/state3"
+export STUB_LOG="$SANDBOX/calls3.log"
+mkdir -p "$STUB_STATE" "$RUNIT_SVDIR/multica-gen-1" "$MAIN_RUNTIME_ROOT/gens/1" "$MAIN_RUNTIME_ROOT/gens/2"
+: > "$STUB_LOG"
+printf '{"port":30001,"token":"tok-gen1","instance_id":"r-inst-1","daemon_id":"machine-daemon-id-1","generation":"1"}\n' \
+  > "$MAIN_RUNTIME_ROOT/gens/1/daemon-drain.json"
+printf '{"port":30002,"token":"tok-gen2","instance_id":"r-inst-2","daemon_id":"machine-daemon-id-1","generation":"2"}\n' \
+  > "$MAIN_RUNTIME_ROOT/gens/2/daemon-drain.json"
+
+# Simulate failure on gen 1 retire -> sentinel must be removed & sv up called.
+: > "$STUB_STATE/retire_fail_500"
+if "$SCRIPT" --flavor main --backend runit --svdir "$RUNIT_SVDIR" --sv-cmd "$SV_CMD" \
+    rollout 2 --binary "$SANDBOX/multica-bin" --sha sha2 --wait-seconds 5 --drain-seconds 5 \
+    > "$SANDBOX/s3fail.out" 2>&1; then
+  fail "runit gen retire should have failed on HTTP 500"
+fi
+[[ ! -e "$MAIN_RUNTIME_ROOT/gens/1/retired" ]] || fail "retired sentinel was not removed after failed POST"
+assert_contains "$STUB_LOG" "sv once $RUNIT_SVDIR/multica-gen-1"
+assert_contains "$STUB_LOG" "sv up $RUNIT_SVDIR/multica-gen-1"
+assert_not_contains "$STUB_LOG" "bare-sv-target"
+
+# --- Scenario 4: real runsv verifies NO restart after retired exit 0 -------
+if command -v runsv >/dev/null 2>&1 && command -v sv >/dev/null 2>&1; then
+  SVDIR4="$SANDBOX/svdir4"
+  GEN4="$SANDBOX/runit-rt4/gens/1"
+  SV4="$GEN4/sv"
+  STARTS="$SANDBOX/sv4.starts"
+  mkdir -p "$SVDIR4" "$SV4"
+  : > "$STARTS"
+
+  # Write a fake run script that counts starts, waits briefly for trigger, exits 0.
+  cat > "$SV4/run" <<EOF
+#!/bin/sh
+echo start >> '$STARTS'
+while [ ! -f '$GEN4/stop-now' ]; do sleep 0.1; done
+exit 0
+EOF
+  # Generate the exact finish script pattern from multica-daemon-ctl.sh.
+  cat > "$SV4/finish" <<EOF
+#!/bin/sh
+rc="\${1:-1}"
+GEN_DIR='$GEN4'
+SVDIR='$SVDIR4'
+SVC='multica-gen-1'
+SV_CMD='sv'
+PRIV=''
+if [ "\$rc" = "0" ] && [ -f "\$GEN_DIR/retired" ]; then
+  : > "\$GEN_DIR/down"
+  : > "\$GEN_DIR/finished"
+  "\$SV_CMD" once . >/dev/null 2>&1 || true
+  "\$SV_CMD" down . >/dev/null 2>&1 || true
+  "\$SV_CMD" exit . >/dev/null 2>&1 || true
+  rm -f "\$SVDIR/\$SVC" 2>/dev/null || true
+  exit 0
+fi
+exit 0
+EOF
+  chmod 0755 "$SV4/run" "$SV4/finish"
+  ln -sfn "$SV4" "$SVDIR4/multica-gen-1"
+
+  runsv "$SVDIR4/multica-gen-1" > "$SANDBOX/runsv4.log" 2>&1 &
+  runsv_pid=$!
+  # Wait for initial start.
+  for _ in $(seq 1 30); do
+    [[ -s "$STARTS" ]] && break
+    sleep 0.1
+  done
+  # Retire: write sentinel BEFORE exit.
+  : > "$GEN4/retired"
+  : > "$GEN4/stop-now"
+  # Wait for runsv to exit cleanly via finish -> sv exit .
+  for _ in $(seq 1 50); do
+    kill -0 "$runsv_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  kill "$runsv_pid" 2>/dev/null || true
+  wait "$runsv_pid" 2>/dev/null || true
+  sleep 0.3
+
+  start_count="$(wc -l < "$STARTS" | tr -d ' ')"
+  [[ "$start_count" == "1" ]] || fail "expected 1 start under real runsv after retire, got $start_count"
+  [[ -f "$GEN4/finished" ]] || fail "finish script did not write finished sentinel"
+  [[ ! -e "$SVDIR4/multica-gen-1" ]] || fail "finish script did not unlink retired gen from svdir"
+fi
+
+echo "PASS: multica-daemon-ctl.test.sh"

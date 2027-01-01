@@ -47,7 +47,44 @@ health endpoints and MOCT `/team/v1/health` (`deploy/dsh-z/deploy.sh:599-603`).
 - **Wrong lane:** use the lane CLI wrapper and inspect its target before any
   state-changing operation (`deploy/dsh-z/lane-cli.sh:5-14`).
 
-## Generational dsh runtime (M-916 S5b)
+## Generational daemon rollout (M-916 S5b, M-1310)
+
+**Controlled generational-handoff exception ("one daemon per host"):**
+The workspace rule of one daemon per physical server refers to **one
+daemon installation/supervisor and one claiming generation per flavor**.
+During a blue-green rollout, a retiring predecessor generation may
+briefly coexist alongside its successor (sharing `MULTICA_DAEMON_ID`,
+capped at `MAX_CONCURRENT_GENS=3`) strictly to finish in-flight tasks on
+its immutable `releases/<sha>/multica` binary. It pauses claims
+permanently (`POST /drain/retire`), stops heartbeats
+(`retireStopHeartbeats=true`), evicts idle `WarmSessionPool` sessions,
+drains pending terminal reports, and exits `0` without deregistering.
+Never start a second `multica` daemon via a separate `HOME`, `--profile`,
+or `MULTICA_DAEMON_ID` outside `scripts/multica-daemon-ctl.sh`.
+
+- **Controller:** `scripts/multica-daemon-ctl.sh` drives both `main` and
+  `dsh` flavors on `systemd --user` (`ddv-server`:
+  `deploy/systemd/multica-daemon-gen@.service`,
+  `deploy/systemd/multica-daemon-dsh@.service`, `Restart=on-failure`) and
+  `runit` (`mi12s-server-02`, `flip5-server-03`: per-gen `sv/run` +
+  `sv/finish` that calls `sv once .` / `sv down .` / `sv exit .` before
+  unlinking the retired symlink). `scripts/dsh-runtime-ctl.sh` is kept
+  as a thin shim to `--flavor dsh`.
+- **Multi-predecessor chain:** `MULTICA_DAEMON_PREDECESSOR_PEERS` lists
+  all active older generations (`<instance_id>@127.0.0.1:<port>,...`).
+  Each generation probes every peer's `/health` at startup and reports
+  every HTTP-200 peer in `alive_instance_ids`, protecting live tasks on
+  both `N-1` and `N-2` across back-to-back deploys.
+- **Provider scoping:** `ddv-server` `main` uses
+  `MULTICA_DAEMON_EXCLUDE_PROVIDERS=dsh` (inherited across rollouts
+  unless overridden by `--exclude-providers`) so custom profiles register
+  automatically without claiming `dsh`. `mi12s-server-02` and
+  `flip5-server-03` leave provider filters unset.
+- **Coupled MMX deploy:** `scripts/komodo-deploy-server01.sh` chains
+  `bash scripts/komodo-deploy-daemons.sh "$SHA" "$DRY" all` and
+  `node scripts/daemon-parity.mjs --contains "$SHA"` after releasing
+  `app-live` / `web-live` (opt-out: `SKIP_DAEMON_ROLLOUT=1`). The raw
+  un-drained restart has been removed from `scripts/deploy-server01.sh`.
 
 The `dsh` provider — and only `dsh` — runs on generational
 `multica-daemon-dsh@<gen>.service` units
