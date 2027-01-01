@@ -14,7 +14,7 @@ export function InboxRowTier({ stamp, compact }: { stamp?: IssueLatestRunStamp |
   if (!compact) return <LatestRunTierBadge stamp={stamp} />;
   const label = `${t(($) => $.profile_card.tier_label)}: ${stamp.tier_name || stamp.tier_id?.slice(0, 8)}`;
   return (
-    <span data-mc="inbox-row-tier-info" title={label} className="flex shrink-0 items-center text-muted-foreground">
+    <span title={label} className="flex shrink-0 items-center text-muted-foreground">
       <Info aria-hidden className="size-3.5" />
       <span className="sr-only">, {label}</span>
     </span>
