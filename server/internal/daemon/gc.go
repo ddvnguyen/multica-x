@@ -1401,6 +1401,9 @@ func (d *Daemon) gcDecisionAutopilotRunResult(taskDir string, result GCCheckResu
 	// active-env-root short-circuit in shouldCleanTaskDir still protects a run
 	// that is mid-flight, so this can't pull the rug from under live work.
 	if isAutopilotRunTerminal(result.Status) {
+		if d.shouldRetainAutopilotRunEnvRoot(taskDir, result) {
+			return gcActionSkip, gcRemovalDetails{}
+		}
 		if rc != nil {
 			rc.terminalTaskDirs[taskDir] = true
 		}

@@ -8532,13 +8532,11 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 		return "", false
 	}
 	var marker struct {
-		ManagedBy           string `json:"managed_by"`
-		AgentID             string `json:"agent_id"`
-		IssueID             string `json:"issue_id"`
-		ChatSessionID       string `json:"chat_session_id"`
-		DocID               string `json:"doc_id"`
-		AutopilotID         string `json:"autopilot_id"`
-		AutopilotSessionKey string `json:"autopilot_session_key"`
+		ManagedBy     string `json:"managed_by"`
+		AgentID       string `json:"agent_id"`
+		IssueID       string `json:"issue_id"`
+		ChatSessionID string `json:"chat_session_id"`
+		DocID         string `json:"doc_id"`
 	}
 	if json.Unmarshal(data, &marker) != nil {
 		return "", false
@@ -8558,20 +8556,13 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 		}
 		return workdir, true
 	}
-	if task.ChatSessionID != "" {
-		if prov.ChatSessionID != task.ChatSessionID || marker.ChatSessionID != task.ChatSessionID {
-			return "", false
+	if task.ChatSessionID == "" {
+		if shouldReuseAutopilotWorkdir(task, prov, data) {
+			return workdir, true
 		}
-		return workdir, true
+		return "", false
 	}
-	if task.AutopilotSessionKey != "" {
-		if prov.AutopilotSessionKey != task.AutopilotSessionKey || marker.AutopilotSessionKey != task.AutopilotSessionKey {
-			return "", false
-		}
-		return workdir, true
-	}
-	if prov.AutopilotSessionKey != "" || marker.AutopilotSessionKey != "" ||
-		prov.AutopilotID != task.AutopilotID || marker.AutopilotID != task.AutopilotID {
+	if prov.ChatSessionID != task.ChatSessionID || marker.ChatSessionID != task.ChatSessionID {
 		return "", false
 	}
 	return workdir, true
