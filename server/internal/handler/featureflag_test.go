@@ -18,6 +18,20 @@ func withPluginsV1Flag(t *testing.T, h *Handler, enabled bool) {
 func withFeatureFlag(t *testing.T, h *Handler, key string, enabled bool) {
 	t.Helper()
 	provider := featureflag.NewStaticProvider()
+	// M-1313: the 5 MMX flags flipped default-ON stay false for nil flag
+	// services in tests. Keep them off when a test sets an unrelated flag so
+	// toggling e.g. agent_role_type does not silently activate them.
+	for _, mmxKey := range []string{
+		featureflags.MmxContextSummary,
+		featureflags.MmxSkillTieredLoading,
+		featureflags.MmxThreads,
+		featureflags.MmxRunScoring,
+		featureflags.MmxOrchestratorWake,
+	} {
+		if mmxKey != key {
+			provider.Set(mmxKey, featureflag.Rule{Default: false})
+		}
+	}
 	provider.Set(key, featureflag.Rule{Default: enabled})
 	flags := featureflag.NewService(provider)
 

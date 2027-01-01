@@ -68,8 +68,8 @@ func newContextSummaryFixture(t *testing.T) contextSummaryFixture {
 	return contextSummaryFixture{issueID: issueID, digestID: digestID}
 }
 
-// The flag defaults off: the gate itself must return 404 and never reach the
-// handler, while a nil service keeps the safe default.
+// M-1313: the flag defaults on; nil service stays 404 (harness compatibility)
+// and an explicit false kill-switch returns 404.
 func TestContextSummaryGateOffState(t *testing.T) {
 	called := false
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })
@@ -85,12 +85,12 @@ func TestContextSummaryGateOffState(t *testing.T) {
 	}
 	provider := featureflag.NewStaticProvider()
 	hFlags := featureflag.NewService(provider)
-	if code := serve(hFlags); code != http.StatusNotFound || called {
-		t.Fatalf("unset flag: code=%d called=%v, want 404/false", code, called)
-	}
-	provider.Set(featureflags.MmxContextSummary, featureflag.Rule{Default: true})
 	if code := serve(hFlags); code != http.StatusOK || !called {
-		t.Fatalf("on flag: code=%d called=%v, want 200/true", code, called)
+		t.Fatalf("unset flag: code=%d called=%v, want 200/true", code, called)
+	}
+	provider.Set(featureflags.MmxContextSummary, featureflag.Rule{Default: false})
+	if code := serve(hFlags); code != http.StatusNotFound || called {
+		t.Fatalf("off flag: code=%d called=%v, want 404/false", code, called)
 	}
 }
 
