@@ -1,7 +1,7 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { api, parseWithFallback } from "@multica/core/api";
-import { configStore } from "@multica/core/config";
+import { api, parseWithFallback } from "../index";
+import { configStore } from "../../config";
 
 export const MmxFlagStateSchema = z.object({
   key: z.string(),

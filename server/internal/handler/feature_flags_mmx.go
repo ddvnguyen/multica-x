@@ -113,8 +113,23 @@ func LoadMMXFlagOverrides(ctx context.Context, pool *pgxpool.Pool, provider *fea
 		slog.Warn("mmx feature flag override rows error", "error", err)
 		return
 	}
+	prev := provider.Snapshot()
+	changed := len(prev) != len(records)
+	if !changed {
+		for _, r := range records {
+			p, ok := prev[r.FlagKey]
+			if !ok || p.Enabled != r.Enabled || !p.UpdatedAt.Equal(r.UpdatedAt) {
+				changed = true
+				break
+			}
+		}
+	}
 	provider.ReplaceAll(records)
-	slog.Info("mmx feature flag overrides loaded", "count", len(records))
+	if changed {
+		slog.Info("mmx feature flag overrides loaded", "count", len(records))
+	} else {
+		slog.Debug("mmx feature flag overrides unchanged", "count", len(records))
+	}
 }
 
 // RegisterMMXFeatureFlagRoutes mounts Owner feature-flag and release visibility

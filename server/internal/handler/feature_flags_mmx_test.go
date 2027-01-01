@@ -139,7 +139,10 @@ func TestMMXFeatureFlagsAdminWorkspaceGateFailClosed(t *testing.T) {
 
 	// Unset MMX_FLAG_ADMIN_WORKSPACE_ID fails closed even for an owner.
 	t.Setenv("MMX_FLAG_ADMIN_WORKSPACE_ID", "")
-	for _, tc := range []struct{ method, path string; body []byte }{
+	for _, tc := range []struct {
+		method, path string
+		body         []byte
+	}{
 		{http.MethodPut, "/mmx/feature-flags/mmx_threads", []byte(`{"enabled":false}`)},
 		{http.MethodGet, "/mmx/releases/status", nil},
 		{http.MethodGet, "/mmx/releases/queue", nil},
@@ -153,7 +156,10 @@ func TestMMXFeatureFlagsAdminWorkspaceGateFailClosed(t *testing.T) {
 
 	// Owner of a different workspace gets 403 on mutate, release status, and release queue.
 	t.Setenv("MMX_FLAG_ADMIN_WORKSPACE_ID", testAdminWorkspaceID)
-	for _, tc := range []struct{ method, path string; body []byte }{
+	for _, tc := range []struct {
+		method, path string
+		body         []byte
+	}{
 		{http.MethodPut, "/mmx/feature-flags/mmx_threads", []byte(`{"enabled":false}`)},
 		{http.MethodGet, "/mmx/releases/status", nil},
 		{http.MethodGet, "/mmx/releases/queue", nil},

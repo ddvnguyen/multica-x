@@ -28,7 +28,7 @@ import {
   mmxReleaseStatusOptions,
   useUpdateMmxFeatureFlagMutation,
   type MmxFlagState,
-} from "./features-releases-api";
+} from "@multica/core/api/mmx/features-releases";
 
 function shortCommit(sha?: string): string {
   if (!sha) return "unknown";
