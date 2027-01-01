@@ -30,15 +30,17 @@ func TestAppendProfileRuntimes_GenerationLeavesOtherProvidersToMainDaemon(t *tes
 	}
 
 	for _, tc := range []struct {
-		name, generation, providers string
-		want                        []string
+		name, generation, providers, exclude string
+		want                                 []string
 	}{
-		{"generation", "7", "dsh", []string{"p-dsh"}},
-		{"main daemon", "", "", []string{"p-buddy", "p-dsh"}},
-		{"filtered main daemon", "", "dsh", []string{"p-buddy", "p-dsh"}},
+		{"generation", "7", "dsh", "", []string{"p-dsh"}},
+		{"main daemon", "", "", "", []string{"p-buddy", "p-dsh"}},
+		{"filtered main daemon", "", "dsh", "", []string{"p-buddy", "p-dsh"}},
+		{"main generation excludes dsh profiles", "7", "", "dsh", []string{"p-buddy"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("MULTICA_DAEMON_PROVIDERS", tc.providers)
+			t.Setenv("MULTICA_DAEMON_EXCLUDE_PROVIDERS", tc.exclude)
 			d := &Daemon{
 				client: NewClient(srv.URL),
 				logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -59,5 +61,33 @@ func TestAppendProfileRuntimes_GenerationLeavesOtherProvidersToMainDaemon(t *tes
 				t.Fatalf("registered %v (failed %v), want %v", got, failed, tc.want)
 			}
 		})
+	}
+}
+
+// M-1310: MULTICA_DAEMON_EXCLUDE_PROVIDERS removes named providers from the
+// startup probe and refresh paths while keeping every other provider.
+func TestExcludeProvidersFilterMMX(t *testing.T) {
+	t.Setenv("MULTICA_DAEMON_PROVIDERS", "")
+	t.Setenv("MULTICA_DAEMON_EXCLUDE_PROVIDERS", "dsh")
+	agents := map[string]AgentEntry{
+		"claude": {Path: "/bin/claude"},
+		"dsh":    {Path: "/bin/dsh"},
+	}
+	got, _, err := applyProviderFilterMMX(agents)
+	if err != nil {
+		t.Fatalf("applyProviderFilterMMX: %v", err)
+	}
+	if _, ok := got["dsh"]; ok {
+		t.Fatalf("excluded provider dsh survived filter: %v", got)
+	}
+	if _, ok := got["claude"]; !ok || len(got) != 1 {
+		t.Fatalf("filtered agents = %v, want only claude", got)
+	}
+	filtered := filterAgentsByProvidersAndExcludesMMX(agents, nil, []string{"dsh"})
+	if _, ok := filtered["dsh"]; ok || len(filtered) != 1 {
+		t.Fatalf("refresh-path filter kept excluded provider: %v", filtered)
+	}
+	if !skipProfileRuntimeMMX("7", "dsh") || skipProfileRuntimeMMX("7", "claude") {
+		t.Fatal("skipProfileRuntimeMMX must skip excluded dsh profiles only")
 	}
 }

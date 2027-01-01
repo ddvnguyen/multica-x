@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // The tests below drive a throwaway Daemon and its real loopback-control
@@ -390,6 +392,42 @@ func TestDrainRetire_PermanentBarrierAbortRejectedAndHeartbeatsStopped(t *testin
 	time.Sleep(150 * time.Millisecond)
 	if got := drainStatusHTTP(t, base, token, view.Token); got.Status != drainStateDraining || !got.Retire {
 		t.Fatalf("retire status after wait = %+v, want draining retire", got)
+	}
+}
+
+type fakeWarmPoolProcess struct {
+	closed atomic.Bool
+}
+
+func (p *fakeWarmPoolProcess) Fingerprint() string { return "fp" }
+func (p *fakeWarmPoolProcess) Alive() bool         { return true }
+func (p *fakeWarmPoolProcess) Close() bool {
+	p.closed.Store(true)
+	return true
+}
+
+// M-1310 gap 3: /drain/retire evicts idle warm-pool sessions immediately,
+// without waiting for active tasks to drain (and without touching them).
+func TestDrainRetire_EvictsIdleWarmPoolImmediately(t *testing.T) {
+	d := drainTestDaemon(t)
+	d.warmPool = agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{MaxIdle: 4})
+	proc := &fakeWarmPoolProcess{}
+	if !d.warmPool.Park("claude", "idle-session", proc) {
+		t.Fatal("failed to park fake warm session")
+	}
+	if d.warmPool.Len() != 1 {
+		t.Fatalf("warm pool len = %d, want 1", d.warmPool.Len())
+	}
+	base, token := drainServer(t, d)
+	d.activeTasks.Store(1) // active work stays running
+	drainRetireHTTP(t, base, token)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && (d.warmPool.Len() != 0 || !proc.closed.Load()) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if d.warmPool.Len() != 0 || !proc.closed.Load() {
+		t.Fatalf("idle warm session not evicted on retire (len=%d closed=%v)", d.warmPool.Len(), proc.closed.Load())
 	}
 }
 

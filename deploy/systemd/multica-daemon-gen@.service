@@ -1,0 +1,52 @@
+# multica-daemon-gen@<gen>.service — generational main daemon (M-1310).
+#
+# One instance per generation. Unlike the dsh flavor (which splits ONE
+# provider off the legacy daemon), this unit hosts the FULL main daemon
+# role: the first main generation replaces the legacy multica-daemon.service
+# after draining it (scripts/multica-daemon-ctl.sh --flavor main --from-main
+# is NOT used for main; the legacy unit is drained via /drain/retire and the
+# m828 split applies only when dsh generations exist). A rollout starts
+# <gen+1> next to <gen>, then POSTs /drain/retire to <gen>, which finishes
+# its active tasks and exits 0 without deregistering — the successor shares
+# the same per-machine daemon_id, so agents pinned to this machine's daemon
+# route seamlessly. Driven by scripts/multica-daemon-ctl.sh (do not
+# hand-start generations without it: it stages the release, writes the
+# per-gen env file, and retires the predecessor only after the successor is
+# healthy).
+#
+# Layout under %h/.multica/main-runtime/ (created by multica-daemon-ctl):
+#   releases/<sha>/multica      immutable release binary
+#   gens/<gen>/current          symlink -> ../../releases/<sha>
+#   gens/<gen>/env              EnvironmentFile written by the ctl
+#   gens/<gen>/daemon-drain.json  per-gen drain credential (0600)
+# Each generation runs its own daemon profile (main-gen<gen>) so profile
+# lock, pid and health-port records never collide while two generations
+# coexist; MULTICA_DAEMON_ID is pinned from the shared machine id file so
+# all generations register the same daemon_id.
+#
+# Install: multica-daemon-ctl copies this file to
+# ~/.config/systemd/user/multica-daemon-gen@.service (or install it by hand,
+# then `systemctl --user daemon-reload`).
+
+[Unit]
+Description=Multica generational main daemon (gen %i)
+After=network-online.target
+Wants=network-online.target
+# Retire exits 0 on purpose; a crash must not resurrect a retired
+# generation next to its successor.
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+EnvironmentFile=-%h/.multica/main-runtime/gens/%i/env
+ExecStart=%h/.multica/main-runtime/gens/%i/current/multica daemon start --foreground --profile main-gen%i --no-auto-reload
+Restart=on-failure
+RestartSec=10
+# A retiring generation drains its in-flight tasks before exiting 0;
+# give it room (matches the main daemon's override.conf rationale).
+TimeoutStopSec=180
+KillMode=process
+
+[Install]
+WantedBy=default.target

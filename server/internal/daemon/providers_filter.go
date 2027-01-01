@@ -16,7 +16,11 @@ import (
 func init() {
 	orig := probeAgentCLIs
 	probeAgentCLIs = func() map[string]AgentEntry {
-		return filterAgentsByProviders(orig(), parseProviderFilter(os.Getenv("MULTICA_DAEMON_PROVIDERS")))
+		return filterAgentsByProvidersAndExcludesMMX(
+			orig(),
+			parseProviderFilter(os.Getenv("MULTICA_DAEMON_PROVIDERS")),
+			parseProviderFilter(os.Getenv("MULTICA_DAEMON_EXCLUDE_PROVIDERS")),
+		)
 	}
 }
 
@@ -40,14 +44,37 @@ func parseProviderFilter(raw string) []string {
 // runtimes must fail loudly, not silently).
 func applyProviderFilterMMX(agents map[string]AgentEntry) (map[string]AgentEntry, []string, error) {
 	providers := parseProviderFilter(os.Getenv("MULTICA_DAEMON_PROVIDERS"))
-	if len(providers) == 0 {
+	excludes := parseProviderFilter(os.Getenv("MULTICA_DAEMON_EXCLUDE_PROVIDERS"))
+	if len(providers) == 0 && len(excludes) == 0 {
 		return agents, providers, nil
 	}
-	filtered := filterAgentsByProviders(agents, providers)
-	if len(filtered) == 0 {
+	filtered := filterAgentsByProvidersAndExcludesMMX(agents, providers, excludes)
+	if len(providers) > 0 && len(filtered) == 0 {
 		return filtered, providers, fmt.Errorf("MULTICA_DAEMON_PROVIDERS=%v matched no installed agent CLI", providers)
 	}
 	return filtered, providers, nil
+}
+
+// filterAgentsByProvidersAndExcludesMMX applies MULTICA_DAEMON_PROVIDERS
+// (include) first and then MULTICA_DAEMON_EXCLUDE_PROVIDERS (exclude), so
+// the ddv-server main generation can keep every provider except dsh without
+// enumerating them, including custom profiles discovered later.
+func filterAgentsByProvidersAndExcludesMMX(agents map[string]AgentEntry, providers, excludes []string) map[string]AgentEntry {
+	out := filterAgentsByProviders(agents, providers)
+	if len(excludes) == 0 {
+		return out
+	}
+	drop := make(map[string]bool, len(excludes))
+	for _, p := range excludes {
+		drop[p] = true
+	}
+	filtered := make(map[string]AgentEntry, len(out))
+	for name, entry := range out {
+		if !drop[name] {
+			filtered[name] = entry
+		}
+	}
+	return filtered
 }
 
 // filterAgentsByProviders restricts a probed agent map to the named
@@ -79,6 +106,13 @@ func filterAgentsByProviders(agents map[string]AgentEntry, providers []string) m
 // daemon is not the generation's predecessor, so it is never reported alive.
 // Daemons without a generation or without a filter register every profile.
 func skipProfileRuntimeMMX(generation, runtimeType string) bool {
+	if generation == "" {
+		return false
+	}
+	excludes := parseProviderFilter(os.Getenv("MULTICA_DAEMON_EXCLUDE_PROVIDERS"))
+	if len(excludes) > 0 && slices.Contains(excludes, runtimeType) {
+		return true
+	}
 	providers := parseProviderFilter(os.Getenv("MULTICA_DAEMON_PROVIDERS"))
-	return generation != "" && len(providers) > 0 && !slices.Contains(providers, runtimeType)
+	return len(providers) > 0 && !slices.Contains(providers, runtimeType)
 }

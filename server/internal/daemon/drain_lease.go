@@ -273,6 +273,21 @@ func (d *Daemon) beginDrainRetire(actor, workflowRunID, unit string) (drainLease
 	view := drainLeaseViewFrom(lease, d.claimsInFlight, d.activeTasks.Load())
 	d.claimMu.Unlock()
 
+	// M-1310: evict idle warm-pool sessions immediately so the retiring
+	// generation releases their RAM while its successor warms its own pool.
+	// Active in-flight tasks own their process outside the pool (Park returns
+	// false once the pool is closed), and Close runs in a goroutine after the
+	// claim lock is released so slow child shutdown cannot stall the retire
+	// HTTP 200.
+	if d.warmPool != nil {
+		pool := d.warmPool
+		go func() {
+			if !pool.Close() {
+				d.cleanupUnconfirmed.Store(true)
+			}
+		}()
+	}
+
 	d.logger.Info("drain retire acquired; permanent claim barrier, heartbeats stopped",
 		"operation", "drain_retire_begin",
 		"actor", actor,
