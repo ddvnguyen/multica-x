@@ -358,7 +358,8 @@ function ActiveChip({
             data-testid="agent-header-chip"
             className={cn(
               "flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none md:h-7 md:min-w-0 md:justify-start md:px-2",
-              round !== null ? "md:max-w-[16.5rem]" : "md:max-w-[14.5rem]",
+              // A tiered run names its tier in the label; give it room instead of cutting the name (M-1284).
+              singleAgentTask?.tier_id ? "md:max-w-[min(28rem,40vw)]" : round !== null ? "md:max-w-[16.5rem]" : "md:max-w-[14.5rem]",
               anyRunning
                 ? "border-border bg-surface text-foreground shadow-surface hover:bg-surface-hover aria-expanded:bg-surface-hover"
                 : "border-border/75 bg-muted/35 text-muted-foreground hover:bg-accent/60 aria-expanded:bg-accent/60",
