@@ -52,6 +52,14 @@ func mmxAttr(attrs []attribute.KeyValue, key string) (attribute.Value, bool) {
 	return attribute.Value{}, false
 }
 
+// mmxEnableOtelFlag turns on the mmx_otel_export feature flag for the test's
+// lifetime. Span-behavior tests need the flag gate open on top of a
+// configured endpoint (M-1257 dual gate).
+func mmxEnableOtelFlag(t *testing.T) {
+	t.Helper()
+	t.Setenv("FF_MMX_OTEL_EXPORT", "true")
+}
+
 func TestNormalizeOtelEndpointMMX(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"", ""},
@@ -160,6 +168,7 @@ func TestInjectOtelEnvMMX(t *testing.T) {
 }
 
 func TestOtelTaskSpanLifecycleMMX(t *testing.T) {
+	mmxEnableOtelFlag(t)
 	t.Setenv(mmxOtelEndpointEnv, "https://phoenix.example.test")
 	recorder := mmxWithRecordingProvider(t)
 	d := &Daemon{}
@@ -272,6 +281,7 @@ func TestOtelTaskSpanLifecycleMMX(t *testing.T) {
 }
 
 func TestOtelTaskSpanToolObservationMMX(t *testing.T) {
+	mmxEnableOtelFlag(t)
 	t.Setenv(mmxOtelEndpointEnv, "https://phoenix.example.test")
 	recorder := mmxWithRecordingProvider(t)
 	d := &Daemon{}
@@ -328,6 +338,7 @@ func TestOtelTaskSpanToolObservationMMX(t *testing.T) {
 }
 
 func TestOtelTaskSpanUnclosedToolSpansMMX(t *testing.T) {
+	mmxEnableOtelFlag(t)
 	t.Setenv(mmxOtelEndpointEnv, "https://phoenix.example.test")
 	recorder := mmxWithRecordingProvider(t)
 	d := &Daemon{}
@@ -352,6 +363,7 @@ func TestOtelTaskSpanUnclosedToolSpansMMX(t *testing.T) {
 }
 
 func TestOtelTaskSpanSupersededMMX(t *testing.T) {
+	mmxEnableOtelFlag(t)
 	t.Setenv(mmxOtelEndpointEnv, "https://phoenix.example.test")
 	recorder := mmxWithRecordingProvider(t)
 	d := &Daemon{}
@@ -403,5 +415,110 @@ func TestOtelTaskSpanZeroOverheadWhenDisabledMMX(t *testing.T) {
 	d.shutdownOtelMMX()
 	if mmxOtelProviderState.provider != nil || mmxOtelProviderState.err != nil {
 		t.Error("disabled daemon must not initialize the OTel provider")
+	}
+}
+
+// TestOtelFlagGateMMX verifies the dual gate (M-1257): export runs only when
+// BOTH the mmx_otel_export feature flag is on AND an OTel endpoint is
+// configured. Either gate alone must keep the exporter inert.
+func TestOtelFlagGateMMX(t *testing.T) {
+	cases := []struct {
+		name     string
+		flag     string // empty = env var unset
+		endpoint string
+		want     bool
+	}{
+		{"flag unset, endpoint set", "", "https://phoenix.example.test", false},
+		{"flag off, endpoint set", "false", "https://phoenix.example.test", false},
+		{"flag on, endpoint unset", "true", "", false},
+		{"flag on, endpoint set", "true", "https://phoenix.example.test", true},
+		{"flag unset, endpoint unset", "", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if c.flag != "" {
+				t.Setenv("FF_MMX_OTEL_EXPORT", c.flag)
+			}
+			t.Setenv(mmxOtelEndpointEnv, c.endpoint)
+			if got := mmxOtelEnabled(); got != c.want {
+				t.Errorf("mmxOtelEnabled() = %v, want %v", got, c.want)
+			}
+		})
+	}
+
+	// Behavioral leg: with the endpoint configured but the flag off, the
+	// start/observe/shutdown seams stay inert and no provider is built.
+	t.Run("flag off with endpoint configured is inert", func(t *testing.T) {
+		t.Setenv("FF_MMX_OTEL_EXPORT", "false")
+		t.Setenv(mmxOtelEndpointEnv, "https://phoenix.example.test")
+		d := &Daemon{}
+		env := map[string]string{}
+		finish := d.startOtelTaskMMX(context.Background(), mmxTestTask(t), "claude", false, env)
+		if reflect.ValueOf(finish).Pointer() != reflect.ValueOf(mmxOtelNoopFinish).Pointer() {
+			t.Error("flag-off path must return the static no-op closure")
+		}
+		if len(env) != 0 {
+			t.Errorf("flag-off path must not touch agent env: %v", env)
+		}
+		d.observeOtelMessageMMX("task-x", agent.Message{Type: agent.MessageToolUse, Tool: "bash", CallID: "c"})
+		d.shutdownOtelMMX()
+		if mmxOtelProviderState.provider != nil || mmxOtelProviderState.err != nil {
+			t.Error("flag-off daemon must not initialize the OTel provider")
+		}
+	})
+}
+
+// TestOtelResourceDaemonIdentityMMX verifies the daemon identity (generation,
+// instance id, CLI version) reaches the OTel resource: stamped attributes are
+// published, blank fields are skipped, and an unstamped daemon emits none.
+func TestOtelResourceDaemonIdentityMMX(t *testing.T) {
+	mmxDaemonIdentity.mu.Lock()
+	prevGen, prevInst, prevVer, prevSet := mmxDaemonIdentity.generation, mmxDaemonIdentity.instanceID, mmxDaemonIdentity.cliVersion, mmxDaemonIdentity.set
+	mmxDaemonIdentity.mu.Unlock()
+	t.Cleanup(func() {
+		mmxDaemonIdentity.mu.Lock()
+		mmxDaemonIdentity.generation, mmxDaemonIdentity.instanceID, mmxDaemonIdentity.cliVersion, mmxDaemonIdentity.set = prevGen, prevInst, prevVer, prevSet
+		mmxDaemonIdentity.mu.Unlock()
+	})
+
+	setMmxDaemonIdentityMMX("gen-42", "inst-abc", "v1.2.3")
+	attrs := mmxOtelResourceMMX().Attributes()
+	for key, want := range map[string]string{
+		"mmx.daemon_generation":  "gen-42",
+		"mmx.daemon_instance_id": "inst-abc",
+		"mmx.daemon_version":     "v1.2.3",
+		"service.name":           mmxOtelServiceName,
+	} {
+		got, ok := mmxAttr(attrs, key)
+		if !ok {
+			t.Fatalf("resource missing attribute %q", key)
+		}
+		if got.AsString() != want {
+			t.Errorf("resource attribute %q = %q, want %q", key, got.AsString(), want)
+		}
+	}
+
+	// Empty identity fields must not emit blank attributes.
+	setMmxDaemonIdentityMMX("gen-42", "", "")
+	attrs = mmxOtelResourceMMX().Attributes()
+	if _, ok := mmxAttr(attrs, "mmx.daemon_instance_id"); ok {
+		t.Error("empty instance id must not be emitted")
+	}
+	if _, ok := mmxAttr(attrs, "mmx.daemon_version"); ok {
+		t.Error("empty cli version must not be emitted")
+	}
+	if got, _ := mmxAttr(attrs, "mmx.daemon_generation"); got.AsString() != "gen-42" {
+		t.Errorf("resource attribute mmx.daemon_generation = %q, want %q", got.AsString(), "gen-42")
+	}
+
+	// An unstamped daemon emits no identity attributes at all.
+	mmxDaemonIdentity.mu.Lock()
+	mmxDaemonIdentity.set = false
+	mmxDaemonIdentity.mu.Unlock()
+	attrs = mmxOtelResourceMMX().Attributes()
+	for _, key := range []string{"mmx.daemon_generation", "mmx.daemon_instance_id", "mmx.daemon_version"} {
+		if _, ok := mmxAttr(attrs, key); ok {
+			t.Errorf("unstamped daemon must not emit %q", key)
+		}
 	}
 }

@@ -11,7 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/pkg/agent"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
@@ -22,10 +24,12 @@ import (
 
 // OpenTelemetry tracing for agent tasks (M-1257 Stage 2A).
 //
-// The whole integration is gated on MULTICA_OTEL_ENDPOINT: when it is unset,
-// every entry point returns the shared static no-op closure and no OTel code
-// path runs at all. New code lives in this file plus the *_mmx.go family;
-// daemon.go carries only the hook lines that call into it.
+// The whole integration is gated on two conditions that must both hold: the
+// fleet-wide mmx_otel_export feature flag is on AND MULTICA_OTEL_ENDPOINT is
+// set. When either is missing, every entry point returns the shared static
+// no-op closure and no OTel code path runs at all. New code lives in this file
+// plus the *_mmx.go family; daemon.go carries only the hook lines that call
+// into it.
 
 const (
 	mmxOtelEndpointEnv     = "MULTICA_OTEL_ENDPOINT"
@@ -37,9 +41,26 @@ const (
 	mmxOtelShutdownBudget  = 5 * time.Second
 )
 
-// mmxOtelEnabled gates the integration on the endpoint env var.
+// mmxOtelFlagProvider evaluates the fleet-wide mmx_otel_export flag from the
+// process environment. The daemon has no featureflag.Service, so it reads the
+// flag directly through EnvProvider (FF_MMX_OTEL_EXPORT). Default off.
+var mmxOtelFlagProvider = featureflag.NewEnvProvider(featureflag.EnvOverridePrefix)
+
+// mmxOtelFlagEnabled reports whether the fleet-wide export flag is on. A
+// missing flag is off; only an explicit truthy value enables it.
+func mmxOtelFlagEnabled() bool {
+	decision, found := mmxOtelFlagProvider.Lookup(context.Background(), featureflags.MmxOtelExport)
+	if !found {
+		return false
+	}
+	return decision.Enabled
+}
+
+// mmxOtelEnabled is the dual gate for the whole integration: the fleet-wide
+// flag must be on AND an OTLP endpoint must be configured. The flag is checked
+// first so a disabled flag short-circuits without reading the endpoint env.
 func mmxOtelEnabled() bool {
-	return mmxOtelEndpoint() != ""
+	return mmxOtelFlagEnabled() && mmxOtelEndpoint() != ""
 }
 
 func mmxOtelEndpoint() string {
@@ -105,15 +126,53 @@ func mmxOtelServiceVersionMMX() string {
 	return "dev"
 }
 
+// mmxDaemonIdentity carries the daemon's publishable identity as OTel resource
+// attributes. initInstanceMMX stamps it once at startup, before the first task
+// span, so the lazily built resource always sees a fully-populated identity.
+var mmxDaemonIdentity struct {
+	mu         sync.Mutex
+	generation string
+	instanceID string
+	cliVersion string
+	set        bool
+}
+
+// setMmxDaemonIdentityMMX publishes the daemon identity used as OTel resource
+// attributes. Called once at startup from initInstanceMMX.
+func setMmxDaemonIdentityMMX(generation, instanceID, cliVersion string) {
+	mmxDaemonIdentity.mu.Lock()
+	defer mmxDaemonIdentity.mu.Unlock()
+	mmxDaemonIdentity.generation = generation
+	mmxDaemonIdentity.instanceID = instanceID
+	mmxDaemonIdentity.cliVersion = cliVersion
+	mmxDaemonIdentity.set = true
+}
+
 func mmxOtelResourceMMX() *sdkresource.Resource {
 	host, _ := os.Hostname()
-	return sdkresource.NewWithAttributes("",
+	attrs := []attribute.KeyValue{
 		attribute.String("service.name", mmxOtelServiceName),
 		attribute.String("service.version", mmxOtelServiceVersionMMX()),
 		attribute.String("host.id", mmxDaemonHostIDMMX()),
 		attribute.String("host.name", host),
 		attribute.String("openinference.project.name", mmxOtelProjectName),
-	)
+	}
+	// Publish the daemon identity when it has been stamped at startup. Empty
+	// values are skipped so a partially-populated daemon emits no blank attrs.
+	mmxDaemonIdentity.mu.Lock()
+	if mmxDaemonIdentity.set {
+		if mmxDaemonIdentity.generation != "" {
+			attrs = append(attrs, attribute.String("mmx.daemon_generation", mmxDaemonIdentity.generation))
+		}
+		if mmxDaemonIdentity.instanceID != "" {
+			attrs = append(attrs, attribute.String("mmx.daemon_instance_id", mmxDaemonIdentity.instanceID))
+		}
+		if mmxDaemonIdentity.cliVersion != "" {
+			attrs = append(attrs, attribute.String("mmx.daemon_version", mmxDaemonIdentity.cliVersion))
+		}
+	}
+	mmxDaemonIdentity.mu.Unlock()
+	return sdkresource.NewWithAttributes("", attrs...)
 }
 
 // mmxOtelProviderState holds the lazily created tracer provider. It is only

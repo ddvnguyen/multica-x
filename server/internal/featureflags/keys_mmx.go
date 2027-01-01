@@ -53,6 +53,9 @@ const (
 	// (M-1208). Default on (M-1313); kill-switch via
 	// FF_MMX_ORCHESTRATOR_WAKE=false.
 	MmxOrchestratorWake = "mmx_orchestrator_wake"
+	// MmxOtelExport gates the MMX daemon's OpenTelemetry/Phoenix trace export
+	// (M-1257). Default OFF; export additionally requires MULTICA_OTEL_ENDPOINT.
+	MmxOtelExport = "mmx_otel_export"
 )
 
 func MmxTiersEnabled(ctx context.Context, flags *featureflag.Service) bool {
