@@ -151,6 +151,25 @@ func TestApplyCardTierExclusionsMergesExisting(t *testing.T) {
 
 // DB-backed: counts are stored as a primitive, excluded per agent, and a
 // success clears only the tier it succeeded on.
+func TestCardTierEscalated(t *testing.T) {
+	agentA := pinUUID(t, pinAgentA)
+	agentB := pinUUID(t, pinAgentB)
+	key := cardTierEscalationKey(agentA)
+	if cardTierEscalated(pinIssueWithMetadata(t, map[string]any{}), agentA) {
+		t.Fatal("unset marker must not read as escalated")
+	}
+	if cardTierEscalated(pinIssueWithMetadata(t, map[string]any{key: ""}), agentA) {
+		t.Fatal("empty marker must not read as escalated")
+	}
+	issue := pinIssueWithMetadata(t, map[string]any{key: "agent_provider_quota_limit"})
+	if !cardTierEscalated(issue, agentA) {
+		t.Fatal("non-empty marker must read as escalated")
+	}
+	if cardTierEscalated(issue, agentB) {
+		t.Fatal("other agent must not inherit escalation marker")
+	}
+}
+
 func TestRecordAndClearCardTierFailures_Integration(t *testing.T) {
 	pool := sharedTestPool(t)
 	q := db.New(pool)

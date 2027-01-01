@@ -24,23 +24,43 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 // cardTierFailureThreshold is the number of failed runs on one tier, for one
 // card and agent, after which that tier is excluded from the agent's runs.
 const cardTierFailureThreshold = 2
 
+// cardTierEscalationPrefix prefixes the card-metadata key that records a
+// one-shot circuit-breaker escalation to Claude Arc for an agent.
+const cardTierEscalationPrefix = "tier_breaker_escalated_"
+
 // cardTierFailuresKey returns the card-metadata key holding agentID's per-tier
 // failure counts for the card.
 func cardTierFailuresKey(agentID pgtype.UUID) string {
 	return "tier_failures_" + util.UUIDToString(agentID)
+}
+
+// cardTierEscalationKey returns the card-metadata key recording whether
+// agentID's circuit breaker already escalated to Claude Arc on this card.
+func cardTierEscalationKey(agentID pgtype.UUID) string {
+	return cardTierEscalationPrefix + util.UUIDToString(agentID)
+}
+
+// cardTierEscalated reports whether the card already escalated once for
+// agentID after exhausting healthy fallback tiers.
+func cardTierEscalated(issue db.Issue, agentID pgtype.UUID) bool {
+	raw, ok := util.JSONObjectOrEmpty(issue.Metadata)[cardTierEscalationKey(agentID)].(string)
+	return ok && raw != ""
 }
 
 // cardTierFailureCounts reads agentID's per-tier failure counts from a card's
@@ -112,9 +132,9 @@ func (s *TaskService) withCardTierExclusions(ctx context.Context, agent db.Agent
 
 // The two resolvers below wrap the Role and Agent decision points, not their
 // callers, so every resolution honors the card: enqueue, wakeup, queued-row
-// restamp and stale-tier move. Exclusions are soft: when they leave no
-// candidate with capacity, the resolution is retried without them and the
-// fallback is logged, so a card cannot queue forever on its only tier.
+// restamp and stale-tier move. Under M-1332's 2-failure circuit breaker,
+// exclusions are hard: when they leave no healthy fallback tier, resolution
+// refuses to retry the excluded failing tier instead of running a 3rd time.
 
 // applyRoleTierResolutionForConversation is the Role decision point with the
 // card's exclusions merged in.
@@ -125,7 +145,8 @@ func (s *TaskService) applyRoleTierResolutionForConversation(ctx context.Context
 		if err != nil || !queuedOnly {
 			return res, parked, queuedOnly, err
 		}
-		logCardTierFallback(scope.issueID, role.ID)
+		logCardTierCircuitBreaker(scope.issueID, role.ID)
+		return res, parked, queuedOnly, err
 	}
 	return s.applyRoleTierResolutionUnpinned(ctx, role, workspaceID, scope, properties, override)
 }
@@ -139,14 +160,157 @@ func (s *TaskService) resolveAgentTierForConversation(ctx context.Context, agent
 		if !errors.Is(err, errNoTierCapacity) {
 			return res, err
 		}
-		logCardTierFallback(scope.issueID, agent.ID)
+		logCardTierCircuitBreaker(scope.issueID, agent.ID)
+		return tierResolution{}, err
 	}
 	return s.resolveAgentTierUnpinned(ctx, agent, scope, properties, override)
 }
 
-func logCardTierFallback(issueID, agentID pgtype.UUID) {
-	slog.Warn("tier pin: card exclusions left no candidate tier; resolving without them",
+func logCardTierCircuitBreaker(issueID, agentID pgtype.UUID) {
+	slog.Warn("tier circuit breaker: card exclusions left no healthy tier; refusing to retry excluded tier",
 		"issue_id", util.UUIDToString(issueID), "agent_id", util.UUIDToString(agentID))
+}
+
+// findEscalationArchitect picks the workspace's escalation target when no
+// healthy fallback tier remains: prefers "Claude Arc", then an architect role
+// agent, then an agent named "Architect". Archived agents are skipped.
+func (s *TaskService) findEscalationArchitect(ctx context.Context, workspaceID pgtype.UUID) (db.Agent, bool) {
+	if s == nil || s.Queries == nil || !workspaceID.Valid {
+		return db.Agent{}, false
+	}
+	agents, err := s.Queries.ListAgents(ctx, workspaceID)
+	if err != nil {
+		slog.Warn("tier circuit breaker: list agents for escalation failed",
+			"workspace_id", util.UUIDToString(workspaceID), "error", err)
+		return db.Agent{}, false
+	}
+	var roleMatch, nameMatch db.Agent
+	hasRole, hasName := false, false
+	for _, a := range agents {
+		if a.ArchivedAt.Valid {
+			continue
+		}
+		if strings.EqualFold(a.Name, "Claude Arc") {
+			return a, true
+		}
+		if !hasRole && a.TierRole.Valid && strings.EqualFold(a.TierRole.String, "architect") {
+			roleMatch = a
+			hasRole = true
+		}
+		if !hasName && strings.EqualFold(a.Name, "Architect") {
+			nameMatch = a
+			hasName = true
+		}
+	}
+	if hasRole {
+		return roleMatch, true
+	}
+	if hasName {
+		return nameMatch, true
+	}
+	return db.Agent{}, false
+}
+
+// maybeEscalateCardTierFailure reloads the card after a non-failover failure
+// and escalates once to Claude Arc if failedTierID has reached the circuit
+// breaker threshold.
+func (s *TaskService) maybeEscalateCardTierFailure(ctx context.Context, issueID, agentID, failedTierID pgtype.UUID, failureReason string) bool {
+	if s == nil || s.Queries == nil || !issueID.Valid || !agentID.Valid || !failedTierID.Valid {
+		return false
+	}
+	issue, err := s.Queries.GetIssue(ctx, issueID)
+	if err != nil {
+		slog.Warn("tier circuit breaker: reload card for escalation failed",
+			"issue_id", util.UUIDToString(issueID), "error", err)
+		return false
+	}
+	counts := cardTierFailureCounts(issue, agentID)
+	if counts[util.UUIDToString(failedTierID)] < cardTierFailureThreshold {
+		return false
+	}
+	return s.escalateCardTierCircuitBreaker(ctx, issue, agentID, failedTierID, failureReason)
+}
+
+// escalateCardTierCircuitBreaker records a one-shot escalation marker on the
+// card and posts a single comment mentioning Claude Arc (or the workspace
+// architect fallback) with the failure class. Subsequent calls for the same
+// (issue, agent) are no-ops until a run succeeds and clears the marker.
+func (s *TaskService) escalateCardTierCircuitBreaker(ctx context.Context, issue db.Issue, agentID, failedTierID pgtype.UUID, failureReason string) bool {
+	if s == nil || s.Queries == nil || !issue.ID.Valid || !agentID.Valid || !failedTierID.Valid {
+		return false
+	}
+	if cardTierEscalated(issue, agentID) {
+		return false
+	}
+	reason := strings.TrimSpace(failureReason)
+	if reason == "" {
+		reason = "unknown"
+	}
+	tierLabel := util.UUIDToString(failedTierID)
+	if mt, err := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
+		ID:          failedTierID,
+		WorkspaceID: issue.WorkspaceID,
+	}); err == nil && strings.TrimSpace(mt.Name) != "" {
+		tierLabel = mt.Name
+	}
+
+	markerVal, err := json.Marshal(reason)
+	if err != nil {
+		slog.Warn("tier circuit breaker: marshal escalation marker failed",
+			"issue_id", util.UUIDToString(issue.ID), "error", err)
+		return false
+	}
+	if _, err := s.Queries.SetIssueMetadataKey(ctx, db.SetIssueMetadataKeyParams{
+		ID:          issue.ID,
+		WorkspaceID: issue.WorkspaceID,
+		Key:         cardTierEscalationKey(agentID),
+		Value:       markerVal,
+	}); err != nil {
+		slog.Warn("tier circuit breaker: write escalation marker failed",
+			"issue_id", util.UUIDToString(issue.ID), "error", err)
+		return false
+	}
+
+	arch, hasArch := s.findEscalationArchitect(ctx, issue.WorkspaceID)
+	excluded := cardExcludedTierIDs(issue, agentID)
+	var msg string
+	if hasArch {
+		msg = fmt.Sprintf(
+			"[@%s](mention://agent/%s) Circuit breaker tripped after %d failures on tier `%s` (failure class: `%s`). No healthy fallback tier is available; excluded tiers: %s. Escalating once for triage instead of retrying.",
+			arch.Name, util.UUIDToString(arch.ID), cardTierFailureThreshold, tierLabel, reason, strings.Join(excluded, ", "),
+		)
+	} else {
+		msg = fmt.Sprintf(
+			"Circuit breaker tripped after %d failures on tier `%s` (failure class: `%s`). No healthy fallback tier is available; excluded tiers: %s. No architect agent found for mention escalation; refusing further retries on excluded tiers.",
+			cardTierFailureThreshold, tierLabel, reason, strings.Join(excluded, ", "),
+		)
+	}
+	var saved db.Comment
+	savedOK := s.saveAgentComment(ctx, db.CreateCommentParams{
+		ID:       dbid.NewV7(),
+		IssueID:  issue.ID,
+		AuthorID: agentID,
+		Content:  msg,
+		Type:     "comment",
+	}, func(ctx context.Context, _ db.Issue, params db.CreateCommentParams) (db.CreateCommentRow, error) {
+		row, err := s.Queries.CreateComment(ctx, params)
+		if err == nil {
+			saved = row.Comment()
+		}
+		return row, err
+	})
+	if savedOK && hasArch && s.CommentTriggers != nil {
+		s.CommentTriggers.DispatchSynthesizedCommentTriggers(ctx, issue, saved)
+	}
+	slog.Warn("tier circuit breaker: escalated card after exhausted fallback tiers",
+		"issue_id", util.UUIDToString(issue.ID),
+		"agent_id", util.UUIDToString(agentID),
+		"failed_tier_id", util.UUIDToString(failedTierID),
+		"failure_reason", reason,
+		"architect_found", hasArch,
+		"comment_saved", savedOK,
+	)
+	return true
 }
 
 // recordCardTierFailure counts one failed run of agentID on failedTierID
@@ -193,6 +357,16 @@ func clearCardTierFailuresInTx(ctx context.Context, qtx *db.Queries, t db.AgentT
 		}); err != nil {
 			slog.Warn("tier pin: clear card tier failures failed",
 				"issue_id", util.UUIDToString(issue.ID), "error", err)
+		}
+		if cardTierEscalated(issue, t.AgentID) {
+			if _, err := qtx.DeleteIssueMetadataKey(ctx, db.DeleteIssueMetadataKeyParams{
+				ID:          issue.ID,
+				WorkspaceID: issue.WorkspaceID,
+				Key:         cardTierEscalationKey(t.AgentID),
+			}); err != nil {
+				slog.Warn("tier circuit breaker: clear escalation marker failed",
+					"issue_id", util.UUIDToString(issue.ID), "error", err)
+			}
 		}
 		return
 	}

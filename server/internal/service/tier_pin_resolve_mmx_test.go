@@ -1,10 +1,10 @@
 package service
 
-// M-1292 review round 2: card-level tier exclusion through the real resolver
-// seam (applyTierResolutionWithOverride), DB-backed. The card is bound to a
-// tier by the sticky binding; two failures on that tier must move the run to
-// another tier, and when the bound tier is the only one, the run must still
-// resolve to it instead of queueing forever.
+// M-1332: card-level 2-failure circuit breaker through the real resolver seam
+// (applyTierResolutionWithOverride), DB-backed. Two failures on a tier move
+// the run to an alternate healthy tier, and when every tier is excluded the
+// resolver refuses to retry the excluded failing tier instead of running a
+// 3rd consecutive time.
 
 import (
 	"context"
@@ -65,8 +65,8 @@ func TestM1292_CardPinMovesBoundTierToAlternate(t *testing.T) {
 	m958WantTier(t, res, w.cheapTier, "two failures on bound tier X resolve to Y")
 }
 
-// Card bound to X, X the only tier for the agent: two failures on X exclude it,
-// no candidate remains, so the exclusion is ignored and the run resolves to X.
+// Card bound to X, X the only tier for the agent: two failures on X exclude it
+// and the M-1332 circuit breaker refuses to resolve a 3rd run onto X.
 func TestM1292_CardPinOnlyTierStillResolves(t *testing.T) {
 	s := tier423Fixture(t)
 	s.svc.FeatureFlags = roleFlagService(true, s.wsID)
@@ -91,14 +91,10 @@ func TestM1292_CardPinOnlyTierStillResolves(t *testing.T) {
 	}
 	pinRecordTwoFailures(t, s.svc, s.qq, issueID, eng, only)
 
-	res, _, queued, err := s.svc.applyTierResolutionWithOverride(ctx, eng, issueID, nil, TierTriggerOverride{}, pgtype.UUID{})
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
+	_, _, queued, err := s.svc.applyTierResolutionWithOverride(ctx, eng, issueID, nil, TierTriggerOverride{}, pgtype.UUID{})
+	if err == nil && !queued {
+		t.Fatal("only-tier card resolved onto excluded failing tier for a 3rd consecutive time")
 	}
-	if queued {
-		t.Fatal("only-tier card queued forever; exclusion must be ignored when no candidate remains")
-	}
-	m958WantTier(t, res, only, "only tier still resolves after two failures")
 }
 
 // Wakeups and queued-row restamps call the Role decision point directly, not
@@ -130,7 +126,101 @@ func TestM1292_CardPinHonoredAtRoleDecisionPoint(t *testing.T) {
 	pinRecordTwoFailures(t, s.svc, s.qq, issueID, role, failed)
 	m958WantTier(t, resolve(), other, "two failures move the Role run to the other tier")
 
-	// Every tier excluded: the exclusions are ignored and the run still resolves.
+	// Every tier excluded: M-1332 circuit breaker refuses to dispatch onto any
+	// excluded failing tier (queuedOnly=true).
 	pinRecordTwoFailures(t, s.svc, s.qq, issueID, role, other)
-	resolve()
+	_, _, queued, err := s.svc.applyRoleTierResolution(ctx, role, role.WorkspaceID, issueID, nil,
+		TierTriggerOverride{Requester: util.MustParseUUID(s.fx.UserID)})
+	if err != nil {
+		t.Fatalf("unexpected error when all tiers excluded: %v", err)
+	}
+	if !queued {
+		t.Fatal("expected queuedOnly=true when all tiers hit the 2-failure circuit breaker")
+	}
+}
+
+// M-1332: verify one-shot escalation to Claude Arc when a failing tier hits
+// threshold and no healthy fallback tier took over.
+func TestM1332_CardTierCircuitBreakerEscalatesOnceToClaudeArc(t *testing.T) {
+	s := tier423Fixture(t)
+	ctx := context.Background()
+	rt := s.runtime(t, "breaker esc rt")
+	eng := s.agentWithRole(t, "breaker eng", rt, "engineer")
+	claudeArc := s.agentWithRole(t, "Claude Arc", rt, "architect")
+	tierX := s.tier(t, "breaker-x", 0, rt, []string{"engineer"}, false, i32(60))
+	issueID := util.MustParseUUID(s.fx.Issue(t, "breaker esc issue", testutil.Cols{"priority": "low"}))
+
+	var dispatched int
+	var dispatchedContent string
+	s.svc.CommentTriggers = commentTriggerRecorder(func(_ context.Context, _ db.Issue, c db.Comment) {
+		dispatched++
+		dispatchedContent = c.Content
+	})
+
+	load := func() db.Issue {
+		t.Helper()
+		card, err := s.qq.GetIssue(ctx, issueID)
+		if err != nil {
+			t.Fatalf("load card: %v", err)
+		}
+		return card
+	}
+
+	// Failure #1: must not escalate yet.
+	s.svc.recordCardTierFailure(ctx, load(), eng.ID, tierX.ID)
+	if s.svc.maybeEscalateCardTierFailure(ctx, issueID, eng.ID, tierX.ID, "agent_provider_quota_limit") {
+		t.Fatal("escalated after only 1 failure")
+	}
+	if dispatched != 0 {
+		t.Fatalf("dispatched %d triggers after 1 failure, want 0", dispatched)
+	}
+
+	// Failure #2: escalates once to Claude Arc with failure class.
+	s.svc.recordCardTierFailure(ctx, load(), eng.ID, tierX.ID)
+	if !s.svc.maybeEscalateCardTierFailure(ctx, issueID, eng.ID, tierX.ID, "agent_provider_quota_limit") {
+		t.Fatal("did not escalate after 2 failures")
+	}
+	if dispatched != 1 {
+		t.Fatalf("dispatched %d triggers after 2 failures, want 1", dispatched)
+	}
+	wantMention := "mention://agent/" + util.UUIDToString(claudeArc.ID)
+	if !containsAll(dispatchedContent, wantMention, "agent_provider_quota_limit", "breaker-x") {
+		t.Fatalf("escalation comment missing expected details: %q", dispatchedContent)
+	}
+	if !cardTierEscalated(load(), eng.ID) {
+		t.Fatal("escalation marker not persisted on card metadata")
+	}
+
+	// Failure #3: idempotent — must not escalate again.
+	s.svc.recordCardTierFailure(ctx, load(), eng.ID, tierX.ID)
+	if s.svc.maybeEscalateCardTierFailure(ctx, issueID, eng.ID, tierX.ID, "agent_provider_quota_limit") {
+		t.Fatal("escalated more than once for the same card/agent")
+	}
+	if dispatched != 1 {
+		t.Fatalf("dispatched %d triggers after 3 failures, want 1", dispatched)
+	}
+
+	// Recovery on tierX clears both the failure count and the escalation marker.
+	clearCardTierFailuresInTx(ctx, s.qq, db.AgentTaskQueue{
+		IssueID: issueID, AgentID: eng.ID, TierID: tierX.ID,
+	})
+	if cardTierEscalated(load(), eng.ID) {
+		t.Fatal("escalation marker not cleared after tier recovery")
+	}
+}
+
+func containsAll(s string, subs ...string) bool {
+	for _, sub := range subs {
+		found := false
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }

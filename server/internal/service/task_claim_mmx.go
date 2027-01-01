@@ -216,6 +216,12 @@ func (s *TaskService) runTierFailoverOnFailure(
 			task.Context = withFailoverSuperseded(task.Context, replacementID)
 		}
 	}
+	// M-1332: if no healthy fallback tier took over and this tier hit the
+	// 2-failure circuit breaker threshold, escalate once to Claude Arc with
+	// the failure class instead of retrying the failing tier.
+	if !failedOver && task.IssueID.Valid && task.TierID.Valid && task.AgentID.Valid && !tierRuntimeDownReasons[failureReason] {
+		s.maybeEscalateCardTierFailure(ctx, task.IssueID, task.AgentID, task.TierID, failureReason)
+	}
 	// M-1244: a terminal prompt-policy refusal on a Freebuff runtime must not
 	// leave the card runnable on the same Freebuff runtime. When no
 	// non-Freebuff tier could take over, block the issue instead of letting
@@ -360,11 +366,28 @@ func (s *TaskService) propagateSweeperCooldownsAfterCommitMMX(ctx context.Contex
 // trySweeperTierFailover implements M-914/M-853 tier failover for sweeper-failed
 // tasks in HandleFailedTasks.
 func (s *TaskService) trySweeperTierFailover(ctx context.Context, t db.AgentTaskQueue, failureReason string, retryPending bool) bool {
+	// M-1332: count sweeper-failed runs toward the card's 2-failure circuit
+	// breaker too (excluding infrastructure faults in tierRuntimeDownReasons).
+	countCardFailure := t.IssueID.Valid && t.TierID.Valid && t.AgentID.Valid && !tierRuntimeDownReasons[failureReason]
+	if countCardFailure {
+		if issue, ierr := s.Queries.GetIssue(ctx, t.IssueID); ierr == nil {
+			s.recordCardTierFailure(ctx, issue, t.AgentID, t.TierID)
+		} else {
+			slog.Warn("tier pin: load card for sweeper failure count failed",
+				"task_id", util.UUIDToString(t.ID), "error", ierr)
+		}
+	}
 	if retryPending || !tierFailoverEligible(t, failureReason, false, false, false) {
+		if !retryPending && countCardFailure {
+			s.maybeEscalateCardTierFailure(ctx, t.IssueID, t.AgentID, t.TierID, failureReason)
+		}
 		return false
 	}
 	ev := turnInterruptedEvidence{SessionID: t.SessionID.String}
 	_, ok := s.failoverTierRun(ctx, t, failureReason, ev)
+	if !ok && countCardFailure {
+		s.maybeEscalateCardTierFailure(ctx, t.IssueID, t.AgentID, t.TierID, failureReason)
+	}
 	return ok
 }
 
