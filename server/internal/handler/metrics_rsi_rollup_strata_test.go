@@ -133,6 +133,36 @@ func TestRsiRollupCells_AdjustedScoreKeepsRetroWhenNewerRunUnscored(t *testing.T
 	}
 }
 
+func TestRsiRollupCells_ActiveWipCountsRoleSubtypeUnderTierRole(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	wip := func() map[string]int64 {
+		t.Helper()
+		var resp struct {
+			ActiveWipByRole map[string]int64 `json:"active_wip_by_role"`
+		}
+		getMmxMetrics(t, testHandler.rsiRollup, testUserID, "view=cells", &resp)
+		return resp.ActiveWipByRole
+	}
+	before := wip()
+
+	// A Role-subtype agent has role NULL and carries its role in tier_role.
+	agentID := dbfx.Agent(t, "wip role subtype agent", testRuntimeID, testutil.Cols{
+		"subtype":   "role",
+		"tier_role": "engineer",
+	})
+	dbfx.Task(t, agentID, testutil.Cols{"status": "running", "runtime_id": testRuntimeID})
+
+	after := wip()
+	if got, want := after["engineer"], before["engineer"]+1; got != want {
+		t.Errorf("active_wip_by_role[engineer] = %d, want %d (Role-subtype agent must count under tier_role)", got, want)
+	}
+	if got, want := after["unknown"], before["unknown"]; got != want {
+		t.Errorf("active_wip_by_role[unknown] = %d, want %d (Role-subtype agent must not collapse to unknown)", got, want)
+	}
+}
+
 func TestRsiRollupSummary_CapsRolesAndStaysUnder4KB(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
