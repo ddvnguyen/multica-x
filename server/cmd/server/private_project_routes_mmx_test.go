@@ -8,4 +8,8 @@ func init() {
 			"issues/{issueId}": func(f *privateRouteFixture, caller string) string { return seedMmxTaskIntake(f) },
 		},
 	}
+	// M-1312: server-global mmx_* feature flag key, not project-scoped.
+	routeParamsOutsideProjects["feature-flags/{key}"] = outsideProjectParam{
+		why: "server-global mmx_* feature flag key, not project-scoped",
+	}
 }

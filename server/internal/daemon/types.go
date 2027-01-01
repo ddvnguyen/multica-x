@@ -236,6 +236,7 @@ type Task struct {
 	// OrchestratorWakeBatch carries the coalesced [ORCHESTRATOR WAKE BATCH]
 	// drained at claim time for Orchestrator runs (M-1208).
 	OrchestratorWakeBatch string `json:"orchestrator_wake_batch,omitempty"`
+	AutopilotSessionKey   string `json:"autopilot_session_key,omitempty"` // M-1209
 	// LinkedPriorSession* name the newest terminal dsh session on an issue
 	// explicitly linked to this one — its parent or a child (S3-B2/M-138).
 	// Deterministic relevance v1: an explicit parent/child link is the whole

@@ -487,3 +487,167 @@ func TestRsiRollupCells_ScoringVersionsForWindow(t *testing.T) {
 		t.Errorf("scoring_versions = %v, want [1 2]", resp.ScoringVersions)
 	}
 }
+
+func TestRsiRollupCells_InfraFailuresExcludedFromEfficiencyAndQuality(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ts := time.Now().Add(-3 * time.Hour).UTC().Truncate(time.Second)
+	issueID := createIssueForMmxIntake(t, "mmx rollup infra exclusion")
+	// Non-infra run: included in all efficiency and quality cell metrics.
+	insertMmxRunScore(t, issueID, "C2", testutil.Cols{
+		"agent_role":          "engineer",
+		"model_quality":       "60",
+		"model_id":            "model-infra-test",
+		"created_at":          ts,
+		"infra_failure":       false,
+		"raw_score":           70,
+		"harness_lift":        10,
+		"worktime_ratio":      0.5,
+		"cost_per_complexity": 0.25,
+		"turns_ratio":         2.0,
+		"identity_score":      90,
+		"ci_first_pass":       true,
+		"init_context_tokens": 500,
+		"effective_tokens":    1000,
+	})
+	// Infra-failure run with populated efficiency/quality columns: must be excluded from all of them.
+	insertMmxRunScore(t, issueID, "C2", testutil.Cols{
+		"agent_role":          "engineer",
+		"model_quality":       "60",
+		"model_id":            "model-infra-test",
+		"created_at":          ts,
+		"infra_failure":       true,
+		"raw_score":           10,
+		"harness_lift":        -50,
+		"worktime_ratio":      9.5,
+		"cost_per_complexity": 9.75,
+		"turns_ratio":         99.0,
+		"identity_score":      10,
+		"ci_first_pass":       false,
+		"init_context_tokens": 500,
+		"effective_tokens":    1000,
+	})
+
+	query := "view=cells&since=" + url.QueryEscape(ts.Add(-time.Minute).Format(time.RFC3339)) +
+		"&until=" + url.QueryEscape(ts.Add(time.Minute).Format(time.RFC3339))
+	var resp struct {
+		Cells        []rollupContractCell `json:"cells"`
+		ContextCells []rollupContextCell  `json:"context_cells"`
+	}
+	getMmxMetrics(t, testHandler.rsiRollup, testUserID, query, &resp)
+
+	var cell *rollupContractCell
+	for i := range resp.Cells {
+		if resp.Cells[i].ComplexityTier == "C2" && resp.Cells[i].AgentRole == "engineer" && resp.Cells[i].QualityBucket == "mid" {
+			cell = &resp.Cells[i]
+		}
+	}
+	if cell == nil {
+		t.Fatalf("missing C2/engineer/mid cell in %+v", resp.Cells)
+	}
+	if cell.TotalRuns != 2 {
+		t.Errorf("total_runs = %d, want 2", cell.TotalRuns)
+	}
+	if cell.Lift.Sum != 10 || cell.Lift.N != 1 {
+		t.Errorf("lift = %+v, want {10,1} (infra excluded)", cell.Lift)
+	}
+	if cell.WorktimeRatio.Sum != 0.5 || cell.WorktimeRatio.N != 1 {
+		t.Errorf("worktime_ratio = %+v, want {0.5,1} (infra excluded)", cell.WorktimeRatio)
+	}
+	if cell.CostPerComplexity.Sum != 0.25 || cell.CostPerComplexity.N != 1 {
+		t.Errorf("cost_per_complexity = %+v, want {0.25,1} (infra excluded)", cell.CostPerComplexity)
+	}
+	if cell.TurnsRatio.Sum != 2.0 || cell.TurnsRatio.N != 1 {
+		t.Errorf("turns_ratio = %+v, want {2.0,1} (infra excluded)", cell.TurnsRatio)
+	}
+	if cell.IdentityScore.Sum != 90 || cell.IdentityScore.N != 1 {
+		t.Errorf("identity_score = %+v, want {90,1} (infra excluded)", cell.IdentityScore)
+	}
+	if cell.FirstPassClean.Sum != 1 || cell.FirstPassClean.N != 1 {
+		t.Errorf("first_pass_clean = %+v, want {1,1} (infra excluded)", cell.FirstPassClean)
+	}
+	var ctxCell *rollupContextCell
+	for i := range resp.ContextCells {
+		if resp.ContextCells[i].ModelID == "model-infra-test" {
+			ctxCell = &resp.ContextCells[i]
+		}
+	}
+	if ctxCell == nil || ctxCell.Lift.Sum != 10 || ctxCell.Lift.N != 1 {
+		t.Errorf("context cell lift = %+v, want {10,1} (infra excluded)", ctxCell)
+	}
+}
+
+func TestRsiRollup_ZeroDenominatorRatesAreNull(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	// Empty window (far in the past): totalRuns=0, agentRunsTotal=0, digest.N=0.
+	emptySince := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	emptyUntil := emptySince.Add(time.Hour)
+	emptyQuery := "since=" + url.QueryEscape(emptySince.Format(time.RFC3339)) +
+		"&until=" + url.QueryEscape(emptyUntil.Format(time.RFC3339))
+
+	code, summaryBody := rawRollupBody(t, testUserID, emptyQuery)
+	if code != http.StatusOK {
+		t.Fatalf("empty summary: %d %s", code, summaryBody)
+	}
+	if len(summaryBody) > 4096 {
+		t.Fatalf("empty summary is %d bytes, budget is 4096", len(summaryBody))
+	}
+	var summaryRaw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(summaryBody), &summaryRaw); err != nil {
+		t.Fatalf("decode empty summary: %v", err)
+	}
+	for _, field := range []string{"l0_infra_fail_rate", "l0_agent_fail_rate", "digest_bypass_rate"} {
+		if got := strings.TrimSpace(string(summaryRaw[field])); got != "null" {
+			t.Errorf("empty summary %s = %s, want null", field, got)
+		}
+	}
+
+	code, cellsBody := rawRollupBody(t, testUserID, "view=cells&"+emptyQuery)
+	if code != http.StatusOK {
+		t.Fatalf("empty cells: %d %s", code, cellsBody)
+	}
+	var cellsRaw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(cellsBody), &cellsRaw); err != nil {
+		t.Fatalf("decode empty cells: %v", err)
+	}
+	if got := strings.TrimSpace(string(cellsRaw["digest_bypass_rate"])); got != "null" {
+		t.Errorf("empty cells digest_bypass_rate = %s, want null", got)
+	}
+
+	// Window with only an infra_failure run: totalRuns=1 (l0_infra_fail_rate=1),
+	// agentRunsTotal=0 (l0_agent_fail_rate=null), digest.N=0 (digest_bypass_rate=null).
+	ts := time.Date(2020, 2, 1, 12, 0, 0, 0, time.UTC)
+	issueID := createIssueForMmxIntake(t, "mmx rollup infra-only zero denominators")
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{
+		"agent_role":    "engineer",
+		"created_at":    ts,
+		"infra_failure": true,
+	})
+	infraQuery := "since=" + url.QueryEscape(ts.Add(-time.Minute).Format(time.RFC3339)) +
+		"&until=" + url.QueryEscape(ts.Add(time.Minute).Format(time.RFC3339))
+
+	code, infraSummaryBody := rawRollupBody(t, testUserID, infraQuery)
+	if code != http.StatusOK {
+		t.Fatalf("infra-only summary: %d %s", code, infraSummaryBody)
+	}
+	var infraSummary struct {
+		L0InfraFailRate  *float64 `json:"l0_infra_fail_rate"`
+		L0AgentFailRate  *float64 `json:"l0_agent_fail_rate"`
+		DigestBypassRate *float64 `json:"digest_bypass_rate"`
+	}
+	if err := json.Unmarshal([]byte(infraSummaryBody), &infraSummary); err != nil {
+		t.Fatalf("decode infra-only summary: %v", err)
+	}
+	if infraSummary.L0InfraFailRate == nil || *infraSummary.L0InfraFailRate != 1.0 {
+		t.Errorf("infra-only l0_infra_fail_rate = %v, want 1.0", infraSummary.L0InfraFailRate)
+	}
+	if infraSummary.L0AgentFailRate != nil {
+		t.Errorf("infra-only l0_agent_fail_rate = %v, want nil (JSON null)", *infraSummary.L0AgentFailRate)
+	}
+	if infraSummary.DigestBypassRate != nil {
+		t.Errorf("infra-only digest_bypass_rate = %v, want nil (JSON null)", *infraSummary.DigestBypassRate)
+	}
+}

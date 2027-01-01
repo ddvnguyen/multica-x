@@ -620,6 +620,7 @@ type AgentTaskResponse struct {
 	// OrchestratorWakeBatch carries the coalesced [ORCHESTRATOR WAKE BATCH]
 	// drained at claim time for Orchestrator runs (M-1208).
 	OrchestratorWakeBatch string `json:"orchestrator_wake_batch,omitempty"`
+	AutopilotSessionKey   string `json:"autopilot_session_key,omitempty"` // M-1209
 	// LinkedPriorSession* carry the newest terminal dsh session on an issue
 	// explicitly linked to this one (its parent or a child), with the same
 	// resume guards GetLastTaskSession applies (S3-B2/M-138). Deterministic

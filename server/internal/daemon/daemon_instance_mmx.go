@@ -23,6 +23,9 @@ func (d *Daemon) initInstanceMMX() {
 	setClaimInstanceStampMMX(d.instanceID, nil)
 	// M-1190: registration reports how many runs this daemon executes at once.
 	registerSlotsMMX.Store(int64(d.cfg.MaxConcurrentTasks))
+	// M-1257: publish the daemon identity as OTel resource attributes before
+	// any task span is created (the provider is built lazily on first span).
+	setMmxDaemonIdentityMMX(d.cfg.Generation, d.instanceID, d.cfg.CLIVersion)
 }
 
 // predecessorPeersEnvMMX lists every older live generation to probe, as
