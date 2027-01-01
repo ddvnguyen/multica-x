@@ -21,16 +21,16 @@ type rollupCell struct {
 	InfraFailures  int64  `json:"infra_failures"`
 	AgentRuns      int64  `json:"agent_runs"`
 	RawScore       struct {
-		Sum int64 `json:"sum"`
-		N   int64 `json:"n"`
+		Sum float64 `json:"sum"`
+		N   int64   `json:"n"`
 	} `json:"raw_score"`
 	ModelAdjScore struct {
-		Sum int64 `json:"sum"`
-		N   int64 `json:"n"`
+		Sum float64 `json:"sum"`
+		N   int64   `json:"n"`
 	} `json:"model_adj_score"`
 	AdjustedScore struct {
-		Sum int64 `json:"sum"`
-		N   int64 `json:"n"`
+		Sum float64 `json:"sum"`
+		N   int64   `json:"n"`
 	} `json:"adjusted_score"`
 }
 

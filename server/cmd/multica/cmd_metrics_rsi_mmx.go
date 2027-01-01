@@ -40,6 +40,8 @@ var issueIntakeCmd = &cobra.Command{
 
 func init() {
 	metricsRsiRollupCmd.Flags().String("since", "", "Since RFC3339")
+	metricsRsiRollupCmd.Flags().String("until", "", "Until RFC3339")
+	metricsRsiRollupCmd.Flags().String("view", "summary", "View: summary or cells")
 	metricsRsiRollupCmd.Flags().String("output", "table", "Output format")
 	metricsRunScoresCmd.Flags().Int("limit", 50, "Limit")
 	metricsRunScoresCmd.Flags().String("issue-id", "", "Issue ID filter")
@@ -70,11 +72,18 @@ func runMetricsRsiRollup(cmd *cobra.Command, args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), cli.AtLeastAPITimeout(60*time.Second))
 	defer cancel()
-	path := fmt.Sprintf("/api/workspaces/%s/metrics/rsi-rollup", client.WorkspaceID)
+	q := url.Values{}
 	if v, _ := cmd.Flags().GetString("since"); v != "" {
-		// M-1278: URL-escape query values instead of concatenating raw.
-		q := url.Values{}
 		q.Set("since", v)
+	}
+	if v, _ := cmd.Flags().GetString("until"); v != "" {
+		q.Set("until", v)
+	}
+	if v, _ := cmd.Flags().GetString("view"); v != "" {
+		q.Set("view", v)
+	}
+	path := fmt.Sprintf("/api/workspaces/%s/metrics/rsi-rollup", client.WorkspaceID)
+	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
 	var out map[string]any

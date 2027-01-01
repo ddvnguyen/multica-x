@@ -110,10 +110,10 @@ func (s *TaskService) decideTurnEndRouter(ctx context.Context, task db.AgentTask
 		return ContinuationDecision{Outcome: "error", Reminder: ContinuationReminderForOutcome("error")}
 	}
 	d := ContinuationDecision{Outcome: outcome, ContinuationID: continuationID}
-	switch outcome {
-	case "queued":
+	switch {
+	case outcome == "queued" || strings.HasPrefix(outcome, "queued:"):
 		d.Reminder = ContinuationReminderForOutcome(outcome)
-		slog.Info("continue-unfinished: queued continuation", "task_id", util.UUIDToString(task.ID), "continuation", continuationID, "metric", "continuation_queued")
+		slog.Info("continue-unfinished: queued continuation", "task_id", util.UUIDToString(task.ID), "continuation", continuationID, "outcome", outcome, "metric", "continuation_queued")
 	default:
 		slog.Info("continue-unfinished: suppressed", "task_id", util.UUIDToString(task.ID), "reason", outcome, "metric", "continuation_suppressed")
 		d.Reminder = ContinuationReminderForOutcome(outcome)
@@ -156,7 +156,15 @@ func (s *TaskService) continueUnfinishedInTx(ctx context.Context, qtx *db.Querie
 	// issue's current step, so the reassignment guard must apply to it too:
 	// otherwise the run would queue a continuation for the issue's assignee
 	// even though a different agent did the work (M-938 U3).
-	if sourceDestination == "" && (!issue.AssigneeID.Valid || issue.AssigneeID != task.AgentID) {
+	//
+	// M-1300 exception: a clean, non-derived executed run by a non-assignee on
+	// an active in_progress card with an agent assignee may hand the card back
+	// once (delegatedHandbackInTx, after the shared guards below).
+	delegatedHandbackCandidate := !failed && sourceDestination == "" &&
+		issue.Status == "in_progress" &&
+		issue.AssigneeType.Valid && issue.AssigneeType.String == "agent" &&
+		issue.AssigneeID.Valid && issue.AssigneeID != task.AgentID
+	if sourceDestination == "" && (!issue.AssigneeID.Valid || issue.AssigneeID != task.AgentID) && !delegatedHandbackCandidate {
 		return "suppressed:reassigned", "", nil
 	}
 	if pending, err := qtx.HasActiveTurnEndRouterTaskForIssue(ctx, db.HasActiveTurnEndRouterTaskForIssueParams{IssueID: issue.ID, SourceTaskID: task.ID}); err != nil {
@@ -222,6 +230,9 @@ func (s *TaskService) continueUnfinishedInTx(ctx context.Context, qtx *db.Querie
 		if routed, outcome, id, err := s.maybeRouteGreenPRInTx(ctx, qtx, issue, task, step); routed || err != nil {
 			return outcome, id, err
 		}
+	}
+	if delegatedHandbackCandidate {
+		return s.delegatedHandbackInTx(ctx, qtx, issue, task, step, mode)
 	}
 	if failed {
 		return s.routeOrchestratorInTx(ctx, qtx, issue, task, step, "run_failed")
@@ -597,6 +608,8 @@ func ContinuationReminderForOutcome(outcome string) string {
 		return "The Leader was queued to make one final routing decision for this issue."
 	case "queued:architect":
 		return "The Architect was queued to review the linked pull request."
+	case "queued:delegated_handback":
+		return "The issue assignee was queued to resume after the delegated run finished without a handback."
 	case "wakeup:pr_checks":
 		return "A PR checks wakeup is armed; the Architect will be routed when checks finish."
 	case "wakeup:pr_checks_already_armed":
@@ -619,6 +632,12 @@ func ContinuationReminderForOutcome(outcome string) string {
 		return "No follow-up was queued because this issue reached the 24-hour derived-run cap."
 	case "suppressed:dedupe_2m":
 		return "No follow-up was queued because the router recently handled this issue."
+	case "suppressed:delegated_handback_cooldown", "suppressed:delegated_handback_dedupe":
+		return "No follow-up was queued because a delegated handback recently ran on this issue."
+	case "suppressed:delegated_handback_daily_cap":
+		return "No follow-up was queued because this issue reached the delegated-handback or derived-run daily cap."
+	case "suppressed:delegated_handback_assignee_busy":
+		return "No follow-up was queued because the issue assignee already has active work on this issue."
 	case "suppressed:duplicate_state":
 		return "No follow-up was queued because this issue state was already routed."
 	case "suppressed:quota_cooled", "suppressed:assigned_agent_quota_cooled":

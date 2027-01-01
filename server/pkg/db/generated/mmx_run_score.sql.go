@@ -341,8 +341,8 @@ func (q *Queries) GetMmxTaskIntakeByIssue(ctx context.Context, issueID pgtype.UU
 const getMmxTaskMessageStats = `-- name: GetMmxTaskMessageStats :one
 SELECT COUNT(*)::bigint AS total_messages,
     COUNT(*) FILTER (WHERE type = 'text')::bigint AS text_messages,
-    COUNT(*) FILTER (WHERE type = 'tool-use')::bigint AS tool_calls,
-    MIN(created_at) FILTER (WHERE type IN ('text', 'thinking', 'tool-use'))::timestamptz AS first_output_at
+    COUNT(*) FILTER (WHERE type = 'tool_use')::bigint AS tool_calls,
+    MIN(created_at) FILTER (WHERE type IN ('text', 'thinking', 'tool_use'))::timestamptz AS first_output_at
 FROM task_message
 WHERE task_id = $1
 `
@@ -754,7 +754,7 @@ const listMmxTaskSkillToolInputs = `-- name: ListMmxTaskSkillToolInputs :many
 SELECT input
 FROM task_message
 WHERE task_id = $1
-  AND type = 'tool-use'
+  AND type = 'tool_use'
   AND tool = 'Skill'
   AND input IS NOT NULL
 ORDER BY seq ASC
@@ -783,7 +783,7 @@ func (q *Queries) ListMmxTaskSkillToolInputs(ctx context.Context, taskID pgtype.
 const listMmxTaskToolUseCounts = `-- name: ListMmxTaskToolUseCounts :many
 SELECT COALESCE(tool, '')::text AS tool, COUNT(*)::bigint AS calls
 FROM task_message
-WHERE task_id = $1 AND type = 'tool-use'
+WHERE task_id = $1 AND type = 'tool_use'
 GROUP BY tool
 ORDER BY tool
 `
@@ -949,105 +949,6 @@ type RecordMmxRunScoreFailureParams struct {
 func (q *Queries) RecordMmxRunScoreFailure(ctx context.Context, arg RecordMmxRunScoreFailureParams) error {
 	_, err := q.db.Exec(ctx, recordMmxRunScoreFailure, arg.TaskID, arg.LastError)
 	return err
-}
-
-const rsiRollupCells = `-- name: RsiRollupCells :many
-SELECT
-    COALESCE(NULLIF(complexity_tier, ''), 'unknown')::text AS complexity_tier,
-    COALESCE(NULLIF(agent_role, ''), 'unknown')::text AS agent_role,
-    (CASE
-        WHEN model_quality IS NULL OR model_quality !~ '^[0-9]{1,6}$' THEN 'unrated'
-        WHEN model_quality::int <= 56 THEN 'low'
-        WHEN model_quality::int <= 68 THEN 'mid'
-        ELSE 'high'
-    END)::text AS quality_bucket,
-    count(*)::bigint AS total_runs,
-    count(*) FILTER (WHERE infra_failure)::bigint AS infra_failures,
-    count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs,
-    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS raw_score_n,
-    coalesce(sum(raw_score) FILTER (WHERE NOT infra_failure), 0)::bigint AS raw_score_sum,
-    count(model_adj_score) FILTER (WHERE NOT infra_failure)::bigint AS model_adj_n,
-    coalesce(sum(model_adj_score) FILTER (WHERE NOT infra_failure), 0)::bigint AS model_adj_sum,
-    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS adjusted_n,
-    coalesce(sum(raw_score + COALESCE(retro_adjustment, 0)) FILTER (WHERE NOT infra_failure AND raw_score IS NOT NULL), 0)::bigint AS adjusted_sum
-FROM mmx_run_score
-WHERE mmx_run_score.workspace_id = $1
-  AND mmx_run_score.created_at >= $2
-  AND ($3::timestamptz IS NULL OR mmx_run_score.created_at < $3::timestamptz)
-  AND ($4::uuid[] IS NULL OR NOT EXISTS (
-    SELECT 1 FROM issue hidden_issue
-    WHERE hidden_issue.id = mmx_run_score.issue_id
-      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])
-  ))
-GROUP BY 1, 2, 3
-ORDER BY 1, 2, 3
-`
-
-type RsiRollupCellsParams struct {
-	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	Until            pgtype.Timestamptz `json:"until"`
-	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
-}
-
-type RsiRollupCellsRow struct {
-	ComplexityTier string `json:"complexity_tier"`
-	AgentRole      string `json:"agent_role"`
-	QualityBucket  string `json:"quality_bucket"`
-	TotalRuns      int64  `json:"total_runs"`
-	InfraFailures  int64  `json:"infra_failures"`
-	AgentRuns      int64  `json:"agent_runs"`
-	RawScoreN      int64  `json:"raw_score_n"`
-	RawScoreSum    int64  `json:"raw_score_sum"`
-	ModelAdjN      int64  `json:"model_adj_n"`
-	ModelAdjSum    int64  `json:"model_adj_sum"`
-	AdjustedN      int64  `json:"adjusted_n"`
-	AdjustedSum    int64  `json:"adjusted_sum"`
-}
-
-// One row per (complexity tier, agent role, quality bucket). The quality bucket
-// is the model's quality Q_m (model_quality holds the integer rating as text):
-// low <= 56, mid 57-68, high >= 69, unrated when there is no rating. Infra
-// failures stay in their cell for counting but add nothing to any sum. Sums are
-// raw integers so callers can add cells together. adjusted_score is raw_score
-// plus the issue's retro_adjustment over scored, non-infra runs. agent_runs
-// counts non-infra runs, cancelled included (M-1278 contract).
-func (q *Queries) RsiRollupCells(ctx context.Context, arg RsiRollupCellsParams) ([]RsiRollupCellsRow, error) {
-	rows, err := q.db.Query(ctx, rsiRollupCells,
-		arg.WorkspaceID,
-		arg.CreatedAt,
-		arg.Until,
-		arg.HiddenProjectIds,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []RsiRollupCellsRow{}
-	for rows.Next() {
-		var i RsiRollupCellsRow
-		if err := rows.Scan(
-			&i.ComplexityTier,
-			&i.AgentRole,
-			&i.QualityBucket,
-			&i.TotalRuns,
-			&i.InfraFailures,
-			&i.AgentRuns,
-			&i.RawScoreN,
-			&i.RawScoreSum,
-			&i.ModelAdjN,
-			&i.ModelAdjSum,
-			&i.AdjustedN,
-			&i.AdjustedSum,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const skillToolUsage = `-- name: SkillToolUsage :many

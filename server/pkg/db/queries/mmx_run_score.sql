@@ -181,44 +181,6 @@ WHERE mmx_run_score.workspace_id = $1
 ORDER BY mmx_run_score.created_at DESC
 LIMIT sqlc.arg('limit_count')::int;
 
--- name: RsiRollupCells :many
--- One row per (complexity tier, agent role, quality bucket). The quality bucket
--- is the model's quality Q_m (model_quality holds the integer rating as text):
--- low <= 56, mid 57-68, high >= 69, unrated when there is no rating. Infra
--- failures stay in their cell for counting but add nothing to any sum. Sums are
--- raw integers so callers can add cells together. adjusted_score is raw_score
--- plus the issue's retro_adjustment over scored, non-infra runs. agent_runs
--- counts non-infra runs, cancelled included (M-1278 contract).
-SELECT
-    COALESCE(NULLIF(complexity_tier, ''), 'unknown')::text AS complexity_tier,
-    COALESCE(NULLIF(agent_role, ''), 'unknown')::text AS agent_role,
-    (CASE
-        WHEN model_quality IS NULL OR model_quality !~ '^[0-9]{1,6}$' THEN 'unrated'
-        WHEN model_quality::int <= 56 THEN 'low'
-        WHEN model_quality::int <= 68 THEN 'mid'
-        ELSE 'high'
-    END)::text AS quality_bucket,
-    count(*)::bigint AS total_runs,
-    count(*) FILTER (WHERE infra_failure)::bigint AS infra_failures,
-    count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs,
-    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS raw_score_n,
-    coalesce(sum(raw_score) FILTER (WHERE NOT infra_failure), 0)::bigint AS raw_score_sum,
-    count(model_adj_score) FILTER (WHERE NOT infra_failure)::bigint AS model_adj_n,
-    coalesce(sum(model_adj_score) FILTER (WHERE NOT infra_failure), 0)::bigint AS model_adj_sum,
-    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS adjusted_n,
-    coalesce(sum(raw_score + COALESCE(retro_adjustment, 0)) FILTER (WHERE NOT infra_failure AND raw_score IS NOT NULL), 0)::bigint AS adjusted_sum
-FROM mmx_run_score
-WHERE mmx_run_score.workspace_id = $1
-  AND mmx_run_score.created_at >= $2
-  AND (sqlc.narg('until')::timestamptz IS NULL OR mmx_run_score.created_at < sqlc.narg('until')::timestamptz)
-  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
-    SELECT 1 FROM issue hidden_issue
-    WHERE hidden_issue.id = mmx_run_score.issue_id
-      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])
-  ))
-GROUP BY 1, 2, 3
-ORDER BY 1, 2, 3;
-
 -- name: SkillToolUsage :many
 -- Per-run counts of tools used (tools_used_json keys) and of named skills loaded
 -- (skills_loaded_names), one row per (kind, name). A run counts once per name.
@@ -398,15 +360,15 @@ WHERE task_id = $1;
 -- name: GetMmxTaskMessageStats :one
 SELECT COUNT(*)::bigint AS total_messages,
     COUNT(*) FILTER (WHERE type = 'text')::bigint AS text_messages,
-    COUNT(*) FILTER (WHERE type = 'tool-use')::bigint AS tool_calls,
-    MIN(created_at) FILTER (WHERE type IN ('text', 'thinking', 'tool-use'))::timestamptz AS first_output_at
+    COUNT(*) FILTER (WHERE type = 'tool_use')::bigint AS tool_calls,
+    MIN(created_at) FILTER (WHERE type IN ('text', 'thinking', 'tool_use'))::timestamptz AS first_output_at
 FROM task_message
 WHERE task_id = $1;
 
 -- name: ListMmxTaskToolUseCounts :many
 SELECT COALESCE(tool, '')::text AS tool, COUNT(*)::bigint AS calls
 FROM task_message
-WHERE task_id = $1 AND type = 'tool-use'
+WHERE task_id = $1 AND type = 'tool_use'
 GROUP BY tool
 ORDER BY tool;
 
@@ -414,7 +376,7 @@ ORDER BY tool;
 SELECT input
 FROM task_message
 WHERE task_id = $1
-  AND type = 'tool-use'
+  AND type = 'tool_use'
   AND tool = 'Skill'
   AND input IS NOT NULL
 ORDER BY seq ASC;
