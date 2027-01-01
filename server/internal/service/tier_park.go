@@ -91,6 +91,13 @@ func taskPresetPick(task db.AgentTaskQueue) bool {
 // to name tiers the ordinary routing would not choose, and this is the only
 // path allowed to use a manual-only tier automatically.
 func (s *TaskService) resolveFallbackTierForWorkspace(ctx context.Context, workspaceID pgtype.UUID) (tierResolution, bool) {
+	return s.resolveFallbackTierForWorkspaceExcluding(ctx, workspaceID, nil)
+}
+
+// resolveFallbackTierForWorkspaceExcluding is resolveFallbackTierForWorkspace
+// with excluded tier IDs skipped so park-timeout fallback cannot restamp a
+// parked card back onto a tier excluded by the 2-failure circuit breaker.
+func (s *TaskService) resolveFallbackTierForWorkspaceExcluding(ctx context.Context, workspaceID pgtype.UUID, excluded map[string]bool) (tierResolution, bool) {
 	var none tierResolution
 	tiers, err := s.Queries.ListFallbackModelTiers(ctx, workspaceID)
 	if err != nil || len(tiers) == 0 {
@@ -98,6 +105,19 @@ func (s *TaskService) resolveFallbackTierForWorkspace(ctx context.Context, works
 			logTierPark("list fallback tiers", err)
 		}
 		return none, false
+	}
+	if len(excluded) > 0 {
+		filtered := make([]db.ModelTier, 0, len(tiers))
+		for _, t := range tiers {
+			if excluded[t.ID.String()] {
+				continue
+			}
+			filtered = append(filtered, t)
+		}
+		tiers = filtered
+		if len(tiers) == 0 {
+			return none, false
+		}
 	}
 	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, tiers)
 	now := time.Now()
@@ -119,7 +139,18 @@ func (s *TaskService) parkOverrun(ctx context.Context, task db.AgentTaskQueue, a
 	if !s.tierParkOverdue(task) {
 		return task, false
 	}
-	if res, ok := s.resolveFallbackTierForWorkspace(ctx, agent.WorkspaceID); ok {
+	var excluded map[string]bool
+	if task.IssueID.Valid && agent.ID.Valid {
+		if issue, err := s.Queries.GetIssue(ctx, task.IssueID); err == nil {
+			for _, id := range cardExcludedTierIDs(issue, agent.ID) {
+				if excluded == nil {
+					excluded = make(map[string]bool)
+				}
+				excluded[id] = true
+			}
+		}
+	}
+	if res, ok := s.resolveFallbackTierForWorkspaceExcluding(ctx, agent.WorkspaceID, excluded); ok {
 		stamped, err := s.Queries.RestampQueuedTierTask(ctx, db.RestampQueuedTierTaskParams{
 			ID:                    task.ID,
 			RuntimeID:             res.runtimeID,

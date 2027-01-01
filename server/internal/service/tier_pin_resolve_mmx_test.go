@@ -9,12 +9,14 @@ package service
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // pinRecordTwoFailures records two failed runs of agent on tier against the
@@ -206,6 +208,160 @@ func TestM1332_CardTierCircuitBreakerEscalatesOnceToClaudeArc(t *testing.T) {
 	})
 	if cardTierEscalated(load(), eng.ID) {
 		t.Fatal("escalation marker not cleared after tier recovery")
+	}
+}
+
+// M-1332 item 1: FailTask must skip auto-retry (CreateRetryTask) once the
+// current failure hits cardTierFailureThreshold, preventing a 3rd run on the
+// excluded tier even for a retryable reason like provider_network.
+func TestM1332_FailTaskSkipsRetryOnSecondFailure(t *testing.T) {
+	s := tier423Fixture(t)
+	ctx := context.Background()
+	rt := s.runtime(t, "breaker retry rt")
+	eng := s.agentWithRole(t, "breaker retry eng", rt, "engineer")
+	tierX := s.tier(t, "breaker-retry-x", 0, rt, []string{"engineer"}, false, i32(60))
+	s.selectTiers(t, eng, tierX)
+	issueID := util.MustParseUUID(s.fx.Issue(t, "breaker retry issue", testutil.Cols{"priority": "low"}))
+	issue, err := s.qq.GetIssue(ctx, issueID)
+	if err != nil {
+		t.Fatalf("load issue: %v", err)
+	}
+
+	// Failure #1 (count 0 -> 1): retry should still be allowed.
+	task1, err := s.svc.enqueueIssueTaskWithOverride(ctx, issue, pgtype.UUID{}, false, "", util.MustParseUUID(s.fx.UserID), pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, false, TierTriggerOverride{})
+	if err != nil {
+		t.Fatalf("enqueue task1: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE agent_task_queue SET status = 'running', started_at = now() WHERE id = $1`, task1.ID); err != nil {
+		t.Fatalf("mark task1 running: %v", err)
+	}
+	if _, err := s.svc.FailTask(ctx, task1.ID, "network timeout", "", "", "", "provider_network", false, "", ""); err != nil {
+		t.Fatalf("FailTask 1: %v", err)
+	}
+	tasksAfter1, err := s.qq.ListTasksByIssue(ctx, issueID)
+	if err != nil {
+		t.Fatalf("list tasks after fail 1: %v", err)
+	}
+	if len(tasksAfter1) != 2 {
+		t.Fatalf("expected 2 tasks (original + 1 retry) after failure #1, got %d", len(tasksAfter1))
+	}
+
+	// Failure #2 on the retry (count 1 -> 2): retry must be skipped so no 3rd
+	// run is created on the excluded tier.
+	var retryTask db.AgentTaskQueue
+	for _, tk := range tasksAfter1 {
+		if tk.ID != task1.ID {
+			retryTask = tk
+		}
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE agent_task_queue SET status = 'running', started_at = now() WHERE id = $1`, retryTask.ID); err != nil {
+		t.Fatalf("mark retry running: %v", err)
+	}
+	if _, err := s.svc.FailTask(ctx, retryTask.ID, "network timeout", "", "", "", "provider_network", false, "", ""); err != nil {
+		t.Fatalf("FailTask 2: %v", err)
+	}
+	tasksAfter2, err := s.qq.ListTasksByIssue(ctx, issueID)
+	if err != nil {
+		t.Fatalf("list tasks after fail 2: %v", err)
+	}
+	if len(tasksAfter2) != 2 {
+		t.Fatalf("expected retry to be skipped on 2nd failure (stay at 2 tasks), got %d", len(tasksAfter2))
+	}
+}
+
+// M-1332 item 2: parkOverrun must not restamp a parked card back onto an
+// allow_fallback tier that is excluded by the card's 2-failure circuit breaker.
+func TestM1332_ParkOverrunSkipsExcludedFallbackTier(t *testing.T) {
+	f := newTierParkFixture(t, false)
+	ctx := context.Background()
+	f.ageTask(t, DefaultTierParkTimeout+5*time.Minute)
+	f.makeBFallback(t)
+
+	tierB, err := f.q.GetModelTierByID(ctx, util.MustParseUUID(f.tierB))
+	if err != nil {
+		t.Fatalf("load tierB: %v", err)
+	}
+	pinRecordTwoFailures(t, f.svc, f.q, f.issue.ID, f.agent, tierB)
+
+	if _, stamped := f.svc.parkOverrun(ctx, f.task, f.agent); stamped {
+		t.Fatal("parkOverrun restamped onto an excluded failing fallback tier")
+	}
+	row := f.reloadTask(t)
+	if row.Status != "failed" || row.FailureReason.String != taskfailure.ReasonTierExhausted.String() {
+		t.Fatalf("parkOverrun row status=%s reason=%s, want failed/%s",
+			row.Status, row.FailureReason.String, taskfailure.ReasonTierExhausted.String())
+	}
+}
+
+// M-1332 item 3: maybeEscalateCardTierFailure must not escalate (or burn the
+// one-shot marker) when another healthy non-excluded tier exists for the agent,
+// even if that tier is busy.
+func TestM1332_NoFalseEscalationWhenHealthyTierExists(t *testing.T) {
+	s := tier423Fixture(t)
+	ctx := context.Background()
+	rt := s.runtime(t, "breaker healthy rt")
+	eng := s.agentWithRole(t, "breaker healthy eng", rt, "engineer")
+	_ = s.agentWithRole(t, "Claude Arc", rt, "architect")
+	tierX := s.tier(t, "breaker-h-x", 0, rt, []string{"engineer"}, false, i32(60))
+	tierY := s.tier(t, "breaker-h-y", 1, rt, []string{"engineer"}, false, i32(60))
+	s.selectTiers(t, eng, tierX, tierY)
+	issueID := util.MustParseUUID(s.fx.Issue(t, "breaker healthy issue", testutil.Cols{"priority": "low"}))
+
+	var dispatched int
+	s.svc.CommentTriggers = commentTriggerRecorder(func(_ context.Context, _ db.Issue, _ db.Comment) {
+		dispatched++
+	})
+
+	pinRecordTwoFailures(t, s.svc, s.qq, issueID, eng, tierX)
+	if s.svc.maybeEscalateCardTierFailure(ctx, issueID, eng.ID, tierX.ID, "agent_error") {
+		t.Fatal("escalated even though healthy fallback tierY exists")
+	}
+	if dispatched != 0 {
+		t.Fatalf("dispatched %d triggers when healthy fallback exists, want 0", dispatched)
+	}
+	card, err := s.qq.GetIssue(ctx, issueID)
+	if err != nil {
+		t.Fatalf("reload card: %v", err)
+	}
+	if cardTierEscalated(card, eng.ID) {
+		t.Fatal("one-shot escalation marker consumed while healthy fallback tierY exists")
+	}
+}
+
+// M-1332 item 4: a member's manual rerun clears the card's circuit breaker
+// failure counts, timestamps, and one-shot escalation marker.
+func TestM1332_ManualRerunClearsCardTierBreaker(t *testing.T) {
+	s := tier423Fixture(t)
+	ctx := context.Background()
+	rt := s.runtime(t, "breaker rerun rt")
+	eng := s.agentWithRole(t, "breaker rerun eng", rt, "engineer")
+	tierX := s.tier(t, "breaker-rerun-x", 0, rt, []string{"engineer"}, false, i32(60))
+	s.selectTiers(t, eng, tierX)
+	issueID := util.MustParseUUID(s.fx.Issue(t, "breaker rerun issue", testutil.Cols{
+		"priority":      "low",
+		"assignee_type": "agent",
+		"assignee_id":   util.UUIDToString(eng.ID),
+	}))
+	issue, err := s.qq.GetIssue(ctx, issueID)
+	if err != nil {
+		t.Fatalf("load issue: %v", err)
+	}
+
+	pinRecordTwoFailures(t, s.svc, s.qq, issueID, eng, tierX)
+	s.svc.escalateCardTierCircuitBreaker(ctx, issue, eng.ID, tierX.ID, "agent_provider_quota_limit")
+
+	if _, err := s.svc.RerunIssue(ctx, issueID, pgtype.UUID{}, pgtype.UUID{}, util.MustParseUUID(s.fx.UserID), false, nil); err != nil {
+		t.Fatalf("RerunIssue: %v", err)
+	}
+	reloaded, err := s.qq.GetIssue(ctx, issueID)
+	if err != nil {
+		t.Fatalf("reload issue: %v", err)
+	}
+	if got := cardExcludedTierIDs(reloaded, eng.ID); len(got) != 0 {
+		t.Fatalf("manual rerun left excluded tiers: %v", got)
+	}
+	if cardTierEscalated(reloaded, eng.ID) {
+		t.Fatal("manual rerun left escalation marker set")
 	}
 }
 

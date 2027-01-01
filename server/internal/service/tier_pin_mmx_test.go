@@ -235,3 +235,30 @@ func TestRecordAndClearCardTierFailures_Integration(t *testing.T) {
 		t.Fatalf("empty counts must remove the metadata key")
 	}
 }
+
+func TestCardTierFailureCountsExpireAfterTTL(t *testing.T) {
+	agentA := pinUUID(t, pinAgentA)
+	now := time.Now()
+	countsJSON, err := json.Marshal(map[string]int{pinTierX: 2, pinTierY: 2})
+	if err != nil {
+		t.Fatalf("marshal counts: %v", err)
+	}
+	tsJSON, err := json.Marshal(map[string]int64{
+		pinTierX: now.Add(-cardTierFailureTTL - time.Second).Unix(),
+		pinTierY: now.Add(-cardTierFailureTTL + time.Minute).Unix(),
+	})
+	if err != nil {
+		t.Fatalf("marshal timestamps: %v", err)
+	}
+	issue := pinIssueWithMetadata(t, map[string]any{
+		cardTierFailuresKey(agentA):   string(countsJSON),
+		cardTierFailuresAtKey(agentA): string(tsJSON),
+	})
+	got := cardTierFailureCountsAt(issue, agentA, now)
+	if _, ok := got[pinTierX]; ok {
+		t.Fatalf("expired tier %s still present in active counts: %v", pinTierX, got)
+	}
+	if got[pinTierY] != 2 {
+		t.Fatalf("fresh tier %s count = %d, want 2", pinTierY, got[pinTierY])
+	}
+}

@@ -28,6 +28,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -40,6 +41,15 @@ import (
 // card and agent, after which that tier is excluded from the agent's runs.
 const cardTierFailureThreshold = 2
 
+// cardTierFailuresAtPrefix prefixes the card-metadata key holding unix-second
+// timestamps for each recorded failure count so exclusions expire after the
+// tier cooldown instead of banning the tier permanently (M-1332).
+const cardTierFailuresAtPrefix = "tier_failures_at_"
+
+// cardTierFailureTTL is how long a recorded per-tier failure count stays active
+// before expiring automatically after the tier cooldown window.
+const cardTierFailureTTL = DefaultTierCooldown
+
 // cardTierEscalationPrefix prefixes the card-metadata key that records a
 // one-shot circuit-breaker escalation to Claude Arc for an agent.
 const cardTierEscalationPrefix = "tier_breaker_escalated_"
@@ -48,6 +58,12 @@ const cardTierEscalationPrefix = "tier_breaker_escalated_"
 // failure counts for the card.
 func cardTierFailuresKey(agentID pgtype.UUID) string {
 	return "tier_failures_" + util.UUIDToString(agentID)
+}
+
+// cardTierFailuresAtKey returns the card-metadata key holding unix-second
+// timestamps matching cardTierFailuresKey(agentID).
+func cardTierFailuresAtKey(agentID pgtype.UUID) string {
+	return cardTierFailuresAtPrefix + util.UUIDToString(agentID)
 }
 
 // cardTierEscalationKey returns the card-metadata key recording whether
@@ -63,9 +79,25 @@ func cardTierEscalated(issue db.Issue, agentID pgtype.UUID) bool {
 	return ok && raw != ""
 }
 
-// cardTierFailureCounts reads agentID's per-tier failure counts from a card's
-// metadata. A missing or malformed value reads as no failures.
-func cardTierFailureCounts(issue db.Issue, agentID pgtype.UUID) map[string]int {
+// cardTierFailureTimestamps reads agentID's per-tier failure unix timestamps
+// from a card's metadata. Missing or malformed values read as empty.
+func cardTierFailureTimestamps(issue db.Issue, agentID pgtype.UUID) map[string]int64 {
+	raw, ok := util.JSONObjectOrEmpty(issue.Metadata)[cardTierFailuresAtKey(agentID)].(string)
+	if !ok || raw == "" {
+		return map[string]int64{}
+	}
+	var ts map[string]int64
+	if err := json.Unmarshal([]byte(raw), &ts); err != nil || ts == nil {
+		return map[string]int64{}
+	}
+	return ts
+}
+
+// cardTierFailureCountsAt reads agentID's active (non-expired) per-tier
+// failure counts from a card's metadata as of now. Entries with a timestamp
+// older than cardTierFailureTTL are dropped so transient failures release after
+// the tier cooldown; legacy entries without timestamps stay active.
+func cardTierFailureCountsAt(issue db.Issue, agentID pgtype.UUID, now time.Time) map[string]int {
 	raw, ok := util.JSONObjectOrEmpty(issue.Metadata)[cardTierFailuresKey(agentID)].(string)
 	if !ok || raw == "" {
 		return map[string]int{}
@@ -76,7 +108,36 @@ func cardTierFailureCounts(issue db.Issue, agentID pgtype.UUID) map[string]int {
 			"issue_id", util.UUIDToString(issue.ID), "error", err)
 		return map[string]int{}
 	}
+	timestamps := cardTierFailureTimestamps(issue, agentID)
+	for tierID, unixSec := range timestamps {
+		if unixSec > 0 && now.Sub(time.Unix(unixSec, 0)) >= cardTierFailureTTL {
+			delete(counts, tierID)
+		}
+	}
 	return counts
+}
+
+// cardTierFailureCounts reads agentID's active per-tier failure counts from a
+// card's metadata as of time.Now().
+func cardTierFailureCounts(issue db.Issue, agentID pgtype.UUID) map[string]int {
+	return cardTierFailureCountsAt(issue, agentID, time.Now())
+}
+
+// cardTierWouldExceedBreaker reports whether one more failure of agentID on
+// tierID would reach cardTierFailureThreshold. Used inside auto-retry paths
+// before post-commit recordCardTierFailure runs, so CreateRetryTask does not
+// clone a parent onto a tier that just hit its 2nd consecutive failure.
+func cardTierWouldExceedBreaker(ctx context.Context, q *db.Queries, issueID, agentID, tierID pgtype.UUID) bool {
+	if q == nil || !issueID.Valid || !agentID.Valid || !tierID.Valid {
+		return false
+	}
+	issue, err := q.GetIssue(ctx, issueID)
+	if err != nil {
+		slog.Warn("tier circuit breaker: load card for retry check failed",
+			"issue_id", util.UUIDToString(issueID), "error", err)
+		return false
+	}
+	return cardTierFailureCounts(issue, agentID)[util.UUIDToString(tierID)]+1 >= cardTierFailureThreshold
 }
 
 // cardExcludedTierIDs lists the tiers agentID has failed on at least
@@ -211,9 +272,89 @@ func (s *TaskService) findEscalationArchitect(ctx context.Context, workspaceID p
 	return db.Agent{}, false
 }
 
+// hasHealthyNonExcludedTier reports whether agent still has at least one
+// enabled, non-excluded tier on issue whose runtime is claimable and not in
+// cooldown. Busy slots (free <= 0) do NOT count as unhealthy so transient
+// contention never triggers a false "no healthy fallback tier" escalation.
+func (s *TaskService) hasHealthyNonExcludedTier(ctx context.Context, agent db.Agent, issue db.Issue) bool {
+	if s == nil || s.Queries == nil || !agent.ID.Valid || !issue.WorkspaceID.Valid {
+		return false
+	}
+	var candidates []db.ModelTier
+	var err error
+	if agent.TierRole.Valid && strings.TrimSpace(agent.TierRole.String) != "" {
+		candidates, _, _, err = s.roleTierCandidates(ctx, issue.WorkspaceID, agent.TierRole.String)
+	} else {
+		role := tierAgentRole(agent)
+		selections, serr := s.Queries.ListAgentTiersForRole(ctx, db.ListAgentTiersForRoleParams{
+			AgentID: agent.ID,
+			Role:    role,
+		})
+		if serr != nil {
+			err = serr
+		} else {
+			roleConfig := s.tierRoleConfig(ctx, selections, role)
+			for _, sel := range selections {
+				if !sel.Enabled || sel.ManualOnly {
+					continue
+				}
+				if role == "" {
+					if !sel.AutoPick {
+						continue
+					}
+				} else if setting, ok := roleConfig[util.UUIDToString(sel.ID)]; !ok || !setting.autoPick {
+					continue
+				}
+				candidates = append(candidates, sel)
+			}
+		}
+	}
+	if err != nil || len(candidates) == 0 {
+		return false
+	}
+	excluded := make(map[string]bool)
+	for _, id := range cardExcludedTierIDs(issue, agent.ID) {
+		excluded[id] = true
+	}
+	remaining := make([]db.ModelTier, 0, len(candidates))
+	for _, t := range candidates {
+		if !t.Enabled || excluded[util.UUIDToString(t.ID)] {
+			continue
+		}
+		remaining = append(remaining, t)
+	}
+	if len(remaining) == 0 {
+		return false
+	}
+	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, remaining)
+	now := time.Now()
+	for _, t := range remaining {
+		members := membersByTier[util.UUIDToString(t.ID)]
+		if len(members) == 0 {
+			if tierCoolingDown(t.CooldownUntil, now) || !t.RuntimeID.Valid {
+				continue
+			}
+			if rt, ok := runtimes[util.UUIDToString(t.RuntimeID)]; ok && isRuntimeClaimable(rt) {
+				return true
+			}
+			continue
+		}
+		for _, m := range members {
+			if !m.Enabled || tierCoolingDown(m.CooldownUntil, now) || !m.RuntimeID.Valid {
+				continue
+			}
+			if rt, ok := runtimes[util.UUIDToString(m.RuntimeID)]; ok && isRuntimeClaimable(rt) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // maybeEscalateCardTierFailure reloads the card after a non-failover failure
 // and escalates once to Claude Arc if failedTierID has reached the circuit
-// breaker threshold.
+// breaker threshold AND resolution with the card's exclusions finds no healthy
+// remaining tier (busy is not unhealthy).
 func (s *TaskService) maybeEscalateCardTierFailure(ctx context.Context, issueID, agentID, failedTierID pgtype.UUID, failureReason string) bool {
 	if s == nil || s.Queries == nil || !issueID.Valid || !agentID.Valid || !failedTierID.Valid {
 		return false
@@ -224,9 +365,17 @@ func (s *TaskService) maybeEscalateCardTierFailure(ctx context.Context, issueID,
 			"issue_id", util.UUIDToString(issueID), "error", err)
 		return false
 	}
+	if cardTierEscalated(issue, agentID) {
+		return false
+	}
 	counts := cardTierFailureCounts(issue, agentID)
 	if counts[util.UUIDToString(failedTierID)] < cardTierFailureThreshold {
 		return false
+	}
+	if agent, aerr := s.Queries.GetAgent(ctx, agentID); aerr == nil {
+		if s.hasHealthyNonExcludedTier(ctx, agent, issue) {
+			return false
+		}
 	}
 	return s.escalateCardTierCircuitBreaker(ctx, issue, agentID, failedTierID, failureReason)
 }
@@ -315,17 +464,56 @@ func (s *TaskService) escalateCardTierCircuitBreaker(ctx context.Context, issue 
 
 // recordCardTierFailure counts one failed run of agentID on failedTierID
 // against the card. Once the count reaches cardTierFailureThreshold, later
-// resolutions for that agent exclude the tier (withCardTierExclusions).
-// Best-effort: metadata trouble is logged and never fails the run.
+// resolutions for that agent exclude the tier (withCardTierExclusions) until
+// cardTierFailureTTL elapses, the tier succeeds, or a member manually reruns
+// or reassigns the card. Best-effort: metadata trouble is logged and never
+// fails the run.
 func (s *TaskService) recordCardTierFailure(ctx context.Context, issue db.Issue, agentID, failedTierID pgtype.UUID) {
 	if s == nil || s.Queries == nil || !agentID.Valid || !failedTierID.Valid {
 		return
 	}
-	counts := cardTierFailureCounts(issue, agentID)
-	counts[util.UUIDToString(failedTierID)]++
+	now := time.Now()
+	counts := cardTierFailureCountsAt(issue, agentID, now)
+	timestamps := cardTierFailureTimestamps(issue, agentID)
+	for tierID := range timestamps {
+		if _, ok := counts[tierID]; !ok {
+			delete(timestamps, tierID)
+		}
+	}
+	tierKey := util.UUIDToString(failedTierID)
+	counts[tierKey]++
+	timestamps[tierKey] = now.Unix()
 	if err := writeCardTierFailureCounts(ctx, s.Queries, issue, agentID, counts); err != nil {
 		slog.Warn("tier pin: record card tier failure failed",
 			"issue_id", util.UUIDToString(issue.ID), "error", err)
+	}
+	if err := writeCardTierFailureTimestamps(ctx, s.Queries, issue, agentID, timestamps); err != nil {
+		slog.Warn("tier pin: record card tier failure timestamp failed",
+			"issue_id", util.UUIDToString(issue.ID), "error", err)
+	}
+}
+
+// ClearCardTierFailuresForAgent clears all circuit breaker failure counts,
+// timestamps, and the one-shot escalation marker for agentID on issue. Called
+// on a member's manual rerun or reassign so transient failures never ban a
+// tier permanently (M-1332). Best-effort: errors are logged, never returned.
+func (s *TaskService) ClearCardTierFailuresForAgent(ctx context.Context, issue db.Issue, agentID pgtype.UUID) {
+	if s == nil || s.Queries == nil || !issue.ID.Valid || !issue.WorkspaceID.Valid || !agentID.Valid {
+		return
+	}
+	for _, key := range []string{
+		cardTierFailuresKey(agentID),
+		cardTierFailuresAtKey(agentID),
+		cardTierEscalationKey(agentID),
+	} {
+		if _, err := s.Queries.DeleteIssueMetadataKey(ctx, db.DeleteIssueMetadataKeyParams{
+			ID:          issue.ID,
+			WorkspaceID: issue.WorkspaceID,
+			Key:         key,
+		}); err != nil {
+			slog.Warn("tier circuit breaker: clear metadata key failed",
+				"issue_id", util.UUIDToString(issue.ID), "key", key, "error", err)
+		}
 	}
 }
 
@@ -343,20 +531,29 @@ func clearCardTierFailuresInTx(ctx context.Context, qtx *db.Queries, t db.AgentT
 			"issue_id", util.UUIDToString(t.IssueID), "error", err)
 		return
 	}
-	counts := cardTierFailureCounts(issue, t.AgentID)
+	counts := cardTierFailureCountsAt(issue, t.AgentID, time.Now())
+	timestamps := cardTierFailureTimestamps(issue, t.AgentID)
 	tierKey := util.UUIDToString(t.TierID)
 	if _, ok := counts[tierKey]; !ok {
 		return
 	}
 	delete(counts, tierKey)
+	delete(timestamps, tierKey)
+	for tierID := range timestamps {
+		if _, ok := counts[tierID]; !ok {
+			delete(timestamps, tierID)
+		}
+	}
 	if len(counts) == 0 {
-		if _, err := qtx.DeleteIssueMetadataKey(ctx, db.DeleteIssueMetadataKeyParams{
-			ID:          issue.ID,
-			WorkspaceID: issue.WorkspaceID,
-			Key:         cardTierFailuresKey(t.AgentID),
-		}); err != nil {
-			slog.Warn("tier pin: clear card tier failures failed",
-				"issue_id", util.UUIDToString(issue.ID), "error", err)
+		for _, key := range []string{cardTierFailuresKey(t.AgentID), cardTierFailuresAtKey(t.AgentID)} {
+			if _, err := qtx.DeleteIssueMetadataKey(ctx, db.DeleteIssueMetadataKeyParams{
+				ID:          issue.ID,
+				WorkspaceID: issue.WorkspaceID,
+				Key:         key,
+			}); err != nil {
+				slog.Warn("tier pin: clear card tier failures failed",
+					"issue_id", util.UUIDToString(issue.ID), "key", key, "error", err)
+			}
 		}
 		if cardTierEscalated(issue, t.AgentID) {
 			if _, err := qtx.DeleteIssueMetadataKey(ctx, db.DeleteIssueMetadataKeyParams{
@@ -372,6 +569,10 @@ func clearCardTierFailuresInTx(ctx context.Context, qtx *db.Queries, t db.AgentT
 	}
 	if err := writeCardTierFailureCounts(ctx, qtx, issue, t.AgentID, counts); err != nil {
 		slog.Warn("tier pin: clear card tier failure failed",
+			"issue_id", util.UUIDToString(issue.ID), "error", err)
+	}
+	if err := writeCardTierFailureTimestamps(ctx, qtx, issue, t.AgentID, timestamps); err != nil {
+		slog.Warn("tier pin: clear card tier failure timestamp failed",
 			"issue_id", util.UUIDToString(issue.ID), "error", err)
 	}
 }
@@ -391,6 +592,26 @@ func writeCardTierFailureCounts(ctx context.Context, q *db.Queries, issue db.Iss
 		ID:          issue.ID,
 		WorkspaceID: issue.WorkspaceID,
 		Key:         cardTierFailuresKey(agentID),
+		Value:       value,
+	})
+	return err
+}
+
+// writeCardTierFailureTimestamps stores agentID's per-tier failure unix
+// timestamps on the card as one primitive metadata value.
+func writeCardTierFailureTimestamps(ctx context.Context, q *db.Queries, issue db.Issue, agentID pgtype.UUID, timestamps map[string]int64) error {
+	encoded, err := json.Marshal(timestamps)
+	if err != nil {
+		return err
+	}
+	value, err := json.Marshal(string(encoded))
+	if err != nil {
+		return err
+	}
+	_, err = q.SetIssueMetadataKey(ctx, db.SetIssueMetadataKeyParams{
+		ID:          issue.ID,
+		WorkspaceID: issue.WorkspaceID,
+		Key:         cardTierFailuresAtKey(agentID),
 		Value:       value,
 	})
 	return err

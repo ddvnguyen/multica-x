@@ -6769,6 +6769,17 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 				createRetry = false
 			}
 		}
+		if createRetry && t.IssueID.Valid && t.AgentID.Valid && t.TierID.Valid && !tierRuntimeDownReasons[failureReason] {
+			if cardTierWouldExceedBreaker(ctx, qtx, t.IssueID, t.AgentID, t.TierID) {
+				slog.Info("fail task auto-retry skipped: tier hit 2-failure circuit breaker",
+					"task_id", util.UUIDToString(taskID),
+					"issue_id", util.UUIDToString(t.IssueID),
+					"agent_id", util.UUIDToString(t.AgentID),
+					"tier_id", util.UUIDToString(t.TierID),
+				)
+				createRetry = false
+			}
+		}
 		if createRetry {
 			var child db.AgentTaskQueue
 			_, cerr := qtx.LockAgentForTaskEnqueue(ctx, t.AgentID)
@@ -7384,6 +7395,17 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 		}
 		return nil, err
 	}
+	if parent.IssueID.Valid && parent.AgentID.Valid && parent.TierID.Valid && !tierRuntimeDownReasons[reason] {
+		if cardTierWouldExceedBreaker(ctx, qtx, parent.IssueID, parent.AgentID, parent.TierID) {
+			slog.Info("task auto-retry skipped: tier hit 2-failure circuit breaker",
+				"parent_task_id", util.UUIDToString(parent.ID),
+				"issue_id", util.UUIDToString(parent.IssueID),
+				"agent_id", util.UUIDToString(parent.AgentID),
+				"tier_id", util.UUIDToString(parent.TierID),
+			)
+			return nil, nil
+		}
+	}
 	var child db.AgentTaskQueue
 	_, err = qtx.LockAgentForTaskEnqueue(ctx, parent.AgentID)
 	if err == nil {
@@ -7644,6 +7666,12 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 		if !canInvoke(targetAgent) {
 			return nil, ErrRerunInvokeNotAllowed
 		}
+	}
+
+	// M-1332: a member's manual rerun releases the card's circuit breaker
+	// counts and escalation marker for the target agent.
+	if actorUserID.Valid && agentID.Valid {
+		s.ClearCardTierFailuresForAgent(ctx, issue, agentID)
 	}
 
 	// Clear only the tasks that have not begun executing. Those are the rows the

@@ -216,10 +216,10 @@ func (s *TaskService) runTierFailoverOnFailure(
 			task.Context = withFailoverSuperseded(task.Context, replacementID)
 		}
 	}
-	// M-1332: if no healthy fallback tier took over and this tier hit the
-	// 2-failure circuit breaker threshold, escalate once to Claude Arc with
-	// the failure class instead of retrying the failing tier.
-	if !failedOver && task.IssueID.Valid && task.TierID.Valid && task.AgentID.Valid && !tierRuntimeDownReasons[failureReason] {
+	// M-1332: if no healthy fallback tier took over (and no retry is pending)
+	// and this tier hit the 2-failure circuit breaker threshold, escalate once
+	// to Claude Arc when resolution with exclusions finds no healthy tier.
+	if !failedOver && retried == nil && task.IssueID.Valid && task.TierID.Valid && task.AgentID.Valid && !tierRuntimeDownReasons[failureReason] {
 		s.maybeEscalateCardTierFailure(ctx, task.IssueID, task.AgentID, task.TierID, failureReason)
 	}
 	// M-1244: a terminal prompt-policy refusal on a Freebuff runtime must not
