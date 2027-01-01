@@ -34,26 +34,33 @@ func TestAgentRoleTypeEnabledForWorkspace(t *testing.T) {
 	}
 }
 
-// M-965 (S3): the four MMX module switches default on and can be turned off
-// via FF_MMX_<KEY>=false. Off state is what makes routes 404 / UI hide /
-// upstream dispatch; the helpers must report the flag value faithfully and
-// default to on when unset (nil service or missing key).
+// M-965 (S3) / M-1313: all 10 MMX module switches default on when unset and
+// can be individually turned off via FF_MMX_<KEY>=false. The 5 flags flipped
+// in M-1313 keep nil-service -> false for test/harness compatibility.
 func TestMmxModuleSwitchesDefaultOnAndCanBeDisabled(t *testing.T) {
 	cases := []struct {
-		name    string
-		key     string
-		enabled func(context.Context, *featureflag.Service) bool
+		name      string
+		key       string
+		envVar    string
+		nilOn     bool
+		published bool
+		enabled   func(context.Context, *featureflag.Service) bool
 	}{
-		{"mmx_tiers", MmxTiers, MmxTiersEnabled},
-		{"mmx_session_policy", MmxSessionPolicy, MmxSessionPolicyEnabled},
-		{"mmx_ask_plan", MmxAskPlan, MmxAskPlanEnabled},
-		{"mmx_decisions", MmxDecisions, MmxDecisionsEnabled},
+		{"mmx_tiers", MmxTiers, "FF_MMX_TIERS", true, true, MmxTiersEnabled},
+		{"mmx_session_policy", MmxSessionPolicy, "FF_MMX_SESSION_POLICY", true, true, MmxSessionPolicyEnabled},
+		{"mmx_ask_plan", MmxAskPlan, "FF_MMX_ASK_PLAN", true, true, MmxAskPlanEnabled},
+		{"mmx_decisions", MmxDecisions, "FF_MMX_DECISIONS", true, true, MmxDecisionsEnabled},
+		{"mmx_shared_config", MmxSharedConfig, "FF_MMX_SHARED_CONFIG", true, true, MmxSharedConfigEnabled},
+		{"mmx_context_summary", MmxContextSummary, "FF_MMX_CONTEXT_SUMMARY", false, false, MmxContextSummaryEnabled},
+		{"mmx_skill_tiered_loading", MmxSkillTieredLoading, "FF_MMX_SKILL_TIERED_LOADING", false, false, MmxSkillTieredLoadingEnabled},
+		{"mmx_threads", MmxThreads, "FF_MMX_THREADS", false, true, MmxThreadsEnabled},
+		{"mmx_run_scoring", MmxRunScoring, "FF_MMX_RUN_SCORING", false, false, MmxRunScoringEnabled},
+		{"mmx_orchestrator_wake", MmxOrchestratorWake, "FF_MMX_ORCHESTRATOR_WAKE", false, false, MmxOrchestratorWakeEnabled},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			// nil service => default on.
-			if !c.enabled(context.Background(), nil) {
-				t.Fatalf("%s: nil service must default on", c.name)
+			if got := c.enabled(context.Background(), nil); got != c.nilOn {
+				t.Fatalf("%s: nil service = %v, want %v", c.name, got, c.nilOn)
 			}
 			provider := featureflag.NewStaticProvider()
 			flags := featureflag.NewService(provider)
@@ -61,17 +68,26 @@ func TestMmxModuleSwitchesDefaultOnAndCanBeDisabled(t *testing.T) {
 			if !c.enabled(context.Background(), flags) {
 				t.Fatalf("%s: unset key must default on", c.name)
 			}
-			// explicitly off.
+			// explicitly off via rule.
 			provider.Set(c.key, featureflag.Rule{Default: false})
 			if c.enabled(context.Background(), flags) {
 				t.Fatalf("%s: explicitly off must report disabled", c.name)
 			}
-			// explicitly on.
+			// explicitly on via rule.
 			provider.Set(c.key, featureflag.Rule{Default: true})
 			if !c.enabled(context.Background(), flags) {
 				t.Fatalf("%s: explicitly on must report enabled", c.name)
 			}
+			// kill-switch via FF_MMX_<KEY>=false env override.
+			t.Setenv(c.envVar, "false")
+			envFlags := featureflag.NewService(featureflag.NewEnvProvider(featureflag.EnvOverridePrefix))
+			if c.enabled(context.Background(), envFlags) {
+				t.Fatalf("%s: %s=false must disable flag", c.name, c.envVar)
+			}
 
+			if !c.published {
+				return
+			}
 			// The frontend-published map must carry the same verdict:
 			// unset publishes true (default on), explicit off publishes
 			// false. Regression guard for the fail-closed loop default.
@@ -88,30 +104,28 @@ func TestMmxModuleSwitchesDefaultOnAndCanBeDisabled(t *testing.T) {
 	}
 }
 
-// M-1062: mmx_threads defaults off during canary but must still be
-// published to the frontend (clients fail closed on absence). With
-// FF_MMX_THREADS=true it must publish true so the WorkPanel Threads
-// row can render.
+// M-1062 / M-1313: mmx_threads defaults on and is published to the frontend;
+// FF_MMX_THREADS=false disables it cleanly.
 func TestMmxThreadsPublishedToFrontend(t *testing.T) {
 	ctx := context.Background()
 
-	// Unset (default): key present, value false.
+	// Unset (default): key present, value true.
 	unset := featureflag.NewService(featureflag.NewStaticProvider())
 	out := EvaluateFrontendPublicFlags(ctx, unset)
 	if got, published := out[MmxThreads]; !published {
 		t.Fatal("mmx_threads: must be published to frontend")
-	} else if got {
-		t.Fatal("mmx_threads: want false by default, got true")
+	} else if !got {
+		t.Fatal("mmx_threads: want true by default, got false")
 	}
 
-	// FF_MMX_THREADS=true: key present, value true.
-	t.Setenv("FF_MMX_THREADS", "true")
+	// FF_MMX_THREADS=false: key present, value false.
+	t.Setenv("FF_MMX_THREADS", "false")
 	envFlags := featureflag.NewService(featureflag.NewEnvProvider("FF_"))
 	out = EvaluateFrontendPublicFlags(ctx, envFlags)
 	if got, published := out[MmxThreads]; !published {
-		t.Fatal("mmx_threads: must be published to frontend when enabled")
-	} else if !got {
-		t.Fatal("mmx_threads: want true under FF_MMX_THREADS=true, got false")
+		t.Fatal("mmx_threads: must be published to frontend when disabled")
+	} else if got {
+		t.Fatal("mmx_threads: want false under FF_MMX_THREADS=false, got true")
 	}
 }
 
