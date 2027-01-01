@@ -664,3 +664,12 @@ func TestOwnerReturnDigestOutageDoesNotFabricateTransition(t *testing.T) {
 		t.Fatalf("digest items = %d, want 1 after the real transition", got)
 	}
 }
+
+func TestOwnerReturnDigestIsOptIn(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "false": false, "true": true} {
+		t.Setenv("MULTICA_OWNER_RETURN_DIGEST_ENABLED", value)
+		if got := ownerReturnDigestEnabled(); got != want {
+			t.Errorf("value %q: enabled = %v, want %v", value, got, want)
+		}
+	}
+}
