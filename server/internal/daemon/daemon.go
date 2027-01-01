@@ -8513,7 +8513,7 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] != "workdir" {
 		return "", false
 	}
-	if task.AgentID == "" || (task.IssueID == "" && task.ChatSessionID == "" && task.DocID == "") {
+	if task.AgentID == "" || (task.IssueID == "" && task.ChatSessionID == "" && task.DocID == "" && task.AutopilotSessionKey == "" && task.AutopilotID == "") {
 		return "", false
 	}
 	// Managed-env provenance is written only for non-local resumable envs, so
@@ -8532,11 +8532,13 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 		return "", false
 	}
 	var marker struct {
-		ManagedBy     string `json:"managed_by"`
-		AgentID       string `json:"agent_id"`
-		IssueID       string `json:"issue_id"`
-		ChatSessionID string `json:"chat_session_id"`
-		DocID         string `json:"doc_id"`
+		ManagedBy           string `json:"managed_by"`
+		AgentID             string `json:"agent_id"`
+		IssueID             string `json:"issue_id"`
+		ChatSessionID       string `json:"chat_session_id"`
+		DocID               string `json:"doc_id"`
+		AutopilotID         string `json:"autopilot_id"`
+		AutopilotSessionKey string `json:"autopilot_session_key"`
 	}
 	if json.Unmarshal(data, &marker) != nil {
 		return "", false
@@ -8556,7 +8558,20 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 		}
 		return workdir, true
 	}
-	if prov.ChatSessionID != task.ChatSessionID || marker.ChatSessionID != task.ChatSessionID {
+	if task.ChatSessionID != "" {
+		if prov.ChatSessionID != task.ChatSessionID || marker.ChatSessionID != task.ChatSessionID {
+			return "", false
+		}
+		return workdir, true
+	}
+	if task.AutopilotSessionKey != "" {
+		if prov.AutopilotSessionKey != task.AutopilotSessionKey || marker.AutopilotSessionKey != task.AutopilotSessionKey {
+			return "", false
+		}
+		return workdir, true
+	}
+	if prov.AutopilotSessionKey != "" || marker.AutopilotSessionKey != "" ||
+		prov.AutopilotID != task.AutopilotID || marker.AutopilotID != task.AutopilotID {
 		return "", false
 	}
 	return workdir, true
@@ -9816,6 +9831,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ReplyActionsEnabled:           task.ReplyActionsEnabled,
 		AutopilotRunID:                task.AutopilotRunID,
 		AutopilotID:                   task.AutopilotID,
+		AutopilotSessionKey:           task.AutopilotSessionKey,
 		AutopilotTitle:                task.AutopilotTitle,
 		AutopilotDescription:          task.AutopilotDescription,
 		AutopilotSource:               task.AutopilotSource,

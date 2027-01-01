@@ -24,11 +24,13 @@ const TaskContextMarkerRelPath = ".multica/daemon_task_context.json"
 const TaskContextMarkerManagedBy = "multica-daemon-task"
 
 type taskContextMarkerFile struct {
-	ManagedBy     string `json:"managed_by"`
-	AgentID       string `json:"agent_id,omitempty"`
-	IssueID       string `json:"issue_id,omitempty"`
-	ChatSessionID string `json:"chat_session_id,omitempty"`
-	DocID         string `json:"doc_id,omitempty"`
+	ManagedBy           string `json:"managed_by"`
+	AgentID             string `json:"agent_id,omitempty"`
+	IssueID             string `json:"issue_id,omitempty"`
+	ChatSessionID       string `json:"chat_session_id,omitempty"`
+	DocID               string `json:"doc_id,omitempty"`
+	AutopilotID         string `json:"autopilot_id,omitempty"`
+	AutopilotSessionKey string `json:"autopilot_session_key,omitempty"`
 }
 
 // EnsureWorkspacesRootMarker writes a persistent daemon-task marker at
@@ -219,11 +221,13 @@ func writeTaskContextMarker(workDir string, ctx TaskContextForEnv, manifest *sid
 	// cleanup. If a crash leaves it behind, the CLI intentionally treats it
 	// as daemon context and fails closed instead of using a user PAT.
 	payload := taskContextMarkerFile{
-		ManagedBy:     TaskContextMarkerManagedBy,
-		AgentID:       ctx.AgentID,
-		IssueID:       ctx.IssueID,
-		ChatSessionID: ctx.ChatSessionID,
-		DocID:         ctx.DocID,
+		ManagedBy:           TaskContextMarkerManagedBy,
+		AgentID:             ctx.AgentID,
+		IssueID:             ctx.IssueID,
+		ChatSessionID:       ctx.ChatSessionID,
+		DocID:               ctx.DocID,
+		AutopilotID:         ctx.AutopilotID,
+		AutopilotSessionKey: ctx.AutopilotSessionKey,
 	}
 	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {

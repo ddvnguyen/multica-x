@@ -236,6 +236,12 @@ type Task struct {
 	// OrchestratorWakeBatch carries the coalesced [ORCHESTRATOR WAKE BATCH]
 	// drained at claim time for Orchestrator runs (M-1208).
 	OrchestratorWakeBatch string `json:"orchestrator_wake_batch,omitempty"`
+	// AutopilotSessionKey carries the server-resolved session continuity key
+	// for run_only autopilot and mmx_orchestrator_wake tasks (e.g.
+	// "group:orchestrator" or "autopilot:<uuid>"). Used to scope workdir reuse
+	// in shouldReusePriorWorkdir, ManagedEnvProvenance, and task context marker
+	// (M-1209). Mirror of internal/handler/agent.go.
+	AutopilotSessionKey string `json:"autopilot_session_key,omitempty"`
 	// LinkedPriorSession* name the newest terminal dsh session on an issue
 	// explicitly linked to this one — its parent or a child (S3-B2/M-138).
 	// Deterministic relevance v1: an explicit parent/child link is the whole
