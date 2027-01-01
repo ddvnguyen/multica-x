@@ -41,6 +41,7 @@ CURL_BIN="${CURL_BIN:-curl}"
 SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
 UNIT_DIR="${SYSTEMD_USER_DIR:-$HOME/.config/systemd/user}"
 SV_CMD="${SV_CMD:-sv}"
+PGREP_BIN="${PGREP_BIN:-pgrep}"
 RUNIT_SVDIR="${RUNIT_SVDIR:-}"
 RUNIT_LEGACY_SVDIR="${RUNIT_LEGACY_SVDIR:-}"
 RUNIT_PRIV="${RUNIT_PRIV:-}"
@@ -85,6 +86,7 @@ while [[ $# -gt 0 ]]; do
     --runit-priv) RUNIT_PRIV="${2-}"; shift 2 ;;
     --runit-legacy-priv) RUNIT_LEGACY_PRIV="${2-}"; shift 2 ;;
     --runit-user) RUNIT_USER="${2-}"; shift 2 ;;
+    --runit-home) RUNIT_HOME="${2-}"; shift 2 ;;
     --env-file) RUNIT_ENV_FILE="${2-}"; shift 2 ;;
     --daemon-args) DAEMON_ARGS="${2-}"; DAEMON_ARGS_SET=1; shift 2 ;;
     --unit-dir) UNIT_DIR="${2:?--unit-dir needs a value}"; shift 2 ;;
@@ -474,6 +476,37 @@ retire_systemd_legacy_main() { # $1 = drain body/json, $2 = drain_seconds
 
 # --- runit backend ---------------------------------------------------------
 
+runit_svdir_is_supervised() { # checks whether a live runsvdir watches $RUNIT_SVDIR
+  [[ -n "$RUNIT_SVDIR" ]] || return 1
+  if command -v "$PGREP_BIN" >/dev/null 2>&1; then
+    "$PGREP_BIN" -af 'runsvdir' 2>/dev/null | grep -Fq -- "$RUNIT_SVDIR"
+    return $?
+  fi
+  return 1
+}
+
+runit_legacy_sv_is_controllable() {
+  local lsvdir; lsvdir="$(runit_legacy_svdir)"
+  [[ -n "$lsvdir" && -e "$lsvdir/$LEGACY_SERVICE" ]] || return 1
+  runit_legacy_sv status "$lsvdir/$LEGACY_SERVICE" >/dev/null 2>&1
+}
+
+# Preflight runit requirements BEFORE starting a successor generation so a
+# failure never leaves both legacy and successor daemons running.
+preflight_runit() { # $1 = legacy_active (0/1)
+  local legacy_active="${1:-0}"
+  if ! runit_svdir_is_supervised; then
+    die "runit preflight failed: no live runsvdir is watching $RUNIT_SVDIR (install/start multica-gens first; see deploy/runit/multica-gens-run.template)"
+  fi
+  if [[ -n "$RUNIT_ENV_FILE" && ! -r "$RUNIT_ENV_FILE" ]]; then
+    die "runit preflight failed: env file $RUNIT_ENV_FILE is not readable by $(id -un) (gens should inherit env from the root-installed multica-gens supervisor)"
+  fi
+  if [[ "$legacy_active" == 1 ]] && ! runit_legacy_sv_is_controllable; then
+    local lsvdir; lsvdir="$(runit_legacy_svdir)"
+    die "runit preflight failed: cannot control legacy service $lsvdir/$LEGACY_SERVICE via '$SV_CMD status' (check supervise/ permissions or --runit-legacy-priv)"
+  fi
+}
+
 write_runit_service() { # $1 = gen
   local gen="$1"
   local gen_dir="$ROOT/gens/$gen"
@@ -485,13 +518,16 @@ write_runit_service() { # $1 = gen
     log "dry-run: would write $sv_dir/run, $sv_dir/finish and symlink $RUNIT_SVDIR/$svc"
     return 0
   fi
-  local target_home="${RUNIT_HOME:-$HOME}"
+  local home_line=""
+  if [[ -n "$RUNIT_HOME" ]]; then
+    home_line="export HOME='$RUNIT_HOME'"
+  fi
   cat > "$sv_dir/run" <<EOF
 #!/bin/sh
 exec 2>&1
 GEN_DIR='$gen_dir'
-export HOME='$target_home'
-cd "\$HOME" || exit 1
+${home_line}
+cd "\${HOME:-.}" || exit 1
 if [ -n '$RUNIT_ENV_FILE' ] && [ -r '$RUNIT_ENV_FILE' ]; then
   set -a
   . '$RUNIT_ENV_FILE'
@@ -769,8 +805,8 @@ snapshot_unit_env_systemd() { # effective env of legacy multica-daemon.service
 
 snapshot_unit_env_runit() { # best-effort: environment of the running legacy daemon
   local p line
-  if command -v pgrep >/dev/null 2>&1; then
-    for p in $(pgrep -f 'multica daemon start' 2>/dev/null || true); do
+  if command -v "$PGREP_BIN" >/dev/null 2>&1; then
+    for p in $("$PGREP_BIN" -f 'multica .*daemon start' 2>/dev/null || true); do
       if tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -q '^MULTICA_DAEMON_ID='; then
         tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' || true
         return 0
@@ -851,10 +887,12 @@ seed_profile_config() { # $1 = profile_dir
     "${RUNTIME_PROFILE_CONFIG_SRC:-}"
     "${DSH_RUNTIME_PROFILE_CONFIG_SRC:-}"
     "${MULTICA_DAEMON_PROFILE_CONFIG_SRC:-}"
-    "$HOME/.multica/config.json"
-    "$HOME/.multica/profiles/z/config.json"
+    "${RUNIT_HOME:+$RUNIT_HOME/.multica/config.json}"
+    "${RUNIT_HOME:+$RUNIT_HOME/.multica/profiles/z/config.json}"
     "/mnt/workspace/mmx/home/.multica/config.json"
     "/mnt/workspace/mmx/home/.multica/profiles/z/config.json"
+    "$HOME/.multica/config.json"
+    "$HOME/.multica/profiles/z/config.json"
   )
   for c in "${cands[@]}"; do
     [[ -n "$c" && -f "$c" ]] || continue
@@ -997,7 +1035,15 @@ cmd_rollout() {
     if [[ "$BACKEND" == systemd ]]; then run mkdir -p "$UNIT_DIR"; fi
     local from_main_note=""; [[ "$from_main" == 1 ]] && from_main_note=", drain main + apply m828 split first"
     if [[ "$BACKEND" == runit ]]; then
-      log "dry-run: runit config svdir=$RUNIT_SVDIR legacy_svdir=$(runit_legacy_svdir) user=${RUNIT_USER:-$(id -un)} env_file=${RUNIT_ENV_FILE:-none} daemon_args=${DAEMON_ARGS:-none}"
+      local sup="no" env_ok="unset" leg_ok="n/a"
+      runit_svdir_is_supervised && sup="yes"
+      if [[ -n "$RUNIT_ENV_FILE" ]]; then
+        if [[ -r "$RUNIT_ENV_FILE" ]]; then env_ok="yes"; else env_ok="no"; fi
+      fi
+      if legacy_main_active; then
+        if runit_legacy_sv_is_controllable; then leg_ok="yes"; else leg_ok="no"; fi
+      fi
+      log "dry-run: runit config svdir=$RUNIT_SVDIR svdir_supervised=$sup legacy_svdir=$(runit_legacy_svdir) legacy_sv_controllable=$leg_ok user=${RUNIT_USER:-$(id -un)} home=${RUNIT_HOME:-inherit} env_file=${RUNIT_ENV_FILE:-none} env_file_readable=$env_ok daemon_args=${DAEMON_ARGS:-none}"
     fi
     log "dry-run: would stage $release_dir/multica, seed $profile_dir/config.json, point gens/$gen/current at it, write gens/$gen/env, install+start gen $gen${from_main_note}, retire ${retire_target:-none}"
     return 0
@@ -1032,6 +1078,13 @@ cmd_rollout() {
   pred_flat="${active_gens//$'\n'/ }"; pred_flat="${pred_flat% }"
   legacy_note=""; [[ "$legacy_active" == 1 ]] && legacy_note=", legacy main"
   log "gen $gen rolling out (active predecessors: ${pred_flat:-none}${legacy_note})"
+
+  # Fail closed on runit BEFORE staging/starting a successor so an
+  # unsupervised svdir, unreadable env file or denied legacy supervise/ never
+  # leaves both daemons running.
+  if [[ "$BACKEND" == runit ]]; then
+    preflight_runit "$legacy_active"
+  fi
 
   mkdir -p "$release_dir" "$gen_dir" "$profile_dir"
   [[ "$BACKEND" == systemd ]] && mkdir -p "$UNIT_DIR"

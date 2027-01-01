@@ -17,16 +17,18 @@ REMOTE_BIN="${MULTICA_REMOTE_BIN:-/usr/local/bin/multica}"
 MI12S_HOST="${MULTICA_MI12S_HOST:-mi12s-server-02}"
 FLIP5_HOST="${MULTICA_FLIP5_HOST:-flip5-server-03}"
 FLIP5_DEPLOY_SSH="${MULTICA_FLIP5_DEPLOY_SSH:-multica@${FLIP5_HOST#*@}}"
-MI12S_RUNIT_SVDIR="${MULTICA_MI12S_RUNIT_SVDIR:-/mnt/workspace/multica/main-runtime/svdir}"
+MI12S_RUNIT_HOME="${MULTICA_MI12S_RUNIT_HOME:-/mnt/workspace/mmx/home}"
+MI12S_RUNIT_SVDIR="${MULTICA_MI12S_RUNIT_SVDIR:-/mnt/workspace/mmx/home/.multica/main-runtime/svdir}"
 MI12S_LEGACY_SVDIR="${MULTICA_MI12S_LEGACY_SVDIR:-/etc/svservices}"
 MI12S_RUNIT_PRIV="${MULTICA_MI12S_RUNIT_PRIV:-}"
 MI12S_LEGACY_PRIV="${MULTICA_MI12S_LEGACY_PRIV:-sudo -n}"
 MI12S_LEGACY_SERVICE="${MULTICA_MI12S_LEGACY_SERVICE:-multica}"
-MI12S_RUNTIME_ROOT="${MULTICA_MI12S_RUNTIME_ROOT:-/mnt/workspace/multica/main-runtime}"
+MI12S_RUNTIME_ROOT="${MULTICA_MI12S_RUNTIME_ROOT:-/mnt/workspace/mmx/home/.multica/main-runtime}"
 MI12S_STAGE_DIR="${MULTICA_MI12S_STAGE_DIR:-/mnt/workspace/tmp/multica-gen-stage}"
 MI12S_RUNIT_USER="${MULTICA_MI12S_RUNIT_USER:-ddv:ddv}"
-MI12S_ENV_FILE="${MULTICA_MI12S_ENV_FILE:-/etc/multica/daemon.env}"
-MI12S_DAEMON_ARGS="${MULTICA_MI12S_DAEMON_ARGS:-}"
+MI12S_ENV_FILE="${MULTICA_MI12S_ENV_FILE:-/mnt/workspace/mmx/home/daemon.env}"
+MI12S_DAEMON_ARGS="${MULTICA_MI12S_DAEMON_ARGS:---device-name mi12s-server-02 --max-concurrent-tasks 2}"
+FLIP5_RUNIT_HOME="${MULTICA_FLIP5_RUNIT_HOME:-/mnt/workspace/mmx/home}"
 FLIP5_RUNIT_SVDIR="${MULTICA_FLIP5_RUNIT_SVDIR:-/mnt/workspace/mmx/home/.multica/main-runtime/svdir}"
 FLIP5_LEGACY_SVDIR="${MULTICA_FLIP5_LEGACY_SVDIR:-/var/service}"
 FLIP5_PRIV="${MULTICA_FLIP5_PRIV:-}"
@@ -229,9 +231,30 @@ if [ "$MODE" = probe ]; then
   fi
   writable=no
   [ -w "$(dirname "$BIN")" ] && writable=yes
-  printf 'version=%s port=%s active=%s cli=%s writable=%s svdir=%s legacy_svdir=%s user=%s env_file=%s stage_dir=%s\n' \
+  svdir_supervised=no
+  if [ -n "${SVDIR:-}" ] && command -v pgrep >/dev/null 2>&1 && pgrep -af 'runsvdir' 2>/dev/null | grep -Fq -- "$SVDIR"; then
+    svdir_supervised=yes
+  fi
+  env_readable=unset
+  if [ -n "${ENV_FILE:-}" ]; then
+    if [ -r "$ENV_FILE" ]; then env_readable=yes; else env_readable=no; fi
+  fi
+  legacy_sv_ok=n/a
+  lsv="${LEGACY_SVDIR:-${SVDIR:-}}"
+  if [ -n "$lsv" ] && [ -e "$lsv/$LEGACY_SVC" ]; then
+    legacy_sv_ok=no
+    lpriv=()
+    [ -n "${LEGACY_PRIV:-}" ] && read -r -a lpriv <<<"$LEGACY_PRIV"
+    if [ "${#lpriv[@]}" -gt 0 ]; then
+      "${lpriv[@]}" sv status "$lsv/$LEGACY_SVC" >/dev/null 2>&1 && legacy_sv_ok=yes
+    else
+      sv status "$lsv/$LEGACY_SVC" >/dev/null 2>&1 && legacy_sv_ok=yes
+    fi
+  fi
+  printf 'version=%s port=%s active=%s cli=%s writable=%s svdir=%s svdir_supervised=%s legacy_svdir=%s legacy_sv_controllable=%s user=%s home=%s env_file=%s env_readable=%s daemon_args=%s stage_dir=%s\n' \
     "${ver:-missing}" "${port:--}" "$active" "$cli" "$writable" \
-    "${SVDIR:--}" "${LEGACY_SVDIR:--}" "${RUNIT_USER:-$(id -un)}" "${ENV_FILE:--}" "${STAGE_DIR:--}"
+    "${SVDIR:--}" "$svdir_supervised" "${LEGACY_SVDIR:--}" "$legacy_sv_ok" \
+    "${RUNIT_USER:-$(id -un)}" "${HOME:-}" "${ENV_FILE:--}" "$env_readable" "${DAEMON_ARGS:--}" "${STAGE_DIR:--}"
   exit 0
 fi
 if [ "$MODE" = rollout-runit-gen ]; then

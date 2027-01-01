@@ -1,0 +1,29 @@
+#!/bin/sh
+# Template for the one-time root-installed `multica-gens` runit service (M-1310).
+# Install once as root on each runit host (mi12s-server-02, flip5-server-03):
+#   1. Copy to /etc/sv/multica-gens/run (chmod 0755)
+#   2. Fill in USER, HOME_DIR, ENV_FILE and GENS_SVDIR
+#   3. Symlink into the host's root runsvdir (/etc/svservices on mi12s, /var/service on flip5)
+#
+# Because this wrapper sources the host env file as root and then drops
+# privileges via `chpst -u <user> runsvdir <gens_svdir>`, generational daemons
+# inherit HOME, PATH, caches and secrets without needing sudo or readable
+# copies of root/ddv-owned env files.
+exec 2>&1
+
+USER_SPEC="__USER_SPEC__"       # e.g. ddv:ddv (mi12s) or multica:ddv (flip5)
+HOME_DIR="__HOME_DIR__"         # e.g. /mnt/workspace/mmx/home
+ENV_FILE="__ENV_FILE__"         # e.g. /mnt/workspace/mmx/home/daemon.env or /etc/multica/daemon.env
+GENS_SVDIR="__GENS_SVDIR__"     # e.g. /mnt/workspace/mmx/home/.multica/main-runtime/svdir
+
+export HOME="$HOME_DIR"
+cd "$HOME" || exit 1
+if [ -r "$ENV_FILE" ]; then
+  set -a
+  . "$ENV_FILE"
+  set +a
+fi
+mkdir -p "$GENS_SVDIR"
+chown "$USER_SPEC" "$GENS_SVDIR" 2>/dev/null || true
+
+exec chpst -u "$USER_SPEC" runsvdir -P "$GENS_SVDIR"

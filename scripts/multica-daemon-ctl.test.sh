@@ -91,6 +91,7 @@ cmd="${1:-}"
 target="${2:-}"
 case "$cmd" in
   status)
+    [[ -e "$STUB_STATE/sv_status_denied" ]] && { echo "fail: $target: unable to open supervise/ok: access denied" >&2; exit 1; }
     if [[ -e "$STUB_STATE/legacy_active" ]]; then echo "run: $target: (pid 123) 10s"; exit 0; fi
     echo "down: $target: 0s"; exit 0 ;;
   once)
@@ -103,7 +104,17 @@ case "$cmd" in
   *) exit 0 ;;
 esac
 EOF
-chmod +x "$SANDBOX/bin/systemctl" "$SANDBOX/bin/curl" "$SANDBOX/bin/sv-stub"
+cat > "$SANDBOX/bin/pgrep-stub" <<'EOF'
+#!/usr/bin/env bash
+if [[ -e "$STUB_STATE/unsupervised_svdir" ]]; then exit 1; fi
+if [[ "${1:-}" == "-af" ]]; then
+  printf '999 runsvdir -P %s\n' "${RUNIT_SVDIR:-}"
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$SANDBOX/bin/systemctl" "$SANDBOX/bin/curl" "$SANDBOX/bin/sv-stub" "$SANDBOX/bin/pgrep-stub"
+export PGREP_BIN="$SANDBOX/bin/pgrep-stub"
 
 # --- Scenario 1: systemd main flavor + exclude/providers inheritance -------
 export HOME="$SANDBOX/home"
@@ -209,22 +220,58 @@ fi
   assert_contains "$STUB_LOG" "sv up $RUNIT_SVDIR/multica-gen-1"
   assert_not_contains "$STUB_LOG" "bare-sv-target"
 
-# --- Scenario 3b: denied sv aborts BEFORE /drain/retire (fail closed) -----
+# --- Scenario 3b: preflight fails BEFORE starting successor ----------------
 export MAIN_RUNTIME_ROOT="$SANDBOX/runit-rt3b"
 export RUNIT_SVDIR="$SANDBOX/svdir3b"
 LEGACY_SVDIR3B="$SANDBOX/legacy-svdir3b"
 export STUB_STATE="$SANDBOX/state3b"
 export STUB_LOG="$SANDBOX/calls3b.log"
-mkdir -p "$STUB_STATE" "$RUNIT_SVDIR" "$LEGACY_SVDIR3B/multica" "$MAIN_RUNTIME_ROOT/gens/1"
+mkdir -p "$STUB_STATE" "$RUNIT_SVDIR" "$LEGACY_SVDIR3B/multica"
 : > "$STUB_STATE/legacy_active"
-: > "$STUB_STATE/sv_denied"
 : > "$STUB_LOG"
-printf '{"port":30001,"token":"tok-main-1","instance_id":"main-inst-1","daemon_id":"machine-daemon-id-1","generation":"1"}\n' \
-  > "$MAIN_RUNTIME_ROOT/gens/1/daemon-drain.json"
 
+# 1. Unsupervised svdir fails before staging/starting gen 1.
+: > "$STUB_STATE/unsupervised_svdir"
 if "$SCRIPT" --flavor main --backend runit --svdir "$RUNIT_SVDIR" --runit-legacy-svdir "$LEGACY_SVDIR3B" \
     --sv-cmd "$SV_CMD" --runit-legacy-service multica \
-    --runit-user multica:ddv --env-file /etc/multica/daemon.env \
+    rollout 1 --binary "$SANDBOX/multica-bin" --sha sha1 --wait-seconds 5 --drain-seconds 5 \
+    > "$SANDBOX/s3b-unsup.out" 2>&1; then
+  fail "rollout should fail when svdir is unsupervised"
+fi
+assert_contains "$SANDBOX/s3b-unsup.out" "no live runsvdir is watching"
+[[ ! -e "$MAIN_RUNTIME_ROOT/gens/1" ]] || fail "unsupervised preflight staged gen 1"
+rm -f "$STUB_STATE/unsupervised_svdir"
+
+# 2. Unreadable env_file fails before staging/starting gen 1.
+if "$SCRIPT" --flavor main --backend runit --svdir "$RUNIT_SVDIR" --runit-legacy-svdir "$LEGACY_SVDIR3B" \
+    --sv-cmd "$SV_CMD" --runit-legacy-service multica --env-file "$SANDBOX/nonexistent-daemon.env" \
+    rollout 1 --binary "$SANDBOX/multica-bin" --sha sha1 --wait-seconds 5 --drain-seconds 5 \
+    > "$SANDBOX/s3b-noenv.out" 2>&1; then
+  fail "rollout should fail when env file is unreadable"
+fi
+assert_contains "$SANDBOX/s3b-noenv.out" "is not readable"
+[[ ! -e "$MAIN_RUNTIME_ROOT/gens/1" ]] || fail "unreadable-env preflight staged gen 1"
+
+# 3. Denied legacy sv status fails before staging/starting gen 1.
+: > "$STUB_STATE/sv_status_denied"
+if "$SCRIPT" --flavor main --backend runit --svdir "$RUNIT_SVDIR" --runit-legacy-svdir "$LEGACY_SVDIR3B" \
+    --sv-cmd "$SV_CMD" --runit-legacy-service multica \
+    rollout 1 --binary "$SANDBOX/multica-bin" --sha sha1 --wait-seconds 5 --drain-seconds 5 \
+    > "$SANDBOX/s3b-legdenied.out" 2>&1; then
+  fail "rollout should fail when legacy sv status is denied"
+fi
+assert_contains "$SANDBOX/s3b-legdenied.out" "cannot control legacy service"
+[[ ! -e "$MAIN_RUNTIME_ROOT/gens/1" ]] || fail "legacy-denied preflight staged gen 1"
+rm -f "$STUB_STATE/sv_status_denied"
+
+# 4. Denied sv once (after successor started) aborts BEFORE /drain/retire.
+mkdir -p "$MAIN_RUNTIME_ROOT/gens/1"
+printf '{"port":30001,"token":"tok-main-1","instance_id":"main-inst-1","daemon_id":"machine-daemon-id-1","generation":"1"}\n' \
+  > "$MAIN_RUNTIME_ROOT/gens/1/daemon-drain.json"
+: > "$STUB_STATE/sv_denied"
+if "$SCRIPT" --flavor main --backend runit --svdir "$RUNIT_SVDIR" --runit-legacy-svdir "$LEGACY_SVDIR3B" \
+    --sv-cmd "$SV_CMD" --runit-legacy-service multica \
+    --runit-user multica:ddv --env-file "$SANDBOX/home/.multica/config.json" \
     --daemon-args "--device-name flip5-server-03 --max-concurrent-tasks 9" \
     rollout 1 --binary "$SANDBOX/multica-bin" --sha sha1 --wait-seconds 5 --drain-seconds 5 \
     > "$SANDBOX/s3b.out" 2>&1; then
@@ -232,19 +279,19 @@ if "$SCRIPT" --flavor main --backend runit --svdir "$RUNIT_SVDIR" --runit-legacy
 fi
 assert_contains "$SANDBOX/s3b.out" "aborting BEFORE /drain/retire"
 assert_not_contains "$STUB_LOG" "/drain/retire"
-# Verify generated sv/run has chpst, env_file, HOME, and EXTRA_ARGS parity.
+# Verify generated sv/run has chpst, env_file, does NOT override HOME when unset, and keeps EXTRA_ARGS.
 assert_contains "$MAIN_RUNTIME_ROOT/gens/1/sv/run" "chpst -u 'multica:ddv'"
-assert_contains "$MAIN_RUNTIME_ROOT/gens/1/sv/run" ". '/etc/multica/daemon.env'"
-assert_contains "$MAIN_RUNTIME_ROOT/gens/1/sv/run" "export HOME="
+assert_contains "$MAIN_RUNTIME_ROOT/gens/1/sv/run" ". '$SANDBOX/home/.multica/config.json'"
+assert_not_contains "$MAIN_RUNTIME_ROOT/gens/1/sv/run" "export HOME="
 assert_contains "$MAIN_RUNTIME_ROOT/gens/1/sv/run" "--no-auto-reload --no-auto-update \$EXTRA_ARGS"
 assert_contains "$MAIN_RUNTIME_ROOT/gens/1/env" "MULTICA_DAEMON_EXTRA_ARGS=--device-name flip5-server-03 --max-concurrent-tasks 9"
 
-# Dry-run resolves and prints real svdir, legacy_svdir, user, env_file, daemon_args.
+# Dry-run resolves and prints checked status (supervised, legacy controllable, env readable, home=inherit).
 "$SCRIPT" --flavor main --backend runit --svdir "$RUNIT_SVDIR" --runit-legacy-svdir "$LEGACY_SVDIR3B" \
-  --runit-user multica:ddv --env-file /etc/multica/daemon.env \
+  --sv-cmd "$SV_CMD" --runit-user multica:ddv --env-file "$SANDBOX/home/.multica/config.json" \
   --daemon-args "--device-name flip5-server-03 --max-concurrent-tasks 9" \
   rollout 2 --binary "$SANDBOX/multica-bin" --sha sha2 --dry-run > "$SANDBOX/s3b-dry.out" 2>&1
-assert_contains "$SANDBOX/s3b-dry.out" "svdir=$RUNIT_SVDIR legacy_svdir=$LEGACY_SVDIR3B user=multica:ddv env_file=/etc/multica/daemon.env"
+assert_contains "$SANDBOX/s3b-dry.out" "svdir=$RUNIT_SVDIR svdir_supervised=yes legacy_svdir=$LEGACY_SVDIR3B legacy_sv_controllable=yes user=multica:ddv home=inherit env_file=$SANDBOX/home/.multica/config.json env_file_readable=yes"
 
 # Verify MULTICA_DAEMON_EXTRA_ARGS inheritance when --daemon-args is omitted.
 rm -f "$STUB_STATE/sv_denied" "$STUB_STATE/legacy_active"
