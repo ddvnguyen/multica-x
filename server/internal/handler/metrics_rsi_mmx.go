@@ -773,7 +773,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 	// non-hidden projects. Best-effort; an empty map when the query fails.
 	activeWipByRole := map[string]any{}
 	awRows, awErr := h.DB.Query(r.Context(), `
-		SELECT COALESCE(NULLIF(a.role, ''), 'unknown')::text, COUNT(*)::bigint
+		SELECT COALESCE(NULLIF(a.role, ''), NULLIF(a.tier_role, ''), 'unknown')::text, COUNT(*)::bigint
 		FROM agent_task_queue q
 		JOIN agent a ON a.id = q.agent_id
 		LEFT JOIN issue i ON i.id = q.issue_id
