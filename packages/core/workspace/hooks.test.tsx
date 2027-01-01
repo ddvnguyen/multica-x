@@ -9,7 +9,7 @@ import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import type { Workspace } from "../types";
 import { workspaceKeys } from "./queries";
-import { useActorName, useWorkspaceList } from "./hooks";
+import { buildActorNameResolver, useActorName, useWorkspaceList } from "./hooks";
 
 // useActorName reads the current workspace from the core WorkspaceId provider;
 // the directory-name resolution under test does not depend on the real id.
@@ -144,6 +144,7 @@ describe("useActorName", () => {
     const agents = [{ id: "agent-1", name: "Walt", avatar_url: null }];
     const squads = [{ id: "squad-1", name: "Core", avatar_url: null }];
     setApiInstance({
+      getBaseUrl: () => "https://api.example.com",
       listMembers: () => Promise.resolve(members),
       listAgents: () => Promise.resolve(agents),
       listSquads: () => Promise.resolve(squads),
@@ -161,5 +162,144 @@ describe("useActorName", () => {
     expect(result.current.getActorName("squad", "squad-1")).toBe("Core");
     expect(result.current.hasActor("member", "user-1")).toBe(true);
     expect(result.current.hasActor("member", "departed-user")).toBe(false);
+  });
+
+  it("builds one cached WeakMap index per directory array reference across consumers", async () => {
+    let memberKeyReads = 0;
+    let agentKeyReads = 0;
+    let squadKeyReads = 0;
+    let pluginKeyReads = 0;
+
+    const makeMembers = (id: string, name: string) => [
+      {
+        get user_id() {
+          memberKeyReads += 1;
+          return id;
+        },
+        name,
+        avatar_url: `https://cdn.example.com/${id}.png`,
+      },
+    ];
+    const makeAgents = (id: string, name: string) => [
+      {
+        get id() {
+          agentKeyReads += 1;
+          return id;
+        },
+        name,
+        avatar_url: `https://cdn.example.com/${id}.png`,
+      },
+    ];
+    const makeSquads = (id: string, name: string) => [
+      {
+        get id() {
+          squadKeyReads += 1;
+          return id;
+        },
+        name,
+        avatar_url: null,
+      },
+    ];
+    const makePlugins = (id: string, name: string) => [
+      {
+        get id() {
+          pluginKeyReads += 1;
+          return id;
+        },
+        name,
+      },
+    ];
+
+    const members = makeMembers("user-1", "Ada");
+    const agents = makeAgents("agent-1", "Walt");
+    const squads = makeSquads("squad-1", "Core");
+    const plugins = makePlugins("plugin-1", "GitHub");
+
+    const cacheClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: Infinity, structuralSharing: false },
+      },
+    });
+    setApiInstance({
+      getBaseUrl: () => "https://api.example.com",
+      listMembers: () => Promise.resolve(members),
+      listAgents: () => Promise.resolve(agents),
+      listSquads: () => Promise.resolve(squads),
+    } as unknown as ApiClient);
+    cacheClient.setQueryData(workspaceKeys.members("ws-1"), members);
+    cacheClient.setQueryData(workspaceKeys.agents("ws-1"), agents);
+    cacheClient.setQueryData(workspaceKeys.squads("ws-1"), squads);
+    cacheClient.setQueryData(["plugins", "installations", "ws-1"], { plugins });
+
+    // Mount two independent consumers sharing the exact same array references.
+    const first = renderHook(() => useActorName(), { wrapper: createWrapper(cacheClient) });
+    const second = renderHook(() => useActorName(), { wrapper: createWrapper(cacheClient) });
+
+    // Also reuse the same arrays directly via buildActorNameResolver.
+    const resolver = buildActorNameResolver({ members, agents, squads, plugins });
+
+    expect(first.result.current.getMemberName("user-1")).toBe("Ada");
+    expect(first.result.current.getAgentName("agent-1")).toBe("Walt");
+    expect(first.result.current.getSquadName("squad-1")).toBe("Core");
+    expect(first.result.current.getActorName("member", "user-1")).toBe("Ada");
+    expect(first.result.current.getActorName("agent", "agent-1")).toBe("Walt");
+    expect(first.result.current.getActorName("squad", "squad-1")).toBe("Core");
+    expect(first.result.current.getActorName("system", "sys")).toBe("Multica");
+    expect(first.result.current.getActorAvatarUrl("member", "user-1")).toBe("https://cdn.example.com/user-1.png");
+    expect(first.result.current.getActorAvatarUrl("agent", "agent-1")).toBe("https://cdn.example.com/agent-1.png");
+    expect(first.result.current.getActorAvatarUrl("squad", "squad-1")).toBeNull();
+    expect(first.result.current.getActorAvatarUrl("system", "sys")).toBeNull();
+    expect(first.result.current.hasActor("member", "user-1")).toBe(true);
+    expect(first.result.current.hasActor("agent", "agent-1")).toBe(true);
+    expect(first.result.current.hasActor("agent", "missing")).toBe(false);
+    expect(first.result.current.hasActor("squad", "squad-1")).toBe(true);
+    expect(first.result.current.hasActor("squad", "missing")).toBe(false);
+    expect(first.result.current.hasActor("system", "sys")).toBe(true);
+    expect(first.result.current.hasActor("other", "x")).toBe(false);
+    expect(second.result.current.getActorName("member", "user-1")).toBe("Ada");
+    expect(resolver("plugin", "plugin-1")).toBe("GitHub");
+
+    // Each directory array was scanned exactly once to populate its WeakMap entry.
+    expect(memberKeyReads).toBe(1);
+    expect(agentKeyReads).toBe(1);
+    expect(squadKeyReads).toBe(1);
+    expect(pluginKeyReads).toBe(1);
+
+    // A new array reference builds a fresh index exactly once.
+    const nextMembers = makeMembers("user-2", "Grace");
+    act(() => {
+      cacheClient.setQueryData(workspaceKeys.members("ws-1"), nextMembers);
+    });
+    await waitFor(() => {
+      expect(first.result.current.getMemberName("user-2")).toBe("Grace");
+      expect(second.result.current.getMemberName("user-1")).toBe("Unknown");
+    });
+    expect(memberKeyReads).toBe(2);
+    expect(agentKeyReads).toBe(1);
+    expect(squadKeyReads).toBe(1);
+    cacheClient.clear();
+  });
+
+  it("preserves undefined hasActor semantics while directories are unloaded", () => {
+    const pending = () => new Promise<never>(() => {});
+    setApiInstance({
+      listMembers: pending,
+      listAgents: pending,
+      listSquads: pending,
+    } as unknown as ApiClient);
+
+    const { result } = renderHook(() => useActorName(), {
+      wrapper: createWrapper(qc),
+    });
+
+    expect(result.current.hasActor("member", "user-1")).toBeUndefined();
+    expect(result.current.hasActor("agent", "agent-1")).toBeUndefined();
+    expect(result.current.hasActor("squad", "squad-1")).toBeUndefined();
+    expect(result.current.hasActor("plugin", "plugin-1")).toBeUndefined();
+    expect(result.current.hasActor("system", "sys")).toBe(true);
+    expect(result.current.hasActor("unknown", "x")).toBe(false);
+    expect(result.current.getMemberName("user-1")).toBe("Unknown");
+    expect(result.current.getAgentName("agent-1")).toBe("Unknown Agent");
+    expect(result.current.getSquadName("squad-1")).toBe("Unknown Squad");
   });
 });

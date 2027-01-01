@@ -28,7 +28,67 @@ import { pluginInstallationsOptions } from "../plugins";
 const EMPTY_MEMBERS: MemberWithUser[] = [];
 const EMPTY_AGENTS: Agent[] = [];
 const EMPTY_SQUADS: Squad[] = [];
+const EMPTY_PLUGINS: { id: string; name: string }[] = [];
 const EMPTY_WORKSPACES: Workspace[] = [];
+
+type ActorIndexEntry = { name: string; avatar_url?: string | null };
+type PluginIndexEntry = { name: string };
+type MemberIndexSource = readonly { user_id: string; name: string; avatar_url?: string | null }[];
+type NamedActorIndexSource = readonly { id: string; name: string; avatar_url?: string | null }[];
+type PluginIndexSource = readonly { id: string; name: string }[];
+
+const memberIndexCache = new WeakMap<MemberIndexSource, Map<string, ActorIndexEntry>>();
+const agentIndexCache = new WeakMap<NamedActorIndexSource, Map<string, ActorIndexEntry>>();
+const squadIndexCache = new WeakMap<NamedActorIndexSource, Map<string, ActorIndexEntry>>();
+const pluginIndexCache = new WeakMap<PluginIndexSource, Map<string, PluginIndexEntry>>();
+
+function getMemberIndex(members: MemberIndexSource): Map<string, ActorIndexEntry> {
+  let index = memberIndexCache.get(members);
+  if (!index) {
+    index = new Map();
+    for (const m of members) {
+      index.set(m.user_id, { name: m.name, avatar_url: m.avatar_url });
+    }
+    memberIndexCache.set(members, index);
+  }
+  return index;
+}
+
+function getAgentIndex(agents: NamedActorIndexSource): Map<string, ActorIndexEntry> {
+  let index = agentIndexCache.get(agents);
+  if (!index) {
+    index = new Map();
+    for (const a of agents) {
+      index.set(a.id, { name: a.name, avatar_url: a.avatar_url });
+    }
+    agentIndexCache.set(agents, index);
+  }
+  return index;
+}
+
+function getSquadIndex(squads: NamedActorIndexSource): Map<string, ActorIndexEntry> {
+  let index = squadIndexCache.get(squads);
+  if (!index) {
+    index = new Map();
+    for (const s of squads) {
+      index.set(s.id, { name: s.name, avatar_url: s.avatar_url });
+    }
+    squadIndexCache.set(squads, index);
+  }
+  return index;
+}
+
+function getPluginIndex(plugins: PluginIndexSource): Map<string, PluginIndexEntry> {
+  let index = pluginIndexCache.get(plugins);
+  if (!index) {
+    index = new Map();
+    for (const p of plugins) {
+      index.set(p.id, { name: p.name });
+    }
+    pluginIndexCache.set(plugins, index);
+  }
+  return index;
+}
 
 /**
  * Shared authoritative-state contract for the workspace list.
@@ -73,19 +133,19 @@ export function buildActorNameResolver(directories: {
    */
   plugins?: readonly { id: string; name: string }[];
 }) {
-  const memberNames = new Map(directories.members.map((m) => [m.user_id, m.name]));
-  const agentNames = new Map(directories.agents.map((a) => [a.id, a.name]));
-  const squadNames = new Map(directories.squads.map((s) => [s.id, s.name]));
-  const pluginNames = new Map((directories.plugins ?? []).map((p) => [p.id, p.name]));
+  const memberIndex = getMemberIndex(directories.members);
+  const agentIndex = getAgentIndex(directories.agents);
+  const squadIndex = getSquadIndex(directories.squads);
+  const pluginIndex = getPluginIndex(directories.plugins ?? EMPTY_PLUGINS);
   return (type: string, id: string) => {
-    if (type === "member") return memberNames.get(id) ?? "Unknown";
-    if (type === "agent") return agentNames.get(id) ?? "Unknown Agent";
-    if (type === "squad") return squadNames.get(id) ?? "Unknown Squad";
+    if (type === "member") return memberIndex.get(id)?.name ?? "Unknown";
+    if (type === "agent") return agentIndex.get(id)?.name ?? "Unknown Agent";
+    if (type === "squad") return squadIndex.get(id)?.name ?? "Unknown Squad";
     // An event-triggered hook writes as the installation itself: there is no
     // person behind it, and borrowing the last member who touched the issue
     // would be a lie the audit trail cannot undo. An id that no longer
     // resolves means the plugin was uninstalled — the row stays readable.
-    if (type === "plugin") return pluginNames.get(id) ?? "Plugin";
+    if (type === "plugin") return pluginIndex.get(id)?.name ?? "Plugin";
     if (type === "system") return "Multica";
     return "System";
   };
@@ -106,25 +166,31 @@ export function useActorName() {
     ...pluginInstallationsOptions(wsId),
     enabled: pluginsEnabled && wsId.length > 0,
   });
+  const plugins = pluginData?.plugins ?? EMPTY_PLUGINS;
 
-  const getMemberName = useCallback((userId: string) => {
-    const m = members.find((m) => m.user_id === userId);
-    return m?.name ?? "Unknown";
-  }, [members]);
+  const memberIndex = useMemo(() => getMemberIndex(members), [members]);
+  const agentIndex = useMemo(() => getAgentIndex(agents), [agents]);
+  const squadIndex = useMemo(() => getSquadIndex(squads), [squads]);
+  const pluginIndex = useMemo(() => getPluginIndex(plugins), [plugins]);
 
-  const getAgentName = useCallback((agentId: string) => {
-    const a = agents.find((a) => a.id === agentId);
-    return a?.name ?? "Unknown Agent";
-  }, [agents]);
+  const getMemberName = useCallback(
+    (userId: string) => memberIndex.get(userId)?.name ?? "Unknown",
+    [memberIndex],
+  );
 
-  const getSquadName = useCallback((squadId: string) => {
-    const s = squads.find((s) => s.id === squadId);
-    return s?.name ?? "Unknown Squad";
-  }, [squads]);
+  const getAgentName = useCallback(
+    (agentId: string) => agentIndex.get(agentId)?.name ?? "Unknown Agent",
+    [agentIndex],
+  );
+
+  const getSquadName = useCallback(
+    (squadId: string) => squadIndex.get(squadId)?.name ?? "Unknown Squad",
+    [squadIndex],
+  );
 
   const getActorName = useMemo(
-    () => buildActorNameResolver({ members, agents, squads, plugins: pluginData?.plugins }),
-    [agents, members, squads, pluginData],
+    () => buildActorNameResolver({ members, agents, squads, plugins }),
+    [agents, members, plugins, squads],
   );
 
   const getActorInitials = useCallback(
@@ -140,12 +206,15 @@ export function useActorName() {
     [getActorName],
   );
 
-  const getActorAvatarUrl = useCallback((type: string, id: string): string | null => {
-    if (type === "member") return resolvePublicFileUrl(members.find((m) => m.user_id === id)?.avatar_url);
-    if (type === "agent") return resolvePublicFileUrl(agents.find((a) => a.id === id)?.avatar_url);
-    if (type === "squad") return resolvePublicFileUrl(squads.find((s) => s.id === id)?.avatar_url);
-    return null;
-  }, [agents, members, squads]);
+  const getActorAvatarUrl = useCallback(
+    (type: string, id: string): string | null => {
+      if (type === "member") return resolvePublicFileUrl(memberIndex.get(id)?.avatar_url);
+      if (type === "agent") return resolvePublicFileUrl(agentIndex.get(id)?.avatar_url);
+      if (type === "squad") return resolvePublicFileUrl(squadIndex.get(id)?.avatar_url);
+      return null;
+    },
+    [agentIndex, memberIndex, squadIndex],
+  );
 
   const isActorLoading = useCallback((type: string) => {
     if (type === "member") return memberLoading;
@@ -159,26 +228,20 @@ export function useActorName() {
       // undefined means the relevant directory has not produced an
       // authoritative snapshot yet; it must not be treated as a missing actor.
       if (type === "member") {
-        return memberData === undefined
-          ? undefined
-          : members.some((m) => m.user_id === id);
+        return memberData === undefined ? undefined : memberIndex.has(id);
       }
       if (type === "agent") {
-        return agentData === undefined
-          ? undefined
-          : agents.some((a) => a.id === id);
+        return agentData === undefined ? undefined : agentIndex.has(id);
       }
       if (type === "squad") {
-        return squadData === undefined
-          ? undefined
-          : squads.some((s) => s.id === id);
+        return squadData === undefined ? undefined : squadIndex.has(id);
       }
       if (type === "plugin") {
-        return pluginData?.plugins.some((p) => p.id === id);
+        return pluginData === undefined ? undefined : pluginIndex.has(id);
       }
       return type === "system";
     },
-    [agentData, agents, memberData, members, pluginData, squadData, squads],
+    [agentData, agentIndex, memberData, memberIndex, pluginData, pluginIndex, squadData, squadIndex],
   );
 
   return useMemo(
