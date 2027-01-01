@@ -61,7 +61,7 @@ func moctInjectPrompt(ctx context.Context, baseURL string, task Task, logger *sl
 	// The switch only ever subtracts. A nil flag is a claim from a server that
 	// predates it (or a workspace read that failed on the server side), and the
 	// run then gets memory exactly as it did before the switch existed.
-	if task.MoctMemoryInject != nil && !*task.MoctMemoryInject {
+	if !moctMemoryInjectEnabled(task) {
 		return "", initctx.PartReport{
 			Part:     initctx.PartMemory,
 			Measured: true,
@@ -437,6 +437,9 @@ func parseMoctAgentTokens(raw string) map[string]string {
 // run's own agent credential (agentTokens keyed by ExpertID) travels as
 // MOCT_TEAM_TOKEN when provisioned; absent, reads still work and writes 401.
 func moctMCPConfig(baseURL string, task Task, agentTokens map[string]string) (json.RawMessage, bool) {
+	if !moctMemoryInjectEnabled(task) {
+		return nil, false
+	}
 	if strings.TrimSpace(baseURL) == "" {
 		return nil, false
 	}
