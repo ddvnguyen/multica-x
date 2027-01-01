@@ -184,7 +184,8 @@ func TestMmxRunScoreWorker_UnsourcedMetricsStayNull(t *testing.T) {
 	taskID := insertMmxScoreTask(t, agentID, issueID, "completed", "", "", true)
 	runMmxWorkerUntilScored(t, []string{taskID})
 
-	var turns, inputTok, expected, lift, ciFirst, acEvidence, skills, identity *int
+	var turns, inputTok, expected, lift, ciFirst, acEvidence, skills *int
+	var identity *int
 	var warm *bool
 	var cost *float64
 	var tier *string
@@ -197,8 +198,13 @@ func TestMmxRunScoreWorker_UnsourcedMetricsStayNull(t *testing.T) {
 		t.Fatalf("read row: %v", err)
 	}
 	if turns != nil || inputTok != nil || expected != nil || lift != nil || ciFirst != nil ||
-		acEvidence != nil || skills != nil || identity != nil || warm != nil || cost != nil || tier != nil {
+		acEvidence != nil || skills != nil || warm != nil || cost != nil || tier != nil {
 		t.Fatal("unsourced metrics must be NULL, never 0")
+	}
+	// Identity is now derived server-side, so it must be populated even for an
+	// otherwise-unsourced run.
+	if identity == nil {
+		t.Fatal("identity_score must be derived, not NULL")
 	}
 }
 

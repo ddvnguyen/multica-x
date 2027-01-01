@@ -92,7 +92,7 @@ func (w *MmxRunScoreWorker) Tick(ctx context.Context) (int, error) {
 		if err != nil {
 			return written, fmt.Errorf("savepoint: %w", err)
 		}
-		if err := scoreMmxCandidate(ctx, db.New(sp), c, now); err != nil {
+		if err := scoreMmxCandidate(ctx, sp, c, now); err != nil {
 			_ = sp.Rollback(ctx)
 			slog.Warn("mmx run score: task skipped", "task_id", mmxUUIDText(c.TaskID), "error", err)
 			// Record the failure on the outer transaction: the savepoint's
@@ -162,7 +162,8 @@ func classifyMmxRun(status, errText, reason string, messageCount int64) (outcome
 	}
 }
 
-func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreCandidatesRow, now time.Time) error {
+func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandidatesRow, now time.Time) error {
+	q := db.New(tx)
 	tier := ""
 	var expectedEffTokens *int64
 	intake, err := q.GetMmxTaskIntakeByIssue(ctx, c.IssueID)
@@ -360,6 +361,62 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 	}
 	out := ScoreRun(in)
 
+	// Identity checks derivable server-side (design §2.6). Unsourced checks
+	// stay absent; only the known weights contribute to identity_score.
+	commentBudgetOk := true
+	var commentCount, maxLines int64
+	start := c.CreatedAt.Time
+	if c.StartedAt.Valid {
+		start = c.StartedAt.Time
+	}
+	end := now
+	if c.CompletedAt.Valid {
+		end = c.CompletedAt.Time
+	}
+	_ = tx.QueryRow(ctx, `SELECT COUNT(*), COALESCE(MAX(array_length(string_to_array(content, E'\n'), 1)), 0)
+		FROM comment WHERE issue_id = $1 AND author_type = 'agent'
+		  AND ($2::uuid IS NULL OR author_id = $2)
+		  AND created_at >= $3 AND created_at <= $4`,
+		c.IssueID, c.AgentID, pgtype.Timestamptz{Time: start, Valid: true}, pgtype.Timestamptz{Time: end, Valid: true}).
+		Scan(&commentCount, &maxLines)
+	if commentCount > 1 || maxLines > 15 {
+		commentBudgetOk = false
+	}
+	handoffDisciplineOk := true
+	var badHandoffs int64
+	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM activity_log al
+		JOIN agent target ON target.id = CASE WHEN al.details->>'to_id' ~ '^[0-9a-fA-F-]{36}$'
+			THEN (al.details->>'to_id')::uuid END
+		WHERE al.issue_id = $1 AND al.action = 'assignee_changed' AND al.actor_type = 'agent'
+		  AND COALESCE(NULLIF(target.role, ''), target.tier_role) = 'lead'`, c.IssueID).
+		Scan(&badHandoffs)
+	if badHandoffs > 0 {
+		handoffDisciplineOk = false
+	}
+	turnEndLegal := true
+	if c.Status != "completed" && c.Status != "failed" && c.Status != "cancelled" {
+		turnEndLegal = false
+	}
+	known := 0
+	trueCount := 0
+	for _, v := range []bool{commentBudgetOk, handoffDisciplineOk, turnEndLegal} {
+		known++
+		if v {
+			trueCount++
+		}
+	}
+	identityScore := 0
+	if known > 0 {
+		identityScore = trueCount * 100 / known
+	}
+	identityBehavior, _ := json.Marshal(map[string]bool{
+		"comment_budget_ok":     commentBudgetOk,
+		"handoff_discipline_ok": handoffDisciplineOk,
+		"turn_end_legal":        turnEndLegal,
+	})
+	var identityScorePtr pgtype.Int4
+	identityScorePtr = pgtype.Int4{Int32: int32(identityScore), Valid: true}
+
 	outcomeClass := pgtype.Text{}
 	switch {
 	case infra:
@@ -406,6 +463,8 @@ func scoreMmxCandidate(ctx context.Context, q *db.Queries, c db.ListMmxRunScoreC
 		SkillsLoaded:          skillsLoaded,
 		SkillsLoadedNames:     skillsLoadedNames,
 		SkillUtilizationRatio: skillUtilRatio,
+		IdentityBehaviorJson:  identityBehavior,
+		IdentityScore:         identityScorePtr,
 		OutcomeClass:          outcomeClass,
 		InfraFailure:          infra,
 		RawScore:              intPtrToInt4(out.Raw),

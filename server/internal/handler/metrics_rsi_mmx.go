@@ -715,6 +715,60 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		bottomRuns = bottomRuns[:3]
 	}
 
+	// prune_set: top unused skills/MCPs per role (injected/attached but never
+	// loaded/used). Runs with no receipt or unobservable loads are already
+	// excluded from skillsByRole/mcpByRole.
+	pruneSet := []map[string]any{}
+	for role, m := range skillsByRole {
+		for name, v := range m {
+			if v.InjectedRuns > 0 && v.LoadedRuns == 0 {
+				pruneSet = append(pruneSet, map[string]any{
+					"kind":          "skill",
+					"name":          name,
+					"agent_role":    role,
+					"injected_runs": v.InjectedRuns,
+					"loaded_runs":   v.LoadedRuns,
+				})
+			}
+		}
+	}
+	for role, m := range mcpByRole {
+		for name, v := range m {
+			if v.AttachedRuns > 0 && v.UsedRuns == 0 {
+				pruneSet = append(pruneSet, map[string]any{
+					"kind":          "mcp",
+					"name":          name,
+					"agent_role":    role,
+					"attached_runs": v.AttachedRuns,
+					"used_runs":     v.UsedRuns,
+				})
+			}
+		}
+	}
+	sort.Slice(pruneSet, func(i, j int) bool {
+		// higher injection/attachment first, then name
+		li := 0
+		if v, ok := pruneSet[i]["injected_runs"].(int64); ok {
+			li = int(v)
+		}
+		if v, ok := pruneSet[i]["attached_runs"].(int64); ok {
+			li = int(v)
+		}
+		lj := 0
+		if v, ok := pruneSet[j]["injected_runs"].(int64); ok {
+			lj = int(v)
+		}
+		if v, ok := pruneSet[j]["attached_runs"].(int64); ok {
+			lj = int(v)
+		}
+		if li != lj {
+			return li > lj
+		}
+		ni, _ := pruneSet[i]["name"].(string)
+		nj, _ := pruneSet[j]["name"].(string)
+		return ni < nj
+	})
+
 	// active WIP by role: currently queued/dispatched/running tasks, scoped to
 	// non-hidden projects. Best-effort; an empty map when the query fails.
 	activeWipByRole := map[string]any{}
@@ -888,10 +942,11 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			}
 			return cellList[i]["quality_bucket"].(string) < cellList[j]["quality_bucket"].(string)
 		})
-		// digest bypass rate
-		digestRate := 0.0
+		// digest bypass rate (null when no samples)
+		var digestRate *float64
 		if digest.N > 0 {
-			digestRate = digest.Sum / float64(digest.N)
+			v := digest.Sum / float64(digest.N)
+			digestRate = &v
 		}
 		versionList := make([]int, 0, len(scoringVersions))
 		for v := range scoringVersions {
@@ -982,17 +1037,20 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		}
 		byRoleOut = append(byRoleOut, m)
 	}
-	infraRate := 0.0
-	agentRate := 0.0
+	var infraRate *float64
+	var agentRate *float64
 	if totalRuns > 0 {
-		infraRate = float64(infraFailures) / float64(totalRuns)
+		v := float64(infraFailures) / float64(totalRuns)
+		infraRate = &v
 	}
 	if agentRunsTotal > 0 {
-		agentRate = float64(agentFailures) / float64(agentRunsTotal)
+		v := float64(agentFailures) / float64(agentRunsTotal)
+		agentRate = &v
 	}
-	digestRate := 0.0
+	var digestRate *float64
 	if digest.N > 0 {
-		digestRate = digest.Sum / float64(digest.N)
+		v := digest.Sum / float64(digest.N)
+		digestRate = &v
 	}
 	out := map[string]any{
 		"total_runs":           total.TotalRuns,
@@ -1012,6 +1070,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		"digest_bypass_rate":   digestRate,
 		"active_wip_by_role":   activeWipByRole,
 		"bottom_runs":          bottomRuns,
+		"prune_set":            pruneSet,
 		"since":                since.Format(time.RFC3339),
 		"until":                untilOut,
 	}
