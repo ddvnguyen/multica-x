@@ -264,11 +264,7 @@
     "history_group": "Historial de chats",
     "agent_filter_placeholder": "Buscar agentes...",
     "agent_needs_runtime": "Necesita runtime",
-    "agent_needs_runtime_hint": "Vincula un runtime antes de empezar un chat con este agente",
-    "tier": {
-      "tier_for_next_turn": "Tier para el próximo turno",
-      "tier_auto": "Auto (el resolvedor elige)"
-    }
+    "agent_needs_runtime_hint": "Vincula un runtime antes de empezar un chat con este agente"
   },
   "empty_state": {
     "first_time_title": "Chatea con tus agentes",
@@ -372,7 +368,6 @@
     "unarchive": "Desarchivar chat",
     "delete": "Eliminar chat",
     "agent_settings": "Ajustes del agente",
-    "view_profile": "View agent profile",
     "title_menu_hint": "Clic para opciones, doble clic para renombrar"
   },
   "wakeup": {

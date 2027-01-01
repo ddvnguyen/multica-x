@@ -15,10 +15,7 @@
     "apps": "アプリ",
     "settings": "設定",
     "views": "ビュー",
-    "reports": "レポート",
-    "docs": "ドキュメント",
-    "decisions": "意思決定",
-    "threads": "Threads"
+    "docs": "ドキュメント"
   },
   "tab": {
     "issue": "タスク",
@@ -162,18 +159,7 @@
     "new_issue": "新規タスク",
     "pinned_label": "ピン留め済み",
     "show_more_pins": "さらに {{count}} 件を表示…",
-    "show_fewer_pins": "表示を減らす",
-    "invitation_workspace_fallback": "ワークスペース",
-    "invitation_join": "参加",
-    "invitation_decline": "辞退",
-    "new_issue_shortcut": "C",
-    "work_group": "仕事",
-    "ai_team_group": "AI チーム",
-    "unread_overflow": "99+",
-    "discord_card": {
-      "title": "Discord に参加",
-      "dismiss": "閉じる"
-    }
+    "show_fewer_pins": "表示を減らす"
   },
   "spaces": {
     "work": "作業",
@@ -187,9 +173,6 @@
     "chat": "チャット",
     "autopilots": "自動化",
     "switch_workspace": "ワークスペースを切り替え",
-    "owner_online": "オーナーはオンライン",
-    "owner_offline": "オーナーはオフライン",
-    "owner_presence_unknown": "オーナーのステータスは不明",
     "pin_workspace": "ワークスペースをピン留め",
     "unpin_workspace": "ピン留めを解除",
     "open_in_new_window": "新しいウィンドウで開く",
@@ -205,11 +188,7 @@
     "reset_order": "デフォルトの順序に戻す",
     "copy_workspace_link": "ワークスペースのリンクをコピー",
     "workspace_meta_other": "{{slug}} · メンバー {{count}} 人",
-    "docs": "文書",
-    "inbox": "受信箱",
-    "decisions": "意思決定",
-    "invitation_from": "{{name}} さんから招待されています",
-    "report_issue": "Report an issue"
+    "docs": "文書"
   },
   "bottom_bar": {
     "label": "ステータスバー",
@@ -282,12 +261,7 @@
       "guest_badge": "ゲスト",
       "guest_badge_hint": "共有されたプロジェクトを閲覧・コメントできます。",
       "involved": "関わっているタスク",
-      "shared_projects": "共有されたプロジェクト",
-      "inbox_view_snoozed": "スヌーズ中を表示",
-      "inbox_view_archived": "アーカイブ済みを表示",
-      "my_agents": "マイエージェントの作業",
-      "all_issues": "すべてのタスク",
-      "unread": "未読"
+      "shared_projects": "共有されたプロジェクト"
     },
     "team": {
       "new_agent": "新規エージェント",

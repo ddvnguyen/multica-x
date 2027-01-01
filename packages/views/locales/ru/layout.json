@@ -1,6 +1,5 @@
 {
   "nav": {
-    "decisions": "Решения",
     "inbox": "Входящие",
     "chat": "Чат",
     "my_issues": "Мои задачи",
@@ -16,9 +15,7 @@
     "apps": "Приложения",
     "settings": "Настройки",
     "views": "Представления",
-    "reports": "Отчёты",
-    "docs": "Документы",
-    "threads": "Threads"
+    "docs": "Документы"
   },
   "tab": {
     "issue": "Задача",
@@ -69,10 +66,7 @@
     "new_issue": "Новая задача",
     "pinned_label": "Закреплённые",
     "show_more_pins": "Показать ещё {{count}}…",
-    "show_fewer_pins": "Показать меньше",
-    "invitation_workspace_fallback": "Рабочее пространство",
-    "invitation_join": "Присоединиться",
-    "invitation_decline": "Отклонить"
+    "show_fewer_pins": "Показать меньше"
   },
   "spaces": {
     "work": "Работа",
@@ -84,12 +78,8 @@
     "work": "Работа",
     "team": "Агенты",
     "chat": "Чат",
-    "decisions": "Решить",
     "autopilots": "Авто",
     "switch_workspace": "Сменить рабочее пространство",
-    "owner_online": "Владелец в сети",
-    "owner_offline": "Владелец не в сети",
-    "owner_presence_unknown": "Статус владельца неизвестен",
     "open_in_new_window": "Открыть в новом окне",
     "open_in_new_window_click": "Нажмите",
     "open_in_other_window": "Уже открыто в другом окне",
@@ -108,10 +98,7 @@
     "workspace_meta_few": "{{slug}} · {{count}} участника",
     "workspace_meta_many": "{{slug}} · {{count}} участников",
     "workspace_meta_other": "{{slug}} · {{count}} участника",
-    "docs": "Доки",
-    "inbox": "Входящие",
-    "invitation_from": "{{name}} приглашает вас",
-    "report_issue": "Report an issue"
+    "docs": "Доки"
   },
   "bottom_bar": {
     "label": "Строка состояния",
@@ -190,12 +177,7 @@
       "guest_badge": "Гость",
       "guest_badge_hint": "Вы можете просматривать и комментировать проекты, которыми с вами поделились.",
       "involved": "С моим участием",
-      "shared_projects": "Доступные вам",
-      "inbox_view_snoozed": "Показать отложенные",
-      "inbox_view_archived": "Открыть архив",
-      "my_agents": "Работа моих агентов",
-      "all_issues": "Все задачи",
-      "unread": "Непрочитанные"
+      "shared_projects": "Доступные вам"
     },
     "team": {
       "new_agent": "Новый агент",

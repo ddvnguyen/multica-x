@@ -264,10 +264,27 @@ func (h *Handler) feedbackTriageStatus(ctx context.Context, workspaceID, project
 
 // MMX constants for report-issue tracer / multipart upload.
 const (
+	// feedbackMultipartLimit caps the whole multipart report (JSON fields +
+	// PNG). The PNG itself is capped separately at feedbackScreenshotMaxBytes;
+	// the margin covers the JSON part, client logs, and multipart framing.
 	feedbackMultipartLimit = 6 * 1024 * 1024
+	// feedbackScreenshotMaxBytes caps the uploaded PNG at 5 MiB. The client
+	// downscales (max edge ~1600px) before upload; anything larger is a
+	// misuse, not a screenshot.
 	feedbackScreenshotMaxBytes = 5 * 1024 * 1024
+	// feedbackClientLogsMaxChars caps the client-log buffer stored in metadata
+	// at 32 KiB of JSON. The ring buffer is already capped client-side (~50
+	// errors/warns, ~30 API calls); this is the backstop against a hostile or
+	// buggy client stuffing the JSONB column.
 	feedbackClientLogsMaxChars = 32 * 1024
+	// feedbackScreenshotRetentionDays is the default purge_after window on the
+	// upstream feedback row. The screenshot itself is a durable issue
+	// attachment now; the retention sweeper is gone.
 	feedbackScreenshotRetentionDays = 60
+	// feedbackTriageClientLogsMaxChars bounds the client-log excerpt copied
+	// into the triage card: the full (already 32 KiB-capped) buffer stays in
+	// feedback.metadata.client_logs; the card only needs enough lines to see
+	// the failure without turning the description into a log dump.
 	feedbackTriageClientLogsMaxChars = 4000
 )
 
@@ -277,12 +294,16 @@ type FeedbackClientLogs struct {
 	API    []FeedbackClientAPICall  `json:"api,omitempty"`
 }
 
+// FeedbackClientLogError is one console or uncaught error line.
 type FeedbackClientLogError struct {
 	At      int64  `json:"at"`
 	Source  string `json:"source"`
 	Message string `json:"message"`
 }
 
+// FeedbackClientAPICall is one recent API call (method + redacted path +
+// outcome). No bodies: paths and statuses diagnose "the app failed here"
+// without shipping request payloads to the feedback row.
 type FeedbackClientAPICall struct {
 	Method   string `json:"method"`
 	Path     string `json:"path"`
@@ -290,10 +311,17 @@ type FeedbackClientAPICall struct {
 	Duration int64  `json:"duration_ms,omitempty"`
 }
 
+// Report types / severities for the report-issue tracer (M-788 S1). Host
+// context travels inside metadata.host (see FeedbackHostContext); type and
+// severity are first-class columns for the Grafana board (M-787 S3).
 var validFeedbackTypes = []string{"mmx", "workflow", "mcp", "other"}
 
 var validFeedbackSeverities = []string{"low", "medium", "high", "critical"}
 
+// FeedbackHostContext is the client-reported host the report came from. The
+// client sniffs it (detectHost); shells register explicitly and sniffing is
+// the fallback (M-787 plan). Stored under metadata.host, not as columns, so
+// a new host value never needs a migration.
 type FeedbackHostContext struct {
 	Host      string `json:"host"`
 	Version   string `json:"version,omitempty"`
@@ -303,12 +331,17 @@ type FeedbackHostContext struct {
 	Theme     string `json:"theme,omitempty"`
 }
 
+// Triage outcomes reported on the POST response. `unconfigured` covers every
+// report that is not supposed to get a card (legacy Help-menu feedback with no
+// type, no triage project resolved) and `failed` a card that should exist but
+// could not be filed, so neither is a silent no-op.
 const (
 	feedbackTriageFiled        = "filed"
 	feedbackTriageUnconfigured = "unconfigured"
 	feedbackTriageFailed       = "failed"
 )
 
+// feedbackTriageOutcome is what happened to a report's triage card.
 type feedbackTriageOutcome struct {
 	IssueID         string
 	IssueIdentifier string
@@ -389,7 +422,7 @@ func (h *Handler) normalizeFeedbackForkFields(w http.ResponseWriter, req CreateF
 }
 
 // augmentFeedbackMetadata adds fork-only host and (trimmed) client-log data.
-func (h *Handler) augmentFeedbackMetadata(metadata map[string]any, req CreateFeedbackRequest, host *FeedbackHostContext) {
+func (h *Handler) augmentFeedbackMetadata(r *http.Request, metadata map[string]any, req CreateFeedbackRequest, host *FeedbackHostContext) {
 	if host != nil {
 		metadata["host"] = host
 	}
@@ -415,7 +448,7 @@ func (h *Handler) augmentFeedbackMetadata(metadata map[string]any, req CreateFee
 			var logsRaw json.RawMessage = logsJSON
 			metadata["client_logs"] = logsRaw
 		} else {
-			slog.Warn("marshal feedback client logs failed", "error", err)
+			slog.Warn("marshal feedback client logs failed", append(logger.RequestAttrs(r), "error", err)...)
 		}
 	}
 }
@@ -456,6 +489,7 @@ func (h *Handler) insertFeedbackWithScreenshot(w http.ResponseWriter, r *http.Re
 	return fb, nil
 }
 
+// derefFeedbackString trims an optional string pointer; nil/blank → "".
 func derefFeedbackString(s *string) string {
 	if s == nil {
 		return ""
@@ -463,6 +497,8 @@ func derefFeedbackString(s *string) string {
 	return strings.TrimSpace(*s)
 }
 
+// normalizeOptionalEnum lowercases an optional enum value; "" stays "" (NULL
+// column) and anything outside the allow-list reports false.
 func normalizeOptionalEnum(value string, allow []string) (string, bool) {
 	if value == "" {
 		return "", true
@@ -476,6 +512,8 @@ func normalizeOptionalEnum(value string, allow []string) (string, bool) {
 	return "", false
 }
 
+// normalizeFeedbackHost trims the client-sent host context; nil in → nil out,
+// blank host → nil (no sniffed value worth storing).
 func normalizeFeedbackHost(host *FeedbackHostContext) *FeedbackHostContext {
 	if host == nil {
 		return nil
@@ -494,6 +532,12 @@ func normalizeFeedbackHost(host *FeedbackHostContext) *FeedbackHostContext {
 	return out
 }
 
+// feedbackTriageDescription builds the card body: the reporter's message, the
+// structured context block a triager needs to reproduce the report, the
+// screenshot when one was stored, and a bounded client-log excerpt. The
+// feedback row keeps the full (32 KiB-capped) logs in metadata; the card is a
+// pointer, not the archive. Shared by the live hook and the backfill so both
+// produce identical cards.
 func FeedbackTriageDescription(fb db.Feedback, message, reportType, severity string) string {
 	feedbackID := uuidToString(fb.ID)
 	var b strings.Builder
@@ -564,6 +608,9 @@ func FeedbackTriageDescription(fb db.Feedback, message, reportType, severity str
 	return b.String()
 }
 
+// feedbackTriageClientLogsExcerpt renders the bounded client-log block for a
+// card: counts for the summary, then the JSON truncated to
+// feedbackTriageClientLogsMaxChars. Both empty for a report without logs.
 func feedbackTriageClientLogsExcerpt(logs *FeedbackClientLogs) (excerpt, summary string) {
 	if logs == nil || (len(logs.Errors) == 0 && len(logs.API) == 0) {
 		return "", ""
@@ -584,6 +631,8 @@ func feedbackTriageClientLogsExcerpt(logs *FeedbackClientLogs) (excerpt, summary
 	return string(raw), summary
 }
 
+// feedbackTriageTitle derives a card title from the report's first line,
+// capped so a pasted log dump does not become a kilometer-long title.
 func feedbackTriageTitle(message string) string {
 	first := message
 	if i := strings.IndexByte(first, '\n'); i >= 0 {
@@ -601,6 +650,8 @@ func feedbackTriageTitle(message string) string {
 	return first
 }
 
+// clientLogsFromMetadata decodes the full (32 KiB-capped) client-log buffer
+// stored under feedback.metadata.client_logs.
 func clientLogsFromMetadata(raw []byte) *FeedbackClientLogs {
 	if len(raw) == 0 {
 		return nil

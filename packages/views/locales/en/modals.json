@@ -44,20 +44,11 @@
     "toast_uploading": "Please wait for uploads to finish...",
     "toast_too_long": "Message is too long",
     "toast_sent": "Thanks for the feedback!",
-    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "Failed to send feedback",
     "send": "Send feedback",
     "sending": "Sending...",
     "github_hint_prefix": "You can also send feedback on ",
-    "github_hint_link": "GitHub",
-    "report_type": "Type",
-    "report_type_aria": "Report type",
-    "report_severity": "Severity",
-    "report_severity_aria": "Severity (optional)",
-    "report_include_screenshot": "Include screenshot",
-    "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
-    "report_include_logs": "Include recent errors and API calls",
-    "report_screenshot_attached": "Screenshot attached"
+    "github_hint_link": "GitHub"
   },
   "issue_picker": {
     "search_placeholder": "Search issues...",
@@ -208,7 +199,17 @@
     "lead_agent_offline_hint": "{{name}} is offline and won’t open the chat. You can leave a message."
   },
   "create_issue": {
-    "property_required": "Required",
+    "sr_dialog": "New issue",
+    "dialog_breadcrumb": "New issue",
+    "title_placeholder_auto": "Title (auto-generated if empty)",
+    "title_placeholder_auto_fallback": "Title (derived from description if empty)",
+    "source_context_description_placeholder": "Describe what to do with this context...",
+    "content_required": "Enter a title or description to create",
+    "assign_to": "Assign to",
+    "frequent_assignees_aria": "Frequently assigned",
+    "all_assignees_tooltip": "All members, agents, and squads",
+    "clear_assignee_aria": "Clear assignee",
+    "pick_assignee": "Assign to...",
     "sr_manual": "New Issue",
     "sr_agent": "Create issue with agent",
     "manual_breadcrumb": "Create manually",
@@ -289,25 +290,10 @@
       "error_unknown": "Failed to submit. Try again.",
       "sub_issue_of": "Sub-issue of {{identifier}}"
     },
-    "tier": {
-      "tier_auto_trigger": "Auto tier",
-      "tier_auto": "Auto (resolver picks)"
-    },
     "submit_parked": "Create & park",
     "toast_created_parked": "Issue created (paused in {{status}})",
     "toast_move_todo_and_start": "Move to Todo & start",
-    "toast_created_suppressed": "Issue created (not started)",
-    "sr_dialog": "New issue",
-    "dialog_breadcrumb": "New issue",
-    "title_placeholder_auto": "Title (auto-generated if empty)",
-    "title_placeholder_auto_fallback": "Title (derived from description if empty)",
-    "source_context_description_placeholder": "Describe what to do with this context...",
-    "content_required": "Enter a title or description to create",
-    "assign_to": "Assign to",
-    "frequent_assignees_aria": "Frequently assigned",
-    "all_assignees_tooltip": "All members, agents, and squads",
-    "clear_assignee_aria": "Clear assignee",
-    "pick_assignee": "Assign to..."
+    "toast_created_suppressed": "Issue created (not started)"
   },
   "mark_duplicate": {
     "title": "Mark as duplicate",

@@ -13,7 +13,6 @@
     "no_matches": "Ningún squad coincide",
     "row_menu": "Acciones del squad",
     "archive_action": "Archivar",
-    "empty_no_squads": "No squads yet.",
     "create_blank": "Crear squad vacío",
     "create_blank_desc": "Empieza desde cero con agentes de este espacio de trabajo",
     "import_action": "Importar squad",
@@ -73,10 +72,7 @@
     "issue_status_blocked": "bloqueada",
     "active_issue_more": "y {{count}} más",
     "empty_title": "Aún no hay miembros",
-    "empty_description": "Añade agentes o miembros para que reciban las tareas asignadas a este squad.",
-    "section_count_one": "{{count}} member in this squad",
-    "section_count_other": "{{count}} members in this squad",
-    "last_active_label": "last active {{time}}"
+    "empty_description": "Añade agentes o miembros para que reciban las tareas asignadas a este squad."
   },
   "details": {
     "leader": "Líder",
@@ -179,32 +175,6 @@
       "role_testing": "Pruebas",
       "role_product": "Producto"
     }
-  },
-  "toolbar": {
-    "display": "Display",
-    "sort_by": "Sort by",
-    "direction_asc": "Ascending",
-    "direction_desc": "Descending",
-    "section_columns": "Columns",
-    "result_count_title": "Matching squads / all squads",
-    "filter_label": "Filter",
-    "filter_active_count_one": "{{count}} filter",
-    "filter_active_count_other": "{{count}} filters",
-    "clear_filters": "Clear filters"
-  },
-  "inspector": {
-    "details_section": "Details",
-    "archive_button": "Archive"
-  },
-  "discard_changes_dialog": {
-    "title": "Discard unsaved changes?",
-    "description": "You have unsaved changes on this tab. Switching tabs will discard them.",
-    "keep_editing": "Keep editing",
-    "discard_button": "Discard"
-  },
-  "detail_tabs": {
-    "members": "Members",
-    "instructions": "Instructions"
   },
   "export_dialog": {
     "title": "Exportar {{name}}",

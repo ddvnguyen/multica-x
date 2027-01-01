@@ -1,12 +1,15 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
+	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -279,6 +282,20 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		return err
 	}
 
+	// Runtime provider determines whether skill loads are observable in
+	// task_message tool-use rows (M-1337).
+	provider := ""
+	if c.RuntimeID.Valid {
+		rt, err := q.GetAgentRuntime(ctx, c.RuntimeID)
+		switch {
+		case err == nil:
+			provider = strings.ToLower(strings.TrimSpace(rt.Provider))
+		case errors.Is(err, pgx.ErrNoRows):
+		default:
+			return fmt.Errorf("runtime: %w", err)
+		}
+	}
+
 	role := pgtype.Text{}
 	if c.AgentID.Valid {
 		agent, err := q.GetAgent(ctx, c.AgentID)
@@ -362,7 +379,9 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		}
 	}
 
-	// Tools and MCP servers come from task_message tool-use rows.
+	// Tools and MCP servers come from task_message tool-use rows only.
+	// Attached MCP servers remain in context_manifest_json (the receipt).
+	// Unobservable providers (freebuff, opencode, unknown) store NULL.
 	toolCounts := map[string]int64{}
 	mcpSet := map[string]struct{}{}
 	for _, t := range toolRows {
@@ -371,16 +390,24 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 			mcpSet[s] = struct{}{}
 		}
 	}
-	for _, s := range receipt.MCPServers {
-		if s != "" {
+	var mcpServers []string
+	if msgs.TotalMessages > 0 && mmxProviderHasObservableMCPCalls(provider) {
+		mcpInputs, err := listMmxTaskCallMCPToolInputs(ctx, tx, c.TaskID)
+		if err != nil {
+			return fmt.Errorf("call_mcp_tool inputs: %w", err)
+		}
+		callMCPServers, mcpMissing := extractMCPServersFromCallMCPToolInputs(mcpInputs)
+		for _, s := range callMCPServers {
 			mcpSet[s] = struct{}{}
 		}
+		if !mcpMissing || len(mcpSet) > 0 {
+			mcpServers = make([]string, 0, len(mcpSet))
+			for s := range mcpSet {
+				mcpServers = append(mcpServers, s)
+			}
+			sort.Strings(mcpServers)
+		}
 	}
-	mcpServers := make([]string, 0, len(mcpSet))
-	for s := range mcpSet {
-		mcpServers = append(mcpServers, s)
-	}
-	sort.Strings(mcpServers)
 	toolsJSON, err := json.Marshal(toolCounts)
 	if err != nil {
 		return fmt.Errorf("tools json: %w", err)
@@ -409,16 +436,19 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 	var skillsLoaded pgtype.Int4
 	var skillsLoadedNames []string
 	var skillUtilRatio pgtype.Float8
-	if msgs.TotalMessages > 0 {
-		skillInputs, err := q.ListMmxTaskSkillToolInputs(ctx, c.TaskID)
+	if msgs.TotalMessages > 0 && mmxProviderHasObservableSkillLoads(provider) {
+		toolCalls, err := listMmxTaskSkillToolCalls(ctx, tx, c.TaskID)
 		if err != nil {
-			return fmt.Errorf("skill tool inputs: %w", err)
+			return fmt.Errorf("skill tool calls: %w", err)
 		}
-		skillsLoadedNames = extractSkillNamesFromInputs(skillInputs)
-		skillsLoaded = pgtype.Int4{Int32: int32(len(skillsLoadedNames)), Valid: true}
-		if skillsInjected.Valid && skillsInjected.Int32 > 0 {
-			ratio := clampFloat(float64(len(skillsLoadedNames))/float64(skillsInjected.Int32), 0, 1)
-			skillUtilRatio = pgtype.Float8{Float64: ratio, Valid: true}
+		names, missingInput := extractSkillNamesFromToolCallsWithMissing(toolCalls)
+		if !missingInput || len(names) > 0 {
+			skillsLoadedNames = names
+			skillsLoaded = pgtype.Int4{Int32: int32(len(skillsLoadedNames)), Valid: true}
+			if skillsInjected.Valid && skillsInjected.Int32 > 0 {
+				ratio := clampFloat(float64(len(skillsLoadedNames))/float64(skillsInjected.Int32), 0, 1)
+				skillUtilRatio = pgtype.Float8{Float64: ratio, Valid: true}
+			}
 		}
 	}
 
@@ -587,17 +617,202 @@ func loadMmxReceipt(ctx context.Context, q *db.Queries, taskID pgtype.UUID) (mmx
 	return v, true, nil
 }
 
-// extractSkillNamesFromInputs returns sorted, deduplicated skill names from
-// Skill tool-use JSONB inputs using the same key priority as wecom.skillFragment.
-func extractSkillNamesFromInputs(inputs [][]byte) []string {
+// mmxProviderHasObservableSkillLoads reports whether task_message tool-use
+// rows for the given runtime provider can observe skill loads (M-1337).
+// Verified providers:
+//   - claude:      Skill tool, Bash (`multica skill catalog load`), Read (`.../SKILL.md`)
+//   - codebuddy:   Skill tool, Bash (`multica skill catalog load`), Read (`.../SKILL.md`)
+//   - dsh:         skill tool, bash (`multica skill catalog load`), read/read_file (`.../SKILL.md`)
+//   - antigravity: run_command (`multica skill catalog load`), read_file (`.../SKILL.md`)
+//   - opencode:    bash (`multica skill catalog load`), read (`.../SKILL.md`)
+//   - codebuddy:   also emits `run_terminal_command` (`command`) and `read_files` (`paths[].path`)
+//
+// Unobservable / excluded:
+//   - freebuff:    native freebuff only emits MessageText/MessageThinking (no MessageToolUse)
+//   - "":          unknown runtime provider
+func mmxProviderHasObservableSkillLoads(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "claude", "codebuddy", "dsh", "antigravity", "opencode":
+		return true
+	default:
+		return false
+	}
+}
+
+// mmxProviderHasObservableMCPCalls reports whether task_message tool-use rows
+// for the given runtime provider have verified MCP server attribution (M-1337).
+//   - claude, codebuddy, dsh: `mcp__<server>__<tool>` / `mcp:<server>:<tool>`
+//   - antigravity:            `call_mcp_tool` input `ServerName`
+//
+// Unobservable / unverified (store NULL):
+//   - freebuff: native freebuff emits no MessageToolUse
+//   - opencode: MCP tool naming not yet verified on live runs
+//   - "":       unknown runtime provider
+func mmxProviderHasObservableMCPCalls(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "claude", "codebuddy", "dsh", "antigravity":
+		return true
+	default:
+		return false
+	}
+}
+
+type mmxSkillToolCall struct {
+	Tool  string
+	Input []byte
+}
+
+func listMmxTaskSkillToolCalls(ctx context.Context, tx pgx.Tx, taskID pgtype.UUID) ([]mmxSkillToolCall, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT COALESCE(tool, '')::text, input
+		FROM task_message
+		WHERE task_id = $1
+		  AND type = 'tool_use'
+		  AND tool IN ('Skill', 'skill', 'Bash', 'bash', 'run_command', 'shell', 'run_terminal_command', 'Read', 'read', 'read_file', 'read_files', 'view_file', 'ReadFile', 'View')
+		ORDER BY seq ASC`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []mmxSkillToolCall
+	for rows.Next() {
+		var tc mmxSkillToolCall
+		if err := rows.Scan(&tc.Tool, &tc.Input); err != nil {
+			return nil, err
+		}
+		out = append(out, tc)
+	}
+	return out, rows.Err()
+}
+
+func listMmxTaskCallMCPToolInputs(ctx context.Context, tx pgx.Tx, taskID pgtype.UUID) ([][]byte, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT input
+		FROM task_message
+		WHERE task_id = $1
+		  AND type = 'tool_use'
+		  AND tool = 'call_mcp_tool'
+		ORDER BY seq ASC`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out [][]byte
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		out = append(out, raw)
+	}
+	return out, rows.Err()
+}
+
+func isEmptyJSONInput(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}"))
+}
+
+// extractMCPServersFromCallMCPToolInputs returns sorted, deduplicated server
+// names from Antigravity `call_mcp_tool` inputs and reports whether any row
+// had an empty/missing input.
+func extractMCPServersFromCallMCPToolInputs(inputs [][]byte) ([]string, bool) {
 	seen := make(map[string]struct{}, len(inputs))
+	missing := false
 	for _, raw := range inputs {
-		var m map[string]any
-		if err := json.Unmarshal(raw, &m); err != nil {
+		if isEmptyJSONInput(raw) {
+			missing = true
 			continue
 		}
-		if name := skillNameFromInput(m); name != "" {
-			seen[name] = struct{}{}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil || len(m) == 0 {
+			missing = true
+			continue
+		}
+		for _, key := range []string{"ServerName", "server_name", "server"} {
+			if v, ok := m[key].(string); ok {
+				if s := strings.TrimSpace(v); s != "" {
+					seen[s] = struct{}{}
+					break
+				}
+			}
+		}
+	}
+	servers := make([]string, 0, len(seen))
+	for s := range seen {
+		servers = append(servers, s)
+	}
+	sort.Strings(servers)
+	return servers, missing
+}
+
+var skillCatalogLoadRe = regexp.MustCompile(`\bskill\s+catalog\s+load\s+(?:--[a-z-]+\s+)*['"]?([A-Za-z0-9._-]+)['"]?`)
+
+// extractSkillNamesFromToolCalls returns sorted, deduplicated skill names from
+// Skill/skill tool calls, shell `skill catalog load <name>` commands, and
+// direct reads of `<skill-name>/SKILL.md` files. Always returns a non-nil slice.
+func extractSkillNamesFromToolCalls(calls []mmxSkillToolCall) []string {
+	names, _ := extractSkillNamesFromToolCallsWithMissing(calls)
+	return names
+}
+
+// extractSkillNamesFromToolCallsWithMissing also reports whether any candidate
+// tool-use row had an empty or missing input payload (e.g. antigravity rows
+// with `{}` or NULL input), so callers can store NULL instead of 0 when no
+// load was found.
+func extractSkillNamesFromToolCallsWithMissing(calls []mmxSkillToolCall) ([]string, bool) {
+	seen := make(map[string]struct{}, len(calls))
+	missing := false
+	for _, tc := range calls {
+		if isEmptyJSONInput(tc.Input) {
+			missing = true
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal(tc.Input, &m); err != nil || len(m) == 0 {
+			missing = true
+			continue
+		}
+		switch tc.Tool {
+		case "Skill", "skill":
+			if name := skillNameFromInput(m); name != "" {
+				seen[name] = struct{}{}
+			}
+		case "Bash", "bash", "run_command", "shell", "run_terminal_command":
+			for _, key := range []string{"command", "CommandLine", "cmd"} {
+				if cmd, ok := m[key].(string); ok && cmd != "" {
+					for _, match := range skillCatalogLoadRe.FindAllStringSubmatch(cmd, -1) {
+						if name := strings.TrimSpace(match[1]); name != "" && !strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "<") {
+							seen[name] = struct{}{}
+						}
+					}
+				}
+			}
+		case "Read", "read", "read_file", "view_file", "ReadFile", "View":
+			for _, key := range []string{"file_path", "path", "Path", "filePath"} {
+				if p, ok := m[key].(string); ok && p != "" {
+					if name := skillNameFromPath(p); name != "" {
+						seen[name] = struct{}{}
+					}
+				}
+			}
+		case "read_files":
+			if items, ok := m["paths"].([]any); ok {
+				for _, item := range items {
+					switch v := item.(type) {
+					case string:
+						if name := skillNameFromPath(v); name != "" {
+							seen[name] = struct{}{}
+						}
+					case map[string]any:
+						if p, ok := v["path"].(string); ok && p != "" {
+							if name := skillNameFromPath(p); name != "" {
+								seen[name] = struct{}{}
+							}
+						}
+					}
+				}
+			}
 		}
 	}
 	names := make([]string, 0, len(seen))
@@ -605,7 +820,29 @@ func extractSkillNamesFromInputs(inputs [][]byte) []string {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	return names
+	return names, missing
+}
+
+func skillNameFromPath(p string) string {
+	clean := path.Clean(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"))
+	if path.Base(clean) != "SKILL.md" {
+		return ""
+	}
+	dir := path.Base(path.Dir(clean))
+	if dir == "." || dir == "/" || dir == "" {
+		return ""
+	}
+	return dir
+}
+
+// extractSkillNamesFromInputs returns sorted, deduplicated skill names from
+// Skill tool-use JSONB inputs using the same key priority as wecom.skillFragment.
+func extractSkillNamesFromInputs(inputs [][]byte) []string {
+	calls := make([]mmxSkillToolCall, len(inputs))
+	for i, raw := range inputs {
+		calls[i] = mmxSkillToolCall{Tool: "Skill", Input: raw}
+	}
+	return extractSkillNamesFromToolCalls(calls)
 }
 
 func skillNameFromInput(input map[string]any) string {

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import en from "../locales/en/agents.json";
+import enMoct from "../locales/en/moct.json";
 import zhHans from "../locales/zh-Hans/agents.json";
 import ja from "../locales/ja/agents.json";
 import ko from "../locales/ko/agents.json";
@@ -17,8 +18,12 @@ const LOCALES = { en, "zh-Hans": zhHans, ja, ko } as const;
 describe("task failure reason i18n contracts", () => {
   const expectedKeys = Object.values(FAILURE_REASON_I18N_KEYS).toSorted();
 
-  it("maps every task failure reason to an agents locale key", () => {
-    expect(Object.keys(en.task_failure.reasons).toSorted()).toEqual(expectedKeys);
+  it("maps every task failure reason to an agents or moct locale key", () => {
+    const allKeys = [
+      ...Object.keys(en.task_failure.reasons),
+      ...Object.keys(enMoct.agents.task_failure.reasons),
+    ].toSorted();
+    expect(allKeys).toEqual(expectedKeys);
   });
 
   it("keeps every failure label and the system-cancel fallback non-empty", () => {

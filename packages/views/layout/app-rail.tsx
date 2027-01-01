@@ -424,6 +424,7 @@ export function AppRail({
   // The rail mounts with the app shell, so pre-report errors are captured.
   useEffect(() => installReportBuffer(), []);
   const { t } = useT("layout");
+  const { t: tMoct } = useT("moct");
   const p = useWorkspacePaths();
   const shell = useAppShell();
   const wsId = useCurrentWorkspace()?.id;
@@ -484,8 +485,8 @@ export function AppRail({
     decisions: {
       href: p.decisions(),
       icon: routeIconForPath(p.decisions()),
-      label: t(($) => $.rail.decisions),
-      fullLabel: t(($) => $.nav.decisions),
+      label: tMoct(($) => $.layout.rail.decisions),
+      fullLabel: tMoct(($) => $.layout.nav.decisions),
     },
     autopilots: {
       href: p.autopilots(),
@@ -563,10 +564,10 @@ export function AppRail({
           />
         )}
         {!guest && (
-          <TooltipHint label={t(($) => $.rail.report_issue)} side="right">
+          <TooltipHint label={tMoct(($) => $.layout.rail.report_issue)} side="right">
             <button
               type="button"
-              aria-label={t(($) => $.rail.report_issue)}
+              aria-label={tMoct(($) => $.layout.rail.report_issue)}
               data-action="report-issue"
               onClick={() => useModalStore.getState().open("feedback", { report: true })}
               className={RAIL_ICON_BUTTON_CLASS}

@@ -15,14 +15,6 @@
     },
     "no_matches": "Ninguna automatización coincide",
     "retry": "Reintentar",
-    "last_run_empty": "--",
-    "title": "Autopilot",
-    "start_blank": "Start from scratch",
-    "empty": {
-      "title": "No autopilots yet",
-      "hint": "Schedule recurring work for your AI agents. Pick a template or start from scratch."
-    },
-    "scope_all": "All",
     "next_run_after": "Después del {{date}}"
   },
   "status": {
@@ -124,10 +116,7 @@
       "run_only": "{{agent}} lo ejecuta sin crear una tarea",
       "with_trigger": "{{trigger}} · {{action}}"
     },
-    "paused_project_archived": "En pausa porque su proyecto se archivó. Restaura el proyecto y reactiva esta automatización.",
-    "run_blocked_issue_limit_reached": "No disparado: el espacio de trabajo alcanzó su límite de tareas",
-    "section_properties": "Properties",
-    "section_danger": "Danger Zone"
+    "paused_project_archived": "En pausa porque su proyecto se archivó. Restaura el proyecto y reactiva esta automatización."
   },
   "access": {
     "title": "Gestionar acceso",
@@ -405,11 +394,7 @@
     "event_filter_condition_value_placeholder": "p. ej., main",
     "event_filter_condition_values_placeholder": "main, release",
     "event_filter_condition_ignore_case": "Ignorar mayúsculas",
-    "event_filter_condition_all": "Y el contenido cumple todas las condiciones",
-    "section_agent": "Agente",
-    "subscribers_empty": "Sin suscriptores: añade un compañero para notificarle en cada ejecución",
-    "subscribers_no_results": "Ningún miembro coincide",
-    "event_filter_add": "Añadir"
+    "event_filter_condition_all": "Y el contenido cumple todas las condiciones"
   },
   "schedule_editor": {
     "time_label": "Hora",
@@ -514,17 +499,7 @@
     "section_assignee": "Asignado",
     "section_mode": "Modo",
     "section_trigger": "Disparador",
-    "section_creator": "Creado por",
-    "result_count_title": "Matching automations / all automations",
-    "filter_label": "Filter",
-    "filter_active_count_one": "{{count}} filter",
-    "filter_active_count_other": "{{count}} filters",
-    "clear_filters": "Clear filters",
-    "display": "Display",
-    "sort_by": "Sort by",
-    "direction_asc": "Ascending",
-    "direction_desc": "Descending",
-    "section_columns": "Columns"
+    "section_creator": "Creado por"
   },
   "actions": {
     "row_menu": "Acciones de automatización",
@@ -541,10 +516,7 @@
       "deleting": "Eliminando…",
       "title_multiple": "¿Eliminar {{count}} autopilotos?",
       "description_single": "Se eliminará permanentemente «{{name}}» y su historial de ejecuciones."
-    },
-    "selected_one": "{{count}} selected",
-    "selected_other": "{{count}} selected",
-    "clear_selection": "Clear selection"
+    }
   },
   "wakeups": {
     "title": "Activaciones de tareas",
@@ -645,17 +617,7 @@
       "edit_instruction": "Editar instrucción predeterminada",
       "view_instruction": "Ver instrucción predeterminada"
     },
-    "banner_single": "1 reactivación se pausó automáticamente: {{issue}} «{{condition}}» — {{reason}}",
-    "batch_result": "Desactivadas: {{succeeded}}. Fallaron: {{failed}}.",
-    "scope": "Scope",
-    "search": "Search issues or agents",
-    "empty": "No wakeup rules yet",
-    "selected": "{{count}} selected",
-    "clear": "Clear selection",
-    "results": "Page {{page}} · {{count}} results",
-    "previous": "Previous",
-    "next_page": "Next",
-    "clear_filters": "Clear filters"
+    "banner_single": "1 reactivación se pausó automáticamente: {{issue}} «{{condition}}» — {{reason}}"
   },
   "intro": {
     "label": "Automatizaciones",

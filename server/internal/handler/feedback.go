@@ -16,13 +16,20 @@ import (
 )
 
 // feedbackImageRegex is a coarse check for markdown image syntax ![alt](url).
+// It exists only to set the `has_images` analytics flag — we don't need a
+// full markdown parser; a false positive on a literal "![" in prose is
+// acceptable for a support-triage signal.
 var feedbackImageRegex = regexp.MustCompile(`!\[[^\]]*\]\([^)]+\)`)
 
 const (
 	feedbackMaxMessageLen                = 10000
 	feedbackHourlyRateLimit              = 10
 	desktopRouteErrorFeedbackContextKind = "desktop_route_error"
-	feedbackBodyLimit                    = 64 * 1024
+	// feedbackBodyLimit caps the request body at 64 KiB. Message is capped at
+	// 10k chars separately; the extra budget covers JSON overhead, optional
+	// request fields, and diagnostic context without letting an authenticated
+	// client POST megabytes of junk into the metadata JSONB column.
+	feedbackBodyLimit = 64 * 1024
 )
 
 type FeedbackErrorContext struct {
@@ -38,20 +45,36 @@ type FeedbackContext struct {
 }
 
 type CreateFeedbackRequest struct {
-	Message     string           `json:"message"`
-	URL         string           `json:"url"`
+	Message string `json:"message"`
+	URL     string `json:"url"`
+	// Kind is the coarse category the feedback picker stamps. The metric
+	// label `multica_feedback_submitted_total{kind=...}` reads it via the
+	// fixed allow-list in metrics.NormalizeFeedbackKind ("bug", "feature",
+	// "general", "praise"); anything outside collapses to "other". Empty /
+	// missing falls back to "general" so legacy clients that don't send the
+	// field don't blackhole the metric.
+	// Kind is the coarse category the feedback picker stamps. The metric
+	// label `multica_feedback_submitted_total{kind=...}` reads it via the
+	// fixed allow-list in metrics.NormalizeFeedbackKind ("bug", "feature",
+	// "general", "praise"); anything outside collapses to "other". Empty /
+	// missing falls back to "general" so legacy clients that don't send the
+	// field don't blackhole the metric.
 	Kind        string           `json:"kind"`
 	WorkspaceID *string          `json:"workspace_id,omitempty"`
 	Context     *FeedbackContext `json:"context,omitempty"`
-	Type       *string             `json:"type,omitempty"`
-	Severity   *string             `json:"severity,omitempty"`
+
+	// MMX fork fields for the report-issue tracer; legacy clients omit them.
+	Type       *string              `json:"type,omitempty"`
+	Severity   *string              `json:"severity,omitempty"`
 	Host       *FeedbackHostContext `json:"host,omitempty"`
 	ClientLogs *FeedbackClientLogs  `json:"client_logs,omitempty"`
 }
 
 type FeedbackResponse struct {
-	ID              string  `json:"id"`
-	CreatedAt       string  `json:"created_at"`
+	ID        string `json:"id"`
+	CreatedAt string `json:"created_at"`
+
+	// MMX triage outcome (M-827), additive for older clients.
 	IssueID         *string `json:"issue_id,omitempty"`
 	IssueIdentifier *string `json:"issue_identifier,omitempty"`
 	TriageStatus    string  `json:"triage_status,omitempty"`
@@ -99,6 +122,9 @@ func (h *Handler) CreateFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Per-user rate limit: hourly cap on feedback submissions. DB-backed so it
+	// survives process restarts and works across multiple instances without a
+	// shared cache — cost is one cheap indexed count per submit.
 	count, err := h.Queries.CountRecentFeedbackByUser(r.Context(), parseUUID(userID))
 	if err != nil {
 		slog.Warn("count recent feedback failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -121,10 +147,12 @@ func (h *Handler) CreateFeedback(w http.ResponseWriter, r *http.Request) {
 	if req.Context != nil {
 		metadata["context"] = req.Context
 	}
-	h.augmentFeedbackMetadata(metadata, req, host)
+	h.augmentFeedbackMetadata(r, metadata, req, host)
 
 	metaBytes, err := json.Marshal(metadata)
 	if err != nil {
+		// The map contains only known JSON-compatible values, but fall through
+		// with an empty object rather than 500ing on non-critical metadata.
 		metaBytes = []byte("{}")
 	}
 
@@ -159,7 +187,7 @@ func (h *Handler) CreateFeedback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	slog.Info("feedback submitted", append(logger.RequestAttrs(r), "feedback_id", uuidToString(fb.ID))...)
+	slog.Info("feedback submitted", append(logger.RequestAttrs(r), "feedback_id", uuidToString(fb.ID), "type", reportType, "severity", severity, "host", hostLabel(host))...)
 
 	triage := h.maybeCreateInsightsIssue(r, fb, userID, message, reportType, severity, host, req.URL, req.ClientLogs, png)
 

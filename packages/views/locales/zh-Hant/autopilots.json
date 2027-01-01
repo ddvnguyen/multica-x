@@ -15,14 +15,6 @@
     },
     "no_matches": "沒有匹配的自動化",
     "retry": "重試",
-    "last_run_empty": "--",
-    "title": "自動化",
-    "start_blank": "從空白開始",
-    "empty": {
-      "title": "還沒有自動化",
-      "hint": "為你的智慧體安排週期性工作。從模板選一個，或從空白開始。"
-    },
-    "scope_all": "全部",
     "next_run_after": "{{date}}後"
   },
   "status": {
@@ -124,10 +116,7 @@
       "confirm": "刪除",
       "deleting": "刪除中..."
     },
-    "paused_project_archived": "由於所屬專案已歸檔，自動化已暫停。還原專案後請重新啟用。",
-    "run_blocked_issue_limit_reached": "未觸發——工作區任務總數已達到上限",
-    "section_properties": "屬性",
-    "section_danger": "危險操作"
+    "paused_project_archived": "由於所屬專案已歸檔，自動化已暫停。還原專案後請重新啟用。"
   },
   "access": {
     "title": "管理訪問",
@@ -404,11 +393,7 @@
     "event_filter_condition_value_placeholder": "例如 main",
     "event_filter_condition_values_placeholder": "main, release",
     "event_filter_condition_ignore_case": "忽略大小寫",
-    "event_filter_condition_all": "且本文符合全部條件",
-    "section_agent": "AI 代理",
-    "subscribers_empty": "暫無訂閱者——新增成員後，每次觸發都會通知到他",
-    "subscribers_no_results": "沒有匹配的成員",
-    "event_filter_add": "新增"
+    "event_filter_condition_all": "且本文符合全部條件"
   },
   "schedule_editor": {
     "time_label": "時間",
@@ -513,16 +498,7 @@
     "section_assignee": "執行者",
     "section_mode": "模式",
     "section_trigger": "觸發器",
-    "section_creator": "建立者",
-    "result_count_title": "當前結果 / 全部自動化",
-    "filter_label": "篩選",
-    "filter_active_count_other": "{{count}} 項篩選",
-    "clear_filters": "清除篩選",
-    "display": "顯示",
-    "sort_by": "排序",
-    "direction_asc": "升序",
-    "direction_desc": "降序",
-    "section_columns": "列"
+    "section_creator": "建立者"
   },
   "actions": {
     "row_menu": "自動化操作",
@@ -538,9 +514,7 @@
       "deleting": "刪除中…",
       "title_multiple": "刪除 {{count}} 個自動化任務？",
       "description_single": "將永久刪除「{{name}}」及其執行歷史。"
-    },
-    "selected_other": "已選 {{count}} 項",
-    "clear_selection": "清除選擇"
+    }
   },
   "wakeups": {
     "title": "任務喚醒",
@@ -639,17 +613,7 @@
       "edit_instruction": "編輯預設指令",
       "view_instruction": "查看預設指令"
     },
-    "banner_single": "1 條喚醒已自動暫停：{{issue}}「{{condition}}」——{{reason}}",
-    "batch_result": "已關閉 {{succeeded}} 項，失敗 {{failed}} 項。",
-    "scope": "範圍",
-    "search": "搜尋任務或智慧體",
-    "empty": "暫無喚醒規則",
-    "selected": "已選擇 {{count}} 項",
-    "clear": "清除選擇",
-    "results": "第 {{page}} 頁 · 共 {{count}} 項",
-    "previous": "上一頁",
-    "next_page": "下一頁",
-    "clear_filters": "清除篩選"
+    "banner_single": "1 條喚醒已自動暫停：{{issue}}「{{condition}}」——{{reason}}"
   },
   "intro": {
     "label": "自動化",

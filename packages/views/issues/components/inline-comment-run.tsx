@@ -239,7 +239,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const cancelled = isCancelledOutcome(task);
   // One label says how the run ended (MUL-7692). The raw error stays
   // reachable: on hover, or in view when someone has to fix a setting.
-  const statusText = (ended ? runOutcomeLabel(task, tAgents) : null) ?? status;
+  const statusText = (ended ? runOutcomeLabel(task, tAgents, tMoct) : null) ?? status;
   const rawError = ended && task.error?.trim() ? redactSecrets(task.error.trim()) : "";
   const needsAction = failureNeedsAction(task);
   // Without a reply, how the run ended is the block's content, not metadata.

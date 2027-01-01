@@ -512,6 +512,7 @@ type TimeAgoFn = (dateStr: string) => string;
 /** What every task row shows, whichever section it sits in. */
 function useTaskRowModel(task: AgentTask) {
   const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const cfg = taskStatusConfig[task.status] ?? taskStatusConfig.queued!;
   const paths = useWorkspacePaths();
   const hasIssue = task.issue_id !== "";
@@ -568,8 +569,8 @@ function useTaskRowModel(task: AgentTask) {
   // preserved-work delivery); a user's own cancel stays a plain "Cancelled".
   const failureLabel =
     task.status === "failed"
-      ? failureReasonLabel(task.failure_reason, t)
-      : cancelReasonLabel(task, t);
+      ? failureReasonLabel(task.failure_reason, t, tMoct)
+      : cancelReasonLabel(task, t, tMoct);
   const statusLabel = cancellationActorLabel(task, t) ?? taskStatusLabel(task.status, t);
   const issuePath = paths.issueDetail(issueRouteRef({ id: task.issue_id, identifier: issue?.identifier || task.issue_identifier }));
   // A wakeup run carries the thread its reply belongs in as

@@ -13,7 +13,6 @@
     "no_matches": "該当するスカッドはありません",
     "row_menu": "スカッドの操作",
     "archive_action": "アーカイブ",
-    "empty_no_squads": "スクワッドはありません。",
     "create_blank": "空のスクワッドを作成",
     "create_blank_desc": "このワークスペースのエージェントでゼロから作成",
     "import_action": "スクワッドをインポート",
@@ -73,9 +72,7 @@
     "status_unstable": "不安定",
     "issue_status_blocked": "ブロック中",
     "active_issue_more": "他 {{count}}件",
-    "status_archived": "アーカイブ済み",
-    "section_count_other": "このスクワッドのメンバー {{count}}名",
-    "last_active_label": "最終アクティブ {{time}}"
+    "status_archived": "アーカイブ済み"
   },
   "detail": {
     "assign_work": "作業を割り当て",
@@ -176,31 +173,6 @@
       "role_testing": "テスト",
       "role_product": "プロダクト"
     }
-  },
-  "toolbar": {
-    "display": "表示",
-    "sort_by": "並び替え",
-    "direction_asc": "昇順",
-    "direction_desc": "降順",
-    "section_columns": "列",
-    "result_count_title": "該当スカッド / すべてのスカッド",
-    "filter_label": "フィルター",
-    "filter_active_count_other": "{{count}} 件のフィルター",
-    "clear_filters": "フィルターをクリア"
-  },
-  "inspector": {
-    "details_section": "詳細",
-    "archive_button": "アーカイブ"
-  },
-  "discard_changes_dialog": {
-    "title": "保存していない変更を破棄しますか？",
-    "description": "このタブに保存していない変更があります。タブを切り替えると変更は破棄されます。",
-    "keep_editing": "編集を続ける",
-    "discard_button": "破棄"
-  },
-  "detail_tabs": {
-    "members": "メンバー",
-    "instructions": "指示"
   },
   "export_dialog": {
     "title": "{{name}} をエクスポート",

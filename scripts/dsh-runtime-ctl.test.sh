@@ -80,9 +80,18 @@ case "$url" in
     [[ "$*" == *"X-Multica-Drain-Token: main-lease"* ]] || exit 9
     printf '{"status":"drained"}\n'; exit 0 ;;
   */drain/retire)
-    [[ "$*" == *"Authorization: Bearer tok-gen1"* ]] || { printf 'bad-token\n' >> "$STUB_LOG"; exit 9; }
-    [[ "$url" == *"29997/drain/retire"* ]] || exit 9
-    : > "$STUB_STATE/retired1"
+    case "$url" in
+      *29997/drain/retire*)
+        [[ "$*" == *"Authorization: Bearer tok-gen1"* ]] || { printf 'bad-token\n' >> "$STUB_LOG"; exit 9; }
+        : > "$STUB_STATE/retired1"; rm -f "$STUB_STATE/gen1_active" ;;
+      *29998/drain/retire*)
+        [[ "$*" == *"Authorization: Bearer tok-gen2"* ]] || { printf 'bad-token\n' >> "$STUB_LOG"; exit 9; }
+        : > "$STUB_STATE/retired2"; rm -f "$STUB_STATE/gen2_active" ;;
+      *29999/drain/retire*)
+        [[ "$*" == *"Authorization: Bearer tok-gen3"* ]] || { printf 'bad-token\n' >> "$STUB_LOG"; exit 9; }
+        : > "$STUB_STATE/retired3"; rm -f "$STUB_STATE/gen3_active" ;;
+      *) printf 'unexpected-url:%s\n' "$url" >> "$STUB_LOG"; exit 9 ;;
+    esac
     printf '{"status":"draining"}\n200'; exit 0 ;;
   *) printf 'unexpected-url:%s\n' "$url" >> "$STUB_LOG"; exit 9 ;;
 esac
@@ -226,7 +235,9 @@ assert_contains "$STUB_LOG" "29997/drain/retire"
 assert_contains "$SANDBOX/rollout3.out" "gen 1 retired; gen 3 is now the dsh runtime"
 [[ -e "$STUB_STATE/retired1" ]] || fail "gen 1 was never retired by rollout 3"
 
-# --- Scenario 5: refuse rollout while two generations are active ---------
+# --- Scenario 5a: two active generations under the default cap of 3 - the
+# rollout succeeds and retires only the latest predecessor (gen 2); gen 1
+# keeps draining as a peer of the new generation ----------------------------
 export DSH_RUNTIME_ROOT="$SANDBOX/runtime5"
 export SYSTEMD_USER_DIR="$SANDBOX/systemd-user5"
 export STUB_LOG="$SANDBOX/calls5.log"
@@ -237,12 +248,44 @@ printf '{"port":29998,"token":"tok-gen2","instance_id":"inst-2","daemon_id":"mac
   > "$DSH_RUNTIME_ROOT/gens/2/daemon-drain.json"
 : > "$STUB_STATE/gen2_active"
 
-if "$SCRIPT" rollout 3 --binary "$SANDBOX/multica-bin" --sha 333333 --wait-seconds 3 --drain-seconds 5 \
-    > "$SANDBOX/multi.out" 2>&1; then
-  fail "rollout proceeded with two active generations"
+"$SCRIPT" rollout 3 --binary "$SANDBOX/multica-bin" --sha 333333 --wait-seconds 10 --drain-seconds 10 \
+  > "$SANDBOX/multi.out" 2>&1 || { cat "$SANDBOX/multi.out"; fail "rollout 3 with gens 1+2 active failed"; }
+# Only gen 2 (the latest predecessor) is retired; gen 1 keeps draining so the
+# new daemon keeps it as a peer for the migration window.
+[[ -e "$DSH_RUNTIME_ROOT/gens/2/retired" ]] || fail "gen 2 was not marked retired"
+[[ ! -e "$DSH_RUNTIME_ROOT/gens/1/retired" ]] || fail "gen 1 must keep draining when gen 2 is retired"
+[[ ! -e "$STUB_STATE/retired1" ]] || fail "gen 1 drain/retire must not be called"
+assert_contains "$STUB_LOG" "29998/drain/retire"
+assert_not_contains "$STUB_LOG" "29997/drain/retire"
+assert_contains "$STUB_LOG" "systemctl --user disable multica-daemon-dsh@2.service"
+assert_not_contains "$STUB_LOG" "systemctl --user disable multica-daemon-dsh@1.service"
+assert_contains "$SANDBOX/multi.out" "gen 2 retired; gen 3 is now the dsh runtime"
+# gen 3's env inherits both predecessors; the singular drain vars point at
+# the latest predecessor (gen 2).
+assert_contains "$DSH_RUNTIME_ROOT/gens/3/env" "MULTICA_DAEMON_PREDECESSOR_PEERS=inst-1@127.0.0.1:29997,inst-2@127.0.0.1:29998"
+assert_contains "$DSH_RUNTIME_ROOT/gens/3/env" "MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID=inst-2"
+assert_contains "$DSH_RUNTIME_ROOT/gens/3/env" "MULTICA_DAEMON_PREDECESSOR_ADDR=127.0.0.1:29998"
+
+# --- Scenario 5b: the same two active generations, but MAX_CONCURRENT_GENS=2
+# must refuse the rollout before anything is staged -------------------------
+export DSH_RUNTIME_ROOT="$SANDBOX/runtime5cap"
+export SYSTEMD_USER_DIR="$SANDBOX/systemd-user5cap"
+export STUB_LOG="$SANDBOX/calls5cap.log"
+export STUB_STATE="$SANDBOX/state5cap"; mkdir -p "$STUB_STATE"
+: > "$STUB_LOG"
+setup_scenario "$DSH_RUNTIME_ROOT"
+mkdir -p "$DSH_RUNTIME_ROOT/gens/2"
+printf '{"port":29998,"token":"tok-gen2","instance_id":"inst-2","daemon_id":"machine-daemon-id-1","generation":"2"}\n' \
+  > "$DSH_RUNTIME_ROOT/gens/2/daemon-drain.json"
+: > "$STUB_STATE/gen2_active"
+
+if MAX_CONCURRENT_GENS=2 "$SCRIPT" rollout 3 --binary "$SANDBOX/multica-bin" --sha 333333 --wait-seconds 3 --drain-seconds 5 \
+    > "$SANDBOX/multicap.out" 2>&1; then
+  fail "rollout proceeded with two active generations under MAX_CONCURRENT_GENS=2"
 fi
-assert_contains "$SANDBOX/multi.out" "refusing rollout"
+assert_contains "$SANDBOX/multicap.out" "refusing rollout"
 assert_not_contains "$STUB_LOG" "start multica-daemon-dsh@3.service"
+[[ ! -e "$DSH_RUNTIME_ROOT/gens/3" ]] || fail "capped rollout staged gen 3"
 
 # Rollout lock: a concurrent rollout must refuse while the lock is held.
 if command -v flock >/dev/null 2>&1; then

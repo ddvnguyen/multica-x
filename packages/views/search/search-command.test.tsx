@@ -43,6 +43,7 @@ import {
 } from "@multica/core/workspace/queries";
 import { getTestResources, renderWithI18n } from "../test/i18n";
 import enLayout from "../locales/en/layout.json";
+import enMoct from "../locales/en/moct.json";
 import zhHansProjects from "../locales/zh-Hans/projects.json";
 import zhHansSearch from "../locales/zh-Hans/search.json";
 import { registerComposerFocus } from "../issues/components/composer-focus";
@@ -591,7 +592,13 @@ describe("SearchCommand", () => {
       // sidebar and the desktop tab bar read (MUL-6272).
       for (const [key, page] of Object.entries(WORKSPACE_PAGES)) {
         await user.clear(input());
-        await user.type(input(), enLayout.nav[page.navKey]);
+        const navLabel =
+          page.navKey === "decisions"
+            ? enMoct.layout.nav.decisions
+            : page.navKey === "threads"
+              ? enMoct.layout.nav.threads
+              : enLayout.nav[page.navKey];
+        await user.type(input(), navLabel);
         await waitFor(() => expect(renderedValues()).toContain(`page:${key}`));
       }
     });

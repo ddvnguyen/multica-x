@@ -1,6 +1,7 @@
 import type { useT } from "../../../i18n";
 
 type AgentsT = ReturnType<typeof useT<"agents">>["t"];
+type MoctT = ReturnType<typeof useT<"moct">>["t"];
 
 // Stable translation keys for the canonical server taxonomy, provider-specific
 // operational reasons, and coarse values still present on historical rows.
@@ -72,6 +73,13 @@ export const FAILURE_REASON_I18N_KEYS = {
 
 type KnownFailureReason = keyof typeof FAILURE_REASON_I18N_KEYS;
 
+export const FORK_FAILURE_REASON_KEYS = new Set([
+  "lease_expired_no_extension",
+  "agent_error_turn_interrupted",
+  "tier_exhausted",
+  "prompt_policy_refused",
+]);
+
 /**
  * Localized label for a `failure_reason`, or `null` when there is nothing to
  * show. Unknown values remain raw so an older installed client degrades
@@ -80,12 +88,25 @@ type KnownFailureReason = keyof typeof FAILURE_REASON_I18N_KEYS;
 export function failureReasonLabel(
   reason: string | null | undefined,
   t: AgentsT,
+  tMoct?: MoctT,
 ): string | null {
   if (!reason) return null;
   if (!Object.prototype.hasOwnProperty.call(FAILURE_REASON_I18N_KEYS, reason)) {
     return reason;
   }
   const key = FAILURE_REASON_I18N_KEYS[reason as KnownFailureReason];
+  if (key === "lease_expired_no_extension") {
+    return tMoct ? tMoct(($) => $.agents.task_failure.reasons.lease_expired_no_extension) : reason;
+  }
+  if (key === "agent_error_turn_interrupted") {
+    return tMoct ? tMoct(($) => $.agents.task_failure.reasons.agent_error_turn_interrupted) : reason;
+  }
+  if (key === "tier_exhausted") {
+    return tMoct ? tMoct(($) => $.agents.task_failure.reasons.tier_exhausted) : reason;
+  }
+  if (key === "prompt_policy_refused") {
+    return tMoct ? tMoct(($) => $.agents.task_failure.reasons.prompt_policy_refused) : reason;
+  }
   return t(($) => $.task_failure.reasons[key]);
 }
 
@@ -101,9 +122,10 @@ export function cancelReasonLabel(
     cancelled_by?: { type: string };
   },
   t: AgentsT,
+  tMoct?: MoctT,
 ): string | null {
   if (task.status !== "cancelled") return null;
-  const reason = failureReasonLabel(task.failure_reason, t);
+  const reason = failureReasonLabel(task.failure_reason, t, tMoct);
   if (reason) return reason;
   return task.error && !task.cancelled_by
     ? t(($) => $.task_failure.cancelled_by_system)
@@ -177,7 +199,7 @@ export function failureNeedsAction(task: TaskOutcome): boolean {
  * The one label for how a failed or cancelled run ended: its recorded reason,
  * else who cancelled it. Null when only the plain status is known.
  */
-export function runOutcomeLabel(task: TaskOutcome, t: AgentsT): string | null {
-  if (task.status === "failed") return failureReasonLabel(task.failure_reason, t);
-  return cancelReasonLabel(task, t) ?? cancellationActorLabel(task, t);
+export function runOutcomeLabel(task: TaskOutcome, t: AgentsT, tMoct?: MoctT): string | null {
+  if (task.status === "failed") return failureReasonLabel(task.failure_reason, t, tMoct);
+  return cancelReasonLabel(task, t, tMoct) ?? cancellationActorLabel(task, t);
 }

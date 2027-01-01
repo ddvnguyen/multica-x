@@ -1,0 +1,42 @@
+#!/bin/sh
+# Template for the one-time root-installed `multica-gens` runit service (M-1310).
+# Install once as root on each runit host (mi12s-server-02, flip5-server-03):
+#   1. Copy to /etc/sv/multica-gens/run (chmod 0755)
+#   2. Fill in USER_SPEC, HOME_DIR, ENV_FILE, GENS_SVDIR and GENS_PATH
+#   3. Symlink into the host's root runsvdir (/etc/svservices on mi12s, /var/service on flip5)
+#
+# This wrapper sources the host env file as root, exports what the host's legacy
+# `multica/run` exports, then drops privileges for runsvdir. Generations inherit
+# that environment; the rollout controller never overrides it.
+#
+# flip5 only: the rollout user needs to control the legacy service, once as root:
+#   cd /var/service/multica && chmod 0755 supervise
+#   chgrp ddv supervise/ok supervise/control && chmod g+w supervise/ok supervise/control
+exec 2>&1
+
+USER_SPEC="__USER_SPEC__"       # ddv:ddv (mi12s) or multica:ddv (flip5)
+HOME_DIR="__HOME_DIR__"         # /mnt/workspace/mmx/home
+ENV_FILE="__ENV_FILE__"         # /mnt/workspace/mmx/home/daemon.env or /etc/multica/daemon.env
+GENS_SVDIR="__GENS_SVDIR__"     # /mnt/workspace/mmx/home/.multica/main-runtime/svdir
+GENS_PATH="__PATH__"            # the PATH line of the legacy run:
+                                #   mi12s: /usr/local/bin:/mnt/workspace/mmx/bin:/usr/bin:/bin:/usr/sbin:/sbin
+                                #   flip5: /usr/local/bin:/usr/bin:/bin
+
+cd "$HOME_DIR" || exit 1
+if [ -r "$ENV_FILE" ]; then
+  set -a
+  . "$ENV_FILE"
+  set +a
+fi
+export HOME="$HOME_DIR"
+export PATH="$GENS_PATH"
+# mi12s keeps these in its legacy run, not in ENV_FILE (flip5 has them there).
+if [ "$(hostname)" = "mi12s-server-02" ]; then
+  export COREPACK_HOME=/mnt/workspace/cache/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+  export GOCACHE=/mnt/workspace/cache/go-build GOMODCACHE=/mnt/workspace/cache/go-mod XDG_CACHE_HOME=/mnt/workspace/cache/xdg TMPDIR=/mnt/workspace/tmp
+fi
+
+# Never create or chown as root inside a user-writable tree.
+chpst -u "$USER_SPEC" mkdir -p "$GENS_SVDIR" || exit 1
+
+exec chpst -u "$USER_SPEC" runsvdir -P "$GENS_SVDIR"

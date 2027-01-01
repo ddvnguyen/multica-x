@@ -19,7 +19,6 @@
     "role": "Rol",
     "email": "Correo electrónico",
     "joined": "Se unió",
-    "relation": "Relación",
-    "workspace_fallback": "Workspace"
+    "relation": "Relación"
   }
 }

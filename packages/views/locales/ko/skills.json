@@ -32,18 +32,7 @@
       "fallback": "스킬 목록을 가져오는 중 문제가 발생했습니다.",
       "retry": "다시 시도"
     },
-    "supporting_data_warning": "일부 워크스페이스 데이터를 불러오지 못했습니다. 생성자 표시, 런타임 이름, 수정 권한이 불완전하게 보일 수 있습니다.",
-    "learn_more": "자세히 보기 →",
-    "search_placeholder": "스킬 검색...",
-    "empty": {
-      "title": "아직 스킬이 없습니다",
-      "description": "skill을 만들거나 가져오세요."
-    },
-    "intro_banner": {
-      "title": "워크스페이스와 공유됩니다.",
-      "body": "누구나 스킬을 만들거나 URL이나 로컬 폴더에서 가져오거나 로컬 런타임에서 복사할 수 있으며, 모든 에이전트가 사용할 수 있습니다.",
-      "highlight": "로컬 런타임 스킬은 여기로 복사하기 전까지 비공개로 유지됩니다."
-    }
+    "supporting_data_warning": "일부 워크스페이스 데이터를 불러오지 못했습니다. 생성자 표시, 런타임 이름, 수정 권한이 불완전하게 보일 수 있습니다."
   },
   "table": {
     "name": "이름",
@@ -61,7 +50,6 @@
     "source_clawhub": "ClawHub에서 가져옴",
     "source_skills_sh": "Skills.sh에서 가져옴",
     "source_github": "GitHub에서 가져옴",
-    "by_creator": "{{name}}님",
     "restricted_tooltip": "특정 멤버만 볼 수 있습니다"
   },
   "actions": {
@@ -94,27 +82,14 @@
     "cancel": "취소",
     "add_confirm": "추가 ({{num}})",
     "adding": "추가 중...",
-    "added_multi_toast_other": "에이전트 {{count}}개에 추가했습니다",
-    "selected": "{{count}}개 선택됨",
-    "clear_selection": "선택 해제"
+    "added_multi_toast_other": "에이전트 {{count}}개에 추가했습니다"
   },
   "toolbar": {
     "section_usage": "사용 상태",
     "section_labels": "라벨",
     "filter_search_placeholder": "필터...",
     "no_labels": "아직 라벨이 없습니다",
-    "no_results": "결과 없음",
-    "manage_labels": "라벨 관리...",
-    "manage_labels_title": "스킬 라벨",
-    "result_count_title": "일치하는 스킬 / 전체 스킬",
-    "filter_label": "필터",
-    "filter_active_count_other": "필터 {{count}}개",
-    "clear_filters": "필터 해제",
-    "display": "표시",
-    "sort_by": "정렬",
-    "direction_asc": "오름차순",
-    "direction_desc": "내림차순",
-    "section_columns": "표시 열"
+    "no_results": "결과 없음"
   },
   "detail": {
     "read_only": "읽기 전용",
@@ -147,6 +122,10 @@
       "fallback": "이 스킬이 삭제되었거나 접근 권한을 잃었을 수 있습니다.",
       "back": "스킬로 돌아가기"
     },
+    "no_access": {
+      "title": "이 스킬에 접근할 수 없습니다",
+      "hint": "작성자 또는 워크스페이스 관리자에게 추가를 요청하세요."
+    },
     "toast_saved": "스킬을 저장했습니다",
     "toast_save_failed": "스킬을 저장하지 못했습니다",
     "toast_saved_version": "v{{version}}(으)로 저장했습니다",
@@ -166,9 +145,7 @@
         "cancel": "취소",
         "confirm": "업데이트",
         "refreshing": "업데이트하는 중..."
-      },
-      "button": "업데이트",
-      "tooltip": "소스에서 스킬을 다시 다운로드합니다"
+      }
     },
     "delete_dialog": {
       "title": "스킬을 삭제할까요?",
@@ -194,10 +171,7 @@
       }
     },
     "header": {
-      "files_other": "파일 {{count}}개",
-      "used_by_other": "에이전트 {{count}}개가 사용 중",
-      "updated": "{{when}} 업데이트",
-      "updated_by": "{{name}}이(가) {{when}} 업데이트"
+      "files_other": "파일 {{count}}개"
     },
     "overview": {
       "properties": "속성",
@@ -209,11 +183,7 @@
       "permissions_owner": "이 스킬을 편집하고 삭제할 수 있습니다. 변경 사항은 다음 에이전트 실행부터 적용됩니다.",
       "permissions_locked_creator": "작성자({{name}}) 또는 워크스페이스 관리자만 이 스킬을 편집할 수 있습니다.",
       "permissions_locked": "작성자 또는 워크스페이스 관리자만 이 스킬을 편집할 수 있습니다.",
-      "character_count_other": "{{count}}자",
-      "character_count": "{{count}}자",
-      "properties_hint": "이 필드는 SKILL.md 프런트매터와 동기화됩니다.",
-      "used_by_other": "에이전트 {{count}}개가 사용 중",
-      "properties_help": "skill 속성 정보"
+      "character_count_other": "{{count}}자"
     },
     "files": {
       "list_aria": "스킬 파일",
@@ -273,18 +243,6 @@
       "version": "버전",
       "no_versions": "아직 버전 없음"
     },
-    "all_skills": "모든 스킬",
-    "delete_aria": "스킬 삭제",
-    "delete_tooltip": "스킬 삭제",
-    "tabs": {
-      "aria": "스킬 섹션",
-      "overview": "개요",
-      "files_other": "파일 {{count}}"
-    },
-    "no_access": {
-      "title": "이 스킬에 접근할 수 없습니다",
-      "hint": "작성자 또는 워크스페이스 관리자에게 추가를 요청하세요."
-    },
     "access": {
       "title": "접근",
       "group_label": "이 스킬을 볼 수 있는 사용자",
@@ -325,10 +283,6 @@
       "runtime": {
         "title": "런타임에서 복사",
         "desc": "로컬 런타임에 설치된 스킬을 워크스페이스로 가져옵니다."
-      },
-      "chooser": {
-        "title": "새 스킬",
-        "desc": "스킬을 추가할 방식을 선택하세요."
       }
     },
     "manual": {
@@ -369,9 +323,7 @@
       "uncertain_manual": "결과가 불확실하며 압축 파일의 스킬 이름을 확인할 수 없습니다. 다시 가져오기 전에 목록을 직접 확인하세요.",
       "check_failed": "목록을 검증할 수 없습니다. 결과가 불확실한 항목은 잠금이 유지됩니다. 다시 확인하거나 목록을 직접 검토하세요.",
       "workspace_changed": "워크스페이스가 변경되어 나머지 가져오기를 중지했습니다. 대화상자를 닫고 대상 워크스페이스에서 다시 여세요.",
-      "summary": "성공: {{success}} · 실패 또는 미확인: {{failed}}",
-      "folder_label": "폴더",
-      "archive_label": "아카이브"
+      "summary": "성공: {{success}} · 실패 또는 미확인: {{failed}}"
     },
     "url": {
       "url_label": "스킬 URL",
@@ -385,9 +337,7 @@
       "fallback_error": "가져오기 실패",
       "cancel": "취소",
       "toast_imported": "스킬을 가져왔습니다"
-    },
-    "back": "뒤로",
-    "back_aria": "방식 선택으로 돌아가기"
+    }
   },
   "runtime_import": {
     "runtime_label": "런타임",
@@ -441,11 +391,7 @@
     "bulk_ready_other": "스킬 {{count}}개 선택됨",
     "bulk_import_button_other": "스킬 {{count}}개 가져오기",
     "conflict_bulk_title_other": "{{count}}개의 스킬에 결정이 필요합니다",
-    "conflict_footer_other": "{{count}}개의 충돌 결정이 남아 있습니다.",
-    "bulk_ready": "스킬 {{count}}개 선택됨",
-    "bulk_import_button": "스킬 {{count}}개 가져오기",
-    "conflict_bulk_title": "{{count}}개의 스킬에 결정이 필요합니다",
-    "conflict_footer": "{{count}}개의 충돌 결정이 남아 있습니다."
+    "conflict_footer_other": "{{count}}개의 충돌 결정이 남아 있습니다."
   },
   "file_tree": {
     "no_files": "파일 없음",

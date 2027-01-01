@@ -881,8 +881,8 @@ function useStatusReason(task: AgentTask): string | null {
   // which is operator-facing English (#7411).
   const reason =
     task.status === "failed"
-      ? failureReasonLabel(task.failure_reason, tAgents)
-      : cancelReasonLabel(task, tAgents);
+      ? failureReasonLabel(task.failure_reason, tAgents, tMoct)
+      : cancelReasonLabel(task, tAgents, tMoct);
   const cancelledBy = cancellationActorLabel(task, tAgents);
   return [cancelledBy, reason].filter(Boolean).join(" · ") || null;
 }

@@ -259,14 +259,18 @@ function useTabTitle(
   pending = false,
 ): string {
   const { t: layoutT } = useT("layout");
+  const { t: moctT } = useT("moct");
   const persisted = fallbackTitle?.trim();
   switch (spec.kind) {
     case "text":
       return spec.text;
-    case "nav":
-      return pending && persisted
-        ? persisted
-        : layoutT(($) => $.nav[spec.navKey]);
+    case "nav": {
+      if (pending && persisted) return persisted;
+      const navKey = spec.navKey;
+      if (navKey === "decisions") return moctT(($) => $.layout.nav.decisions);
+      if (navKey === "threads") return moctT(($) => $.layout.nav.threads);
+      return layoutT(($) => $.nav[navKey]);
+    }
     case "tab": {
       if (pending || PENDING_RESOURCE_KEYS.has(spec.tabKey)) {
         if (persisted) return persisted;

@@ -953,5 +953,180 @@
     "skills": "技能",
     "agents": "代理",
     "needs_setup": "需要配置"
+  },
+  "agents": {
+    "profile_card": {
+      "tier_label": "档位"
+    },
+    "task_failure": {
+      "reasons": {
+        "tier_exhausted": "没有可用的模型层级容量",
+        "prompt_policy_refused": "提供方依据使用政策拒绝了本轮请求",
+        "lease_expired_no_extension": "Run stopped after its 30-minute lease expired without an extension",
+        "agent_error_turn_interrupted": "智能体回合中断"
+      }
+    }
+  },
+  "chat": {
+    "window": {
+      "tier": {
+        "tier_for_next_turn": "下一回合的层级"
+      }
+    }
+  },
+  "editor": {
+    "mention": {
+      "tier_disabled": "已停用",
+      "tier_owner_only": "仅所有者",
+      "tier_list_label": "层级",
+      "tier_auto": "自动（由解析器选择）"
+    }
+  },
+  "layout": {
+    "nav": {
+      "decisions": "决策",
+      "threads": "Threads"
+    },
+    "rail": {
+      "owner_online": "所有者在线",
+      "owner_offline": "所有者离线",
+      "owner_presence_unknown": "所有者状态未知",
+      "decisions": "决策",
+      "report_issue": "Report an issue"
+    }
+  },
+  "modals": {
+    "feedback": {
+      "toast_open_issue": "Open {{identifier}}",
+      "report_type": "Type",
+      "report_type_aria": "Report type",
+      "report_severity": "Severity",
+      "report_severity_aria": "Severity (optional)",
+      "report_include_screenshot": "Include screenshot",
+      "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
+      "report_include_logs": "Include recent errors and API calls"
+    }
+  },
+  "runtimes": {
+    "freebuff": {
+      "title": "Freebuff-CLI 账户",
+      "add_account": "添加账户",
+      "empty": "还没有 Freebuff 账户。添加一个并登录。",
+      "new_account": "新账户",
+      "default_badge": "默认",
+      "state_requested": "正在发起登录…",
+      "state_awaiting_login": "等待你登录",
+      "state_signed_out": "已退出登录",
+      "state_failed": "登录失败",
+      "state_removing": "正在删除…",
+      "state_unknown": "未登录",
+      "make_default": "设为默认",
+      "sign_in_again": "重新登录",
+      "remove": "删除",
+      "confirm_remove": "确认删除",
+      "cancel": "取消",
+      "open_link_hint": "在任意浏览器中打开此链接并登录 Freebuff。完成后本页会自动更新。",
+      "link_expires": "将于 {{time}} 过期",
+      "link_label": "登录链接",
+      "copy_link": "复制",
+      "open_link": "打开",
+      "link_copied": "链接已复制",
+      "link_copy_failed": "无法复制链接",
+      "toast_add_failed": "无法添加账户",
+      "toast_action_failed": "操作失败，请重试。",
+      "session_title": "会话",
+      "session_state": "{{state}}",
+      "session_remaining": "剩余 {{time}}",
+      "session_none": "当前没有打开的会话时段",
+      "credit_title": "额度",
+      "credit_daily": "今日剩余 {{remaining}} / {{limit}} Freebucks",
+      "credit_total": "共 {{total}} Freebucks",
+      "prices_title": "各模型价格",
+      "engine_title": "引擎版本",
+      "engine_default": "默认",
+      "engine_pinned_note": "将在下次运行时生效。",
+      "engine_select_failed": "无法设置引擎版本"
+    },
+    "accounts": {
+      "title": "账户",
+      "description": "此运行时上的智能体可以使用其中任意账户。凭据引用是守护进程在其所在机器上解析的名称，而不是密钥。",
+      "empty": "还没有账户。",
+      "no_endpoint": "默认端点",
+      "enabled_aria": "启用 {{label}}",
+      "delete_aria": "删除 {{label}}",
+      "label_placeholder": "标签",
+      "endpoint_placeholder": "端点 (http://host:4320)",
+      "credential_placeholder": "凭据引用",
+      "add": "添加账户",
+      "retry": "重试",
+      "advanced": "高级",
+      "copy_login_url_aria": "复制登录链接",
+      "open_login_url_aria": "打开登录链接",
+      "toast_failed": "无法更新账户",
+      "engine_version_aria": "{{label}}的引擎版本",
+      "engine_default": "默认",
+      "engine_version_note": "此账户正在运行的任务结束且引擎重启后生效。"
+    },
+    "session_policy": {
+      "title": "会话管理",
+      "runtime_hint": "此运行环境上所有代理继承的默认值。代理可覆盖任一字段。",
+      "agent_hint": "空字段继承运行环境的值。清除字段即可重新继承。",
+      "capability": {
+        "resume": "恢复",
+        "cache_write": "缓存写入",
+        "auto_compact": "自动压缩",
+        "fork": "热分叉"
+      },
+      "capability_wired": "此执行环境已接入",
+      "capability_not_wired": "已保存在策略中；此执行环境尚未接入",
+      "field": {
+        "policy": "会话策略",
+        "policy_hint": "新运行如何复用先前的会话。",
+        "scope": "会话范围",
+        "scope_hint": "会话属于 issue 还是线程。",
+        "resume_max_idle_minutes": "恢复空闲窗口",
+        "resume_hint": "空闲会话可被恢复的时长。0 表示从不恢复。",
+        "cache_write_policy": "缓存写入 TTL",
+        "cache_write_hint": "执行环境向提供方请求的缓存写入 TTL。仅 Claude。",
+        "fork_when_warm": "热会话时分叉",
+        "fork_hint": "从热会话而不是冷会话开始新线程。仅“新线程分叉”默认开启。",
+        "fork_max_idle_minutes": "分叉热度上限",
+        "fork_max_idle_hint": "更旧的会话不分叉。留空则跟随缓存 TTL。",
+        "context_ceiling_tokens": "上下文上限",
+        "ceiling_hint": "超过此 token 数的会话不再恢复。",
+        "auto_compact_tokens": "自动压缩阈值",
+        "auto_compact_hint": "Claude 与 Codex 在此 token 数压缩。会被限制在上限以内。"
+      },
+      "modes": {
+        "always_new": "始终新建",
+        "resume_within_window": "窗口内恢复",
+        "fork_on_new_thread": "新线程分叉",
+        "always_resume": "始终恢复"
+      },
+      "binding": {
+        "issue": "Issue",
+        "thread": "线程"
+      },
+      "cache": {
+        "provider_default": "提供方默认",
+        "5m": "5 分钟",
+        "1h": "1 小时",
+        "off": "关闭"
+      },
+      "unit": {
+        "minutes": "分钟",
+        "tokens": "tokens"
+      },
+      "inherit_option": "继承（{{value}}）",
+      "inherit_short": "继承",
+      "use_inherited": "使用继承值",
+      "overrides_set": "已覆盖 {{count}} 项",
+      "inheriting_all": "全部继承",
+      "reset_agent": "重置为继承",
+      "reset_runtime": "清除运行环境默认值",
+      "on": "开",
+      "off": "关",
+      "save_failed": "无法更新会话策略"
+    }
   }
 }

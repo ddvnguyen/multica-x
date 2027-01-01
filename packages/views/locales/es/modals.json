@@ -25,20 +25,11 @@
     "toast_uploading": "Espera a que terminen las subidas…",
     "toast_too_long": "El mensaje es demasiado largo",
     "toast_sent": "¡Gracias por tus comentarios!",
-    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "No se han podido enviar los comentarios",
     "send": "Enviar comentarios",
     "sending": "Enviando…",
     "github_hint_prefix": "También puedes enviar comentarios en ",
-    "github_hint_link": "GitHub",
-    "report_type": "Type",
-    "report_type_aria": "Report type",
-    "report_severity": "Severity",
-    "report_severity_aria": "Severity (optional)",
-    "report_include_screenshot": "Include screenshot",
-    "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
-    "report_include_logs": "Include recent errors and API calls",
-    "report_screenshot_attached": "Screenshot attached"
+    "github_hint_link": "GitHub"
   },
   "issue_picker": {
     "search_placeholder": "Buscar tareas...",
@@ -183,7 +174,17 @@
     "lead_agent_offline_hint": "{{name}} está sin conexión y no iniciará el chat. Puedes dejar un mensaje."
   },
   "create_issue": {
-    "property_required": "Obligatoria",
+    "sr_dialog": "Nueva tarea",
+    "dialog_breadcrumb": "Nueva tarea",
+    "title_placeholder_auto": "Título (se genera automáticamente si se deja vacío)",
+    "title_placeholder_auto_fallback": "Título (se toma de la descripción si se deja vacío)",
+    "source_context_description_placeholder": "Describe qué hacer con este contexto...",
+    "content_required": "Introduce un título o una descripción para crear",
+    "assign_to": "Asignar a",
+    "frequent_assignees_aria": "Asignados con frecuencia",
+    "all_assignees_tooltip": "Todos los miembros, agentes y squads",
+    "clear_assignee_aria": "Quitar responsable",
+    "pick_assignee": "Asignar a...",
     "sr_manual": "Nueva tarea",
     "sr_agent": "Crear tarea con agente",
     "manual_breadcrumb": "Crear manualmente",
@@ -264,25 +265,10 @@
       "sub_issue_of": "Subtarea de {{identifier}}",
       "qoder_attachments_unsupported": "Qoder Cloud Agents no puede leer adjuntos. Quítalos o elige otro agente."
     },
-    "tier": {
-      "tier_auto_trigger": "Tier auto",
-      "tier_auto": "Auto (el resolvedor elige)"
-    },
     "submit_parked": "Crear y pausar",
     "toast_created_parked": "Tarea creada (en pausa en {{status}})",
     "toast_move_todo_and_start": "Mover a Por hacer e iniciar",
-    "toast_created_suppressed": "Tarea creada (sin iniciar)",
-    "sr_dialog": "Nueva tarea",
-    "dialog_breadcrumb": "Nueva tarea",
-    "title_placeholder_auto": "Título (se genera automáticamente si se deja vacío)",
-    "title_placeholder_auto_fallback": "Título (se toma de la descripción si se deja vacío)",
-    "source_context_description_placeholder": "Describe qué hacer con este contexto...",
-    "content_required": "Introduce un título o una descripción para crear",
-    "assign_to": "Asignar a",
-    "frequent_assignees_aria": "Asignados con frecuencia",
-    "all_assignees_tooltip": "Todos los miembros, agentes y squads",
-    "clear_assignee_aria": "Quitar responsable",
-    "pick_assignee": "Asignar a..."
+    "toast_created_suppressed": "Tarea creada (sin iniciar)"
   },
   "mark_duplicate": {
     "title": "Marcar como duplicada",
