@@ -29,7 +29,11 @@ const localeLabels = Object.fromEntries(
     ) as LayoutLocale;
     const moct = JSON.parse(
       readFileSync(new URL(`../packages/views/locales/${locale}/moct.json`, import.meta.url), "utf8"),
-    ) as { layout: { nav: { decisions: string } } };
+    ) as { layout: { nav: { decisions: string }; rail: { decisions: string } } };
+    const rail: Record<RailSpaceId, string> = {
+      ...layout.rail,
+      decisions: moct.layout.rail.decisions,
+    };
     const full: Record<RailSpaceId, string> = {
       work: layout.spaces.work,
       docs: layout.nav.docs,
@@ -38,7 +42,7 @@ const localeLabels = Object.fromEntries(
       autopilots: layout.nav.autopilots,
       decisions: moct.layout.nav.decisions,
     };
-    return [locale, { rail: layout.rail, full }];
+    return [locale, { rail, full }];
   }),
 );
 
