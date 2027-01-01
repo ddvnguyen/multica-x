@@ -206,3 +206,51 @@ func TestExtractSkillNamesFromInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestMmxProviderHasObservableSkillLoads(t *testing.T) {
+	cases := []struct {
+		provider string
+		want     bool
+	}{
+		{"claude", true},
+		{"CLAUDE", true},
+		{"codebuddy", true},
+		{"dsh", true},
+		{"antigravity", true},
+		{"opencode", true},
+		{"freebuff", false},
+		{"unknown", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := mmxProviderHasObservableSkillLoads(tc.provider); got != tc.want {
+			t.Errorf("mmxProviderHasObservableSkillLoads(%q) = %v, want %v", tc.provider, got, tc.want)
+		}
+	}
+}
+
+func TestExtractSkillNamesFromToolCalls(t *testing.T) {
+	calls := []mmxSkillToolCall{
+		{Tool: "Skill", Input: []byte(`{"skill":"mmx"}`)},
+		{Tool: "skill", Input: []byte(`{"name":"tdd"}`)},
+		{Tool: "Bash", Input: []byte(`{"command":"multica skill catalog load planning-gate --output json"}`)},
+		{Tool: "run_command", Input: []byte(`{"CommandLine":"\"$MULTICA_CLI_PATH\" skill catalog load mmx-lifecycle --output json && multica skill catalog load mmx"}`)},
+		{Tool: "bash", Input: []byte(`{"cmd":"multica skill catalog load <name> --output json"}`)},
+		{Tool: "Read", Input: []byte(`{"file_path":"/work/.agents/skills/code-review/SKILL.md"}`)},
+		{Tool: "read_file", Input: []byte(`{"Path":"/mnt/ws/.agents/skills/pr/SKILL.md"}`)},
+		{Tool: "read", Input: []byte(`{"path":"/tmp/not-a-skill.md"}`)},
+	}
+	got := extractSkillNamesFromToolCalls(calls)
+	want := []string{"code-review", "mmx", "mmx-lifecycle", "planning-gate", "pr", "tdd"}
+	if len(got) != len(want) {
+		t.Fatalf("extractSkillNamesFromToolCalls = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("extractSkillNamesFromToolCalls[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+	if empty := extractSkillNamesFromToolCalls(nil); empty == nil || len(empty) != 0 {
+		t.Fatalf("empty call slice must return non-nil empty slice, got %#v", empty)
+	}
+}

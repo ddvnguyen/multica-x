@@ -14,7 +14,11 @@ import (
 
 // MmxScoringVersion is written to mmx_run_score.scoring_version. Bump it when
 // the formula changes so rows from different formulas stay distinguishable.
-const MmxScoringVersion = 1
+// v2 (M-1337): mcp_servers_used comes from tool-use rows only (no receipt
+// union); skills_loaded / skills_loaded_names are NULL on runtimes without
+// observable skill loads and also count `skill` tool, CLI `skill catalog load`,
+// and `SKILL.md` reads.
+const MmxScoringVersion = 2
 
 // MmxTierBudget is one row of the design §2 tier table.
 type MmxTierBudget struct {
