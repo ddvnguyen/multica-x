@@ -57,8 +57,23 @@ fi
 args=("$TAG" "$SHA")
 if [ "$DRY" = 1 ]; then args+=(--dry-run); fi
 bash scripts/deploy-server01.sh "${args[@]}"
-if [ "$DRY" = 1 ]; then log "dry run: would move tag production to $SHA"; exit 0; fi
+if [ "$DRY" = 1 ]; then
+  log "dry run: would move tag production to $SHA"
+  if [ "${SKIP_DAEMON_ROLLOUT:-0}" = 1 ]; then
+    log "dry run: daemon rollout skipped (SKIP_DAEMON_ROLLOUT=1)"
+  else
+    bash scripts/komodo-deploy-daemons.sh "$SHA" "$DRY" all
+  fi
+  exit 0
+fi
 
 gh api --method PATCH "repos/$REPO/git/refs/tags/production" -f sha="$SHA" -F force=true >/dev/null \
   || die "$TAG is live but the production tag did not move; run this again"
-log "done: $TAG is live and tag production points at $SHA"
+
+if [ "${SKIP_DAEMON_ROLLOUT:-0}" = 1 ]; then
+  log "done: $TAG is live and tag production points at $SHA (daemon rollout skipped: SKIP_DAEMON_ROLLOUT=1)"
+  exit 0
+fi
+bash scripts/komodo-deploy-daemons.sh "$SHA" "$DRY" all
+node scripts/daemon-parity.mjs --contains "$SHA"
+log "done: $TAG is live, tag production points at $SHA, fleet daemons rolled out and parity verified"

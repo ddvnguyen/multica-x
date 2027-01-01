@@ -273,6 +273,8 @@ func (d *Daemon) beginDrainRetire(actor, workflowRunID, unit string) (drainLease
 	view := drainLeaseViewFrom(lease, d.claimsInFlight, d.activeTasks.Load())
 	d.claimMu.Unlock()
 
+	d.beginWarmPoolCloseMMX()
+
 	d.logger.Info("drain retire acquired; permanent claim barrier, heartbeats stopped",
 		"operation", "drain_retire_begin",
 		"actor", actor,
