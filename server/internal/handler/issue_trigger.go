@@ -255,6 +255,7 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 	}
 	switch trigger.AssigneeType {
 	case "agent":
+		h.releaseCardTierBreakerMMX(ctx, issue, actorType)
 		// The member who performed this assign/promote is the accountable human
 		// for the run (MUL-4302 §4). An agent actor is not a human, so only a
 		// member actor is threaded; otherwise attribution falls back to the chain.

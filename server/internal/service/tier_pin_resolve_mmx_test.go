@@ -420,44 +420,6 @@ func TestM1332_BreakerTripFailsOverOnTimeout(t *testing.T) {
 	}
 }
 
-// M-1332 round 3 item 4: default member assign/reassign path
-// (EnqueueTaskForIssueWithHandoff) clears the card's breaker counts and
-// escalation marker.
-func TestM1332_MemberAssignWithHandoffClearsCardTierBreaker(t *testing.T) {
-	s := tier423Fixture(t)
-	ctx := context.Background()
-	rt := s.runtime(t, "breaker reassign rt")
-	eng := s.agentWithRole(t, "breaker reassign eng", rt, "engineer")
-	tierX := s.tier(t, "breaker-reassign-x", 0, rt, []string{"engineer"}, false, i32(60))
-	s.selectTiers(t, eng, tierX)
-	issueID := util.MustParseUUID(s.fx.Issue(t, "breaker reassign issue", testutil.Cols{
-		"priority":      "low",
-		"assignee_type": "agent",
-		"assignee_id":   util.UUIDToString(eng.ID),
-	}))
-	issue, err := s.qq.GetIssue(ctx, issueID)
-	if err != nil {
-		t.Fatalf("load issue: %v", err)
-	}
-
-	pinRecordTwoFailures(t, s.svc, s.qq, issueID, eng, tierX)
-	s.svc.escalateCardTierCircuitBreaker(ctx, issue, eng.ID, tierX.ID, "agent_provider_quota_limit")
-
-	if _, err := s.svc.EnqueueTaskForIssueWithHandoff(ctx, issue, "", util.MustParseUUID(s.fx.UserID)); err != nil {
-		t.Fatalf("EnqueueTaskForIssueWithHandoff: %v", err)
-	}
-	reloaded, err := s.qq.GetIssue(ctx, issueID)
-	if err != nil {
-		t.Fatalf("reload issue: %v", err)
-	}
-	if got := cardExcludedTierIDs(reloaded, eng.ID); len(got) != 0 {
-		t.Fatalf("member assign left excluded tiers: %v", got)
-	}
-	if cardTierEscalated(reloaded, eng.ID) {
-		t.Fatal("member assign left escalation marker set")
-	}
-}
-
 func containsAll(s string, subs ...string) bool {
 	for _, sub := range subs {
 		found := false
