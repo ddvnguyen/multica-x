@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useFeatureEnabled } from "@multica/core/config";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import { threadListOptions } from "@multica/core/threads";
 import { useNavigation } from "../navigation";
 
@@ -29,9 +30,11 @@ export function useThreadRedirect(issueId: string | null | undefined, commentId?
   const hosted = useContext(ThreadLinksContext);
   const enabled = useFeatureEnabled("mmx_threads");
   const wsId = useWorkspaceId();
+  const isGuest = useIsGuest(wsId);
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
-  const active = hosted && enabled && Boolean(issueId);
+  // GET /api/workspaces/:id/mmx/threads is member-only (403 for guests).
+  const active = hosted && enabled && !isGuest && Boolean(issueId);
   const { data: threads } = useQuery({
     ...threadListOptions(wsId),
     enabled: active && Boolean(wsId),

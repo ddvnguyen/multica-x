@@ -5,11 +5,13 @@ import type { ReactNode } from "react";
 
 const replace = vi.fn();
 const request = vi.fn();
+let guest = false;
 
 vi.mock("@multica/core/api", () => ({ api: { request: (...args: unknown[]) => request(...args) } }));
 vi.mock("@multica/core/config", () => ({ useFeatureEnabled: () => true }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/paths", () => ({ useWorkspacePaths: () => ({ threads: () => "/acme/threads" }) }));
+vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => guest }));
 vi.mock("../navigation", () => ({ useNavigation: () => ({ replace }) }));
 
 import { ThreadLinksProvider, useThreadRedirect } from "./thread-links";
@@ -34,6 +36,7 @@ const thread = (issueId: string, projectId?: string) => ({
 
 describe("useThreadRedirect", () => {
   beforeEach(() => {
+    guest = false;
     replace.mockReset();
     request.mockReset();
     request.mockResolvedValue({ threads: [thread("ws-issue"), thread("p-issue", "p-1")] });
@@ -59,6 +62,13 @@ describe("useThreadRedirect", () => {
 
   it("does nothing on a host without a Threads page", () => {
     renderHook(() => useThreadRedirect("ws-issue"), { wrapper: wrapper(false) });
+    expect(request).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("does not query threads for a guest", () => {
+    guest = true;
+    renderHook(() => useThreadRedirect("ws-issue"), { wrapper: wrapper(true) });
     expect(request).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
   });
