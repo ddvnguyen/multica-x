@@ -226,8 +226,8 @@ func TestMmxRunScoreWorker_IdentityChecks(t *testing.T) {
 	runMmxWorkerUntilScored(t, []string{taskID})
 
 	var score int
-	var commentOK, handoffOK bool
-	var turnEnd *bool
+	var commentOK bool
+	var handoffOK, turnEnd *bool
 	if err := testPool.QueryRow(context.Background(), `
 		SELECT identity_score,
 		       (identity_behavior_json->>'comment_budget_ok')::bool,
@@ -236,8 +236,97 @@ func TestMmxRunScoreWorker_IdentityChecks(t *testing.T) {
 		FROM mmx_run_score WHERE task_id = $1`, taskID).Scan(&score, &commentOK, &handoffOK, &turnEnd); err != nil {
 		t.Fatalf("read row: %v", err)
 	}
-	if score != 66 || commentOK || !handoffOK || turnEnd != nil {
-		t.Fatalf("identity = %d comment=%v handoff=%v turnEnd=%v, want 66 false true nil", score, commentOK, handoffOK, turnEnd)
+	// No intake expected_handoffs and no lead assignment -> handoff is NULL;
+	// identity_score uses the known comment check only (0/10 = 0).
+	if score != 0 || commentOK || handoffOK != nil || turnEnd != nil {
+		t.Fatalf("identity = %d comment=%v handoff=%v turnEnd=%v, want 0 false nil nil", score, commentOK, handoffOK, turnEnd)
+	}
+}
+
+func TestMmxRunScoreWorker_IdentityHandoffAndInfraRawNull(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	ctx := context.Background()
+
+	agentID := dbfx.Agent(t, "mmx-run-score-handoff-agent", testRuntimeID)
+	peerID := dbfx.Agent(t, "mmx-run-score-handoff-peer", testRuntimeID)
+	leadID := dbfx.Agent(t, "mmx-run-score-handoff-lead", testRuntimeID)
+	if _, err := testPool.Exec(ctx, `UPDATE agent SET role = 'lead' WHERE id = $1`, leadID); err != nil {
+		t.Fatalf("set lead role: %v", err)
+	}
+
+	insertHandoff := func(issueID, toID string) {
+		t.Helper()
+		var id string
+		if err := testPool.QueryRow(ctx, `INSERT INTO activity_log (workspace_id, issue_id, actor_type, actor_id, action, details, created_at)
+			VALUES ($1, $2, 'agent', $3, 'assignee_changed', $4::jsonb, now() - interval '5 minutes') RETURNING id::text`,
+			testWorkspaceID, issueID, agentID, `{"to_id":"`+toID+`"}`).Scan(&id); err != nil {
+			t.Fatalf("insert handoff: %v", err)
+		}
+		t.Cleanup(func() {
+			testPool.Exec(context.Background(), `DELETE FROM activity_log WHERE id = $1`, id)
+		})
+	}
+
+	// Case 1: intake expected_handoffs=1 with 1 non-lead handoff -> true (identity=100).
+	issueWithin := createIssueForMmxIntake(t, "mmx handoff within budget")
+	if w := putMmxIntake(t, issueWithin, map[string]any{"complexity_tier": "C2"}); w.Code != http.StatusOK {
+		t.Fatalf("PUT intake: %d %s", w.Code, w.Body.String())
+	}
+	taskWithin := insertMmxScoreTask(t, agentID, issueWithin, "completed", "", "", true)
+	insertHandoff(issueWithin, peerID)
+
+	// Case 2: intake expected_handoffs=1 with 2 non-lead handoffs -> false (identity=33).
+	issueOver := createIssueForMmxIntake(t, "mmx handoff over budget")
+	if w := putMmxIntake(t, issueOver, map[string]any{"complexity_tier": "C2"}); w.Code != http.StatusOK {
+		t.Fatalf("PUT intake: %d %s", w.Code, w.Body.String())
+	}
+	taskOver := insertMmxScoreTask(t, agentID, issueOver, "completed", "", "", true)
+	insertHandoff(issueOver, peerID)
+	insertHandoff(issueOver, peerID)
+
+	// Case 3: no intake, assignment to deprecated lead role -> false (identity=33).
+	issueLead := createIssueForMmxIntake(t, "mmx handoff to lead")
+	taskLead := insertMmxScoreTask(t, agentID, issueLead, "completed", "", "", true)
+	insertHandoff(issueLead, leadID)
+
+	// Case 4: infra failure must keep raw_score NULL even though identity is set.
+	issueInfra := createIssueForMmxIntake(t, "mmx infra raw null")
+	taskInfra := insertMmxScoreTask(t, agentID, issueInfra, "failed", "429 quota exceeded", "", true)
+
+	runMmxWorkerUntilScored(t, []string{taskWithin, taskOver, taskLead, taskInfra})
+
+	for _, tc := range []struct {
+		name        string
+		taskID      string
+		wantScore   int
+		wantHandoff bool
+	}{
+		{"within", taskWithin, 100, true},
+		{"over", taskOver, 33, false},
+		{"lead", taskLead, 33, false},
+	} {
+		var score int
+		var handoff bool
+		if err := testPool.QueryRow(ctx, `
+			SELECT identity_score, (identity_behavior_json->>'handoff_discipline_ok')::bool
+			FROM mmx_run_score WHERE task_id = $1`, tc.taskID).Scan(&score, &handoff); err != nil {
+			t.Fatalf("%s read row: %v", tc.name, err)
+		}
+		if score != tc.wantScore || handoff != tc.wantHandoff {
+			t.Fatalf("%s: identity=%d handoff=%v, want %d %v", tc.name, score, handoff, tc.wantScore, tc.wantHandoff)
+		}
+	}
+
+	var infraRaw *int
+	var infraFlag bool
+	if err := testPool.QueryRow(ctx, `SELECT raw_score, infra_failure FROM mmx_run_score WHERE task_id = $1`, taskInfra).Scan(&infraRaw, &infraFlag); err != nil {
+		t.Fatalf("read infra row: %v", err)
+	}
+	if infraRaw != nil || !infraFlag {
+		t.Fatalf("infra: raw_score=%v infra_failure=%v; want nil true", infraRaw, infraFlag)
 	}
 }
 
@@ -290,8 +379,9 @@ func TestMmxRunScoreWorker_WiresExpectedEffTokensAndSkillsLoaded(t *testing.T) {
 	// 4000 effective tokens vs 1000 expected -> token efficiency = 25.
 	// C2 worktime is 20m and task ran 7m -> worktime efficiency = 100.
 	// Combined efficiency = (40*100 + 40*25)/80 = 62.5.
-	// Outcome = partial_progress (75), weights 0.40 outcome + 0.20 eff -> (30 + 12.5)/0.60 = 70.83 -> 71.
-	// Without ExpectedEffTokens wired, eff would be 100 and raw_score would be 83.
+	// Identity = 100 (0 comments, 0 handoffs <= C2 expected_handoffs 1).
+	// Weights 0.40 outcome (75) + 0.20 eff (62.5) + 0.20 identity (100)
+	//   -> (30 + 12.5 + 20)/0.80 = 78.125 -> 78.
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
 		VALUES ($1, 'test', 'test-model', 4000, 0, 0, 0)`, taskID); err != nil {
@@ -334,8 +424,8 @@ func TestMmxRunScoreWorker_WiresExpectedEffTokensAndSkillsLoaded(t *testing.T) {
 		&rawScore, &totalTools, &skillsInjected, &skillsLoaded, &skillNames, &skillUtil); err != nil {
 		t.Fatalf("read scored row: %v", err)
 	}
-	if rawScore == nil || *rawScore != 71 {
-		t.Fatalf("raw_score = %v, want 71 (ExpectedEffTokens wired)", rawScore)
+	if rawScore == nil || *rawScore != 78 {
+		t.Fatalf("raw_score = %v, want 78 (ExpectedEffTokens and Identity wired)", rawScore)
 	}
 	if totalTools == nil || *totalTools != 5 {
 		t.Fatalf("total_tool_calls = %v, want 5", totalTools)
