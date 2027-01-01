@@ -558,7 +558,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		if rr.ModelAdjScore.Valid && !rr.InfraFailure {
 			addMetric(&ca.ModelAdjScore, int(rr.ModelAdjScore.Int32))
 		}
-		if rr.HarnessLift.Valid {
+		if rr.HarnessLift.Valid && !rr.InfraFailure {
 			addMetric(&ca.Lift, int(rr.HarnessLift.Int32))
 		}
 		if rr.RawScore.Valid && !rr.InfraFailure {
@@ -568,19 +568,19 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			}
 			addMetric(&ca.AdjustedScore, int(adj))
 		}
-		if rr.WorktimeRatio.Valid {
+		if rr.WorktimeRatio.Valid && !rr.InfraFailure {
 			addMetric(&ca.WorktimeRatio, rr.WorktimeRatio.Float64)
 		}
-		if rr.CostPerComplexity.Valid {
+		if rr.CostPerComplexity.Valid && !rr.InfraFailure {
 			addMetric(&ca.CostPerComplexity, rr.CostPerComplexity.Float64)
 		}
-		if rr.TurnsRatio.Valid {
+		if rr.TurnsRatio.Valid && !rr.InfraFailure {
 			addMetric(&ca.TurnsRatio, rr.TurnsRatio.Float64)
 		}
-		if rr.IdentityScore.Valid {
+		if rr.IdentityScore.Valid && !rr.InfraFailure {
 			addMetric(&ca.IdentityScore, int(rr.IdentityScore.Int32))
 		}
-		if rr.CiFirstPass.Valid {
+		if rr.CiFirstPass.Valid && !rr.InfraFailure {
 			addMetric(&ca.FirstPassClean, rr.CiFirstPass.Bool)
 		}
 		if rr.DigestBypassOk.Valid {
@@ -662,7 +662,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 				Lift                                metric
 			}{ModelID: rr.ModelID, Role: role, InitBucket: initB, L5Bucket: l5B}
 		}
-		if rr.HarnessLift.Valid {
+		if rr.HarnessLift.Valid && !rr.InfraFailure {
 			addMetric(&contextCells[ck].Lift, int(rr.HarnessLift.Int32))
 		}
 

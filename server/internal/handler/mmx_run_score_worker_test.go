@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -434,15 +435,18 @@ func TestMmxRunScoreWorker_WiresExpectedEffTokensAndSkillsLoaded(t *testing.T) {
 
 	var rawScore, totalTools, skillsInjected, skillsLoaded *int
 	var skillNames []string
-	var skillUtil *float64
+	var skillUtil, worktimeRatio *float64
 	if err := testPool.QueryRow(ctx, `
-		SELECT raw_score, total_tool_calls, skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio
+		SELECT raw_score, total_tool_calls, skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio, worktime_ratio
 		FROM mmx_run_score WHERE task_id = $1`, taskID).Scan(
-		&rawScore, &totalTools, &skillsInjected, &skillsLoaded, &skillNames, &skillUtil); err != nil {
+		&rawScore, &totalTools, &skillsInjected, &skillsLoaded, &skillNames, &skillUtil, &worktimeRatio); err != nil {
 		t.Fatalf("read scored row: %v", err)
 	}
 	if rawScore == nil || *rawScore != 78 {
 		t.Fatalf("raw_score = %v, want 78 (ExpectedEffTokens and Identity wired)", rawScore)
+	}
+	if worktimeRatio == nil || math.Abs(*worktimeRatio-(7.0/20.0)) > 0.02 {
+		t.Fatalf("worktime_ratio = %v, want ~0.35 (7m / 20m C2 budget)", worktimeRatio)
 	}
 	if totalTools == nil || *totalTools != 5 {
 		t.Fatalf("total_tool_calls = %v, want 5", totalTools)
@@ -726,5 +730,103 @@ func TestMmxRunScoreWorker_DshMissingSessionFallsBackToNoOp(t *testing.T) {
 			t.Fatalf("%s: ttfo=%v totalTools=%v skillsLoaded=%v skillNames=%v skillUtil=%v; want all NULL",
 				tc.name, ttfo, totalTools, skillsLoaded, skillNames, skillUtil)
 		}
+	}
+}
+
+func TestMmxRunScoreWorker_WorktimeRatioAndInfraFailureGuards(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	ctx := context.Background()
+
+	suffix := uuid.NewString()[:8]
+	model := "mmx-wt-model-" + suffix
+	dbfx.Insert(t, "model_tier", testutil.Cols{
+		"workspace_id": testWorkspaceID,
+		"name":         "mmx wt tier " + suffix,
+		"model":        model,
+		"cost_model":   "token_quota",
+		"cost_config":  mmxJSONB(`{"input_per_1m_usd": 3.0, "output_per_1m_usd": 15.0}`),
+	})
+
+	issueID := createIssueForMmxIntake(t, "mmx worktime ratio and infra guard")
+	if w := putMmxIntake(t, issueID, map[string]any{"complexity_tier": "C2"}); w.Code != http.StatusOK {
+		t.Fatalf("PUT intake: %d %s", w.Code, w.Body.String())
+	}
+	agentID := dbfx.Agent(t, "mmx-wt-agent-"+suffix, testRuntimeID)
+
+	goodTask := insertMmxScoreTask(t, agentID, issueID, "completed", "", "", true)
+	infraTask := insertMmxScoreTask(t, agentID, issueID, "failed", "429 rate limit exceeded", "", true)
+	t.Cleanup(func() {
+		for _, id := range []string{goodTask, infraTask} {
+			testPool.Exec(context.Background(), `DELETE FROM task_usage WHERE task_id = $1`, id)
+			testPool.Exec(context.Background(), `DELETE FROM task_step_telemetry WHERE task_id = $1`, id)
+		}
+	})
+
+	for _, id := range []string{goodTask, infraTask} {
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+			VALUES ($1, 'test', $2, 1000000, 0, 0, 0)`, id, model); err != nil {
+			t.Fatalf("insert task_usage: %v", err)
+		}
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO task_step_telemetry (task_id, seq, step_index, event_kind, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, context_tokens, duration_ms, metadata)
+			VALUES ($1, 1, 1, 'step', $2, 1000, 100, 0, 0, 1000, 100, '{}'::jsonb),
+			       ($1, 2, 2, 'step', $2, 1000, 100, 0, 0, 1000, 100, '{}'::jsonb),
+			       ($1, 3, 3, 'step', $2, 1000, 100, 0, 0, 1000, 100, '{}'::jsonb)`, id, model); err != nil {
+			t.Fatalf("insert task_step_telemetry: %v", err)
+		}
+	}
+
+	runMmxWorkerUntilScored(t, []string{goodTask, infraTask})
+
+	// Non-infra task: worktime_ratio = 7m / 20m = 0.35, cost_per_complexity = $3.0 / 1.5 = 2.0, turns_ratio = 15 / 3 = 5.0.
+	// identity_score is derived server-side, while digest_bypass_ok stays NULL.
+	var goodWT, goodCostCx, goodTurns *float64
+	var goodIdentity *int
+	var goodDigest *bool
+	var goodInfra bool
+	if err := testPool.QueryRow(ctx, `
+		SELECT infra_failure, worktime_ratio, cost_per_complexity, turns_ratio, identity_score, digest_bypass_ok
+		FROM mmx_run_score WHERE task_id = $1`, goodTask).Scan(
+		&goodInfra, &goodWT, &goodCostCx, &goodTurns, &goodIdentity, &goodDigest); err != nil {
+		t.Fatalf("read good row: %v", err)
+	}
+	if goodInfra {
+		t.Fatalf("good task infra_failure = true, want false")
+	}
+	if goodWT == nil || math.Abs(*goodWT-(7.0/20.0)) > 0.02 {
+		t.Fatalf("good task worktime_ratio = %v, want ~0.35", goodWT)
+	}
+	if goodCostCx == nil || math.Abs(*goodCostCx-2.0) > 1e-6 {
+		t.Fatalf("good task cost_per_complexity = %v, want 2.0", goodCostCx)
+	}
+	if goodTurns == nil || math.Abs(*goodTurns-5.0) > 1e-6 {
+		t.Fatalf("good task turns_ratio = %v, want 5.0", goodTurns)
+	}
+	if goodIdentity == nil {
+		t.Fatalf("good task identity_score = nil, want derived non-NULL score")
+	}
+	if goodDigest != nil {
+		t.Fatalf("unsourced digest_bypass_ok=%v; want NULL", goodDigest)
+	}
+
+	// Infra-failed task: efficiency ratios must all be NULL.
+	var infraWT, infraCostCx, infraTurns *float64
+	var isInfra bool
+	if err := testPool.QueryRow(ctx, `
+		SELECT infra_failure, worktime_ratio, cost_per_complexity, turns_ratio
+		FROM mmx_run_score WHERE task_id = $1`, infraTask).Scan(
+		&isInfra, &infraWT, &infraCostCx, &infraTurns); err != nil {
+		t.Fatalf("read infra row: %v", err)
+	}
+	if !isInfra {
+		t.Fatalf("infra task infra_failure = false, want true")
+	}
+	if infraWT != nil || infraCostCx != nil || infraTurns != nil {
+		t.Fatalf("infra task efficiency ratios must be NULL: wt=%v costPerCx=%v turns=%v",
+			infraWT, infraCostCx, infraTurns)
 	}
 }

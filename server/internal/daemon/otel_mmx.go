@@ -279,11 +279,16 @@ func mmxOtelChildSource(provider string) string {
 }
 
 // mmxOtelTokenSource names who owns token/cost attributes for the run.
+// Empty for root_only runs (no token emitter configured).
 func mmxOtelTokenSource(childSource string) string {
-	if childSource == mmxChildSourceNative {
+	switch childSource {
+	case mmxChildSourceNative:
 		return "child_native"
+	case mmxChildSourceSynth:
+		return "daemon_synth"
+	default:
+		return ""
 	}
-	return "daemon_synth"
 }
 
 // mmxOtelForcesColdStartMMX reports whether the task must skip the warm pool:
@@ -423,8 +428,10 @@ func (d *Daemon) startOtelTaskMMX(ctx context.Context, task Task, provider strin
 		attribute.String("task.provider", provider),
 		attribute.Bool("warm_pool.enabled", warmPool),
 		attribute.String("mmx.otel_child_source", childSource),
-		attribute.String("mmx.token_source", mmxOtelTokenSource(childSource)),
 	)
+	if tokSource := mmxOtelTokenSource(childSource); tokSource != "" {
+		span.SetAttributes(attribute.String("mmx.token_source", tokSource))
+	}
 	if task.AgentID != "" {
 		span.SetAttributes(attribute.String("task.agent_id", task.AgentID))
 	}
