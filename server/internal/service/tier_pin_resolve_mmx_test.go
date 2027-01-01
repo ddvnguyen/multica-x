@@ -239,7 +239,7 @@ func TestM1332_FailTaskSkipsRetryOnSecondFailure(t *testing.T) {
 	if _, err := s.pool.Exec(ctx, `UPDATE agent_task_queue SET status = 'running', started_at = now() WHERE id = $1`, task1.ID); err != nil {
 		t.Fatalf("mark task1 running: %v", err)
 	}
-	if _, err := s.svc.FailTask(ctx, task1.ID, "network timeout", "", "", "", "provider_network", false, "", ""); err != nil {
+	if _, err := s.svc.FailTask(ctx, task1.ID, "network timeout", "", "", "", taskfailure.ReasonAgentProviderNetwork.String(), false, "", ""); err != nil {
 		t.Fatalf("FailTask 1: %v", err)
 	}
 	tasksAfter1, err := s.qq.ListTasksByIssue(ctx, issueID)
@@ -261,7 +261,7 @@ func TestM1332_FailTaskSkipsRetryOnSecondFailure(t *testing.T) {
 	if _, err := s.pool.Exec(ctx, `UPDATE agent_task_queue SET status = 'running', started_at = now() WHERE id = $1`, retryTask.ID); err != nil {
 		t.Fatalf("mark retry running: %v", err)
 	}
-	if _, err := s.svc.FailTask(ctx, retryTask.ID, "network timeout", "", "", "", "provider_network", false, "", ""); err != nil {
+	if _, err := s.svc.FailTask(ctx, retryTask.ID, "network timeout", "", "", "", taskfailure.ReasonAgentProviderNetwork.String(), false, "", ""); err != nil {
 		t.Fatalf("FailTask 2: %v", err)
 	}
 	tasksAfter2, err := s.qq.ListTasksByIssue(ctx, issueID)
