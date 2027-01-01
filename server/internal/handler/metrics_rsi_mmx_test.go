@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -301,5 +304,128 @@ func TestPutMmxTaskIntake_CrossWorkspaceReturns404(t *testing.T) {
 	w := putMmxIntake(t, foreignIssue, map[string]any{"complexity_tier": "C2"})
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for a foreign-workspace issue, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestParseMmxMetricsWindow_Bounds(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// Default lookback succeeds.
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	if _, _, err := parseMmxMetricsWindow(req, 24*time.Hour); err != nil {
+		t.Fatalf("default window failed: %v", err)
+	}
+
+	// Explicit 90-day window succeeds.
+	q := url.Values{
+		"since": {now.Add(-90 * 24 * time.Hour).Format(time.RFC3339)},
+		"until": {now.Format(time.RFC3339)},
+	}
+	req = httptest.NewRequest(http.MethodGet, "/metrics?"+q.Encode(), nil)
+	if _, _, err := parseMmxMetricsWindow(req, 24*time.Hour); err != nil {
+		t.Fatalf("90-day window failed: %v", err)
+	}
+
+	// Window wider than 90 days is rejected.
+	q = url.Values{
+		"since": {now.Add(-91 * 24 * time.Hour).Format(time.RFC3339)},
+		"until": {now.Format(time.RFC3339)},
+	}
+	req = httptest.NewRequest(http.MethodGet, "/metrics?"+q.Encode(), nil)
+	if _, _, err := parseMmxMetricsWindow(req, 24*time.Hour); err == nil || !strings.Contains(err.Error(), "90 days") {
+		t.Fatalf("expected 90-day error, got %v", err)
+	}
+
+	// Open-ended window starting >90 days ago is rejected.
+	q = url.Values{
+		"since": {now.Add(-91 * 24 * time.Hour).Format(time.RFC3339)},
+	}
+	req = httptest.NewRequest(http.MethodGet, "/metrics?"+q.Encode(), nil)
+	if _, _, err := parseMmxMetricsWindow(req, 24*time.Hour); err == nil || !strings.Contains(err.Error(), "90 days") {
+		t.Fatalf("expected open-ended 90-day error, got %v", err)
+	}
+
+	// Reversed window is rejected.
+	q = url.Values{
+		"since": {now.Format(time.RFC3339)},
+		"until": {now.Add(-time.Hour).Format(time.RFC3339)},
+	}
+	req = httptest.NewRequest(http.MethodGet, "/metrics?"+q.Encode(), nil)
+	if _, _, err := parseMmxMetricsWindow(req, 24*time.Hour); err == nil || !strings.Contains(err.Error(), "after since") {
+		t.Fatalf("expected reversed window error, got %v", err)
+	}
+}
+
+func TestRsiRollupAndSkillToolUsage_RejectWindowOver90Days(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	tooWide := "since=" + url.QueryEscape(now.Add(-91*24*time.Hour).Format(time.RFC3339)) +
+		"&until=" + url.QueryEscape(now.Format(time.RFC3339))
+
+	for name, h := range map[string]http.HandlerFunc{
+		"rsiRollup":      testHandler.rsiRollup,
+		"skillToolUsage": testHandler.skillToolUsage,
+	} {
+		req := newRequest(http.MethodGet, "/api/workspaces/"+testWorkspaceID+"/metrics?"+tooWide, nil)
+		req = withURLParam(asUser(req, testUserID), "id", testWorkspaceID)
+		w := httptest.NewRecorder()
+		h(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s wide window: got %d (%s), want 400", name, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestListMmxRunScores_SummaryOnlyDispatch(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	issueID := createIssueForMmxIntake(t, "mmx run scores summary_only dispatch")
+	insertMmxRunScore(t, issueID, "C2", testutil.Cols{
+		"agent_role":             "engineer",
+		"raw_score":              75,
+		"tools_used_json":        testutil.Raw(`'{"Bash":3}'::jsonb`),
+		"identity_behavior_json": testutil.Raw(`'{"ok":true}'::jsonb`),
+		"total_tool_calls":       3,
+		"tool_error_rate":        0.0,
+		"skills_injected":        2,
+		"skills_loaded":          1,
+		"context_manifest_json":  testutil.Raw(`'{"sources":[{"kind":"skill","name":"x"}]}'::jsonb`),
+	})
+
+	detailKeys := []string{"tools_used_json", "identity_behavior_json", "total_tool_calls", "tool_error_rate", "skills_injected", "skills_loaded"}
+
+	var summary struct {
+		RunScores []map[string]any `json:"run_scores"`
+	}
+	getMmxMetrics(t, testHandler.listMmxRunScores, testUserID, "issue_id="+issueID, &summary)
+	if len(summary.RunScores) != 1 {
+		t.Fatalf("summary len = %d, want 1", len(summary.RunScores))
+	}
+	for _, k := range detailKeys {
+		if _, exists := summary.RunScores[0][k]; exists {
+			t.Errorf("default summary_only=true leaked detail key %q", k)
+		}
+	}
+	if _, exists := summary.RunScores[0]["context_manifest_json"]; exists {
+		t.Errorf("default summary_only=true leaked context_manifest_json")
+	}
+
+	var detail struct {
+		RunScores []map[string]any `json:"run_scores"`
+	}
+	getMmxMetrics(t, testHandler.listMmxRunScores, testUserID, "issue_id="+issueID+"&summary_only=false", &detail)
+	if len(detail.RunScores) != 1 {
+		t.Fatalf("detail len = %d, want 1", len(detail.RunScores))
+	}
+	for _, k := range detailKeys {
+		if _, exists := detail.RunScores[0][k]; !exists {
+			t.Errorf("summary_only=false missing detail key %q", k)
+		}
+	}
+	if _, exists := detail.RunScores[0]["context_manifest_json"]; exists {
+		t.Errorf("summary_only=false leaked context_manifest_json")
 	}
 }

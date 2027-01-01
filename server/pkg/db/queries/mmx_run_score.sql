@@ -148,23 +148,32 @@ SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, ti
 FROM mmx_run_score
 WHERE task_id = $1;
 
--- name: ListMmxRunScores :many
-SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, tier_id,
-    model_id, model_quality, warm_session, complexity_tier,
-    init_hash, context_manifest_json, digest_bypass_ok,
-    queue_wait_sec, wall_clock_sec, active_worktime_sec, time_to_first_output_sec,
-    worktime_ratio, lease_extensions_count,
-    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_hit_ratio,
-    effective_tokens, cost_usd_est, cost_model, cost_per_complexity, init_context_tokens,
-    init_budget_ok, context_peak_pct,
-    turns_count, steps_count, turns_ratio, compaction_count, subagent_spawns,
-    tools_used_json, mcp_servers_used, total_tool_calls, tool_error_count, tool_error_rate,
-    repeat_tool_loops,
-    skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio,
-    identity_behavior_json, identity_score,
-    outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
-    handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
-    model_adj_score, model_fit, fast_path, created_at, updated_at
+-- name: ListMmxRunScoreSummaries :many
+SELECT id, task_id, issue_id, workspace_id, agent_role, model_quality,
+    complexity_tier, raw_score, retro_adjustment, expected_score, harness_lift,
+    model_adj_score, model_fit, infra_failure, identity_score, created_at
+FROM mmx_run_score
+WHERE mmx_run_score.workspace_id = $1
+  AND (sqlc.narg('issue_id')::uuid IS NULL OR mmx_run_score.issue_id = sqlc.narg('issue_id')::uuid)
+  AND (sqlc.narg('agent_role')::text IS NULL OR mmx_run_score.agent_role = sqlc.narg('agent_role')::text)
+  AND (sqlc.narg('complexity_tier')::text IS NULL OR mmx_run_score.complexity_tier = sqlc.narg('complexity_tier')::text)
+  AND (sqlc.narg('since')::timestamptz IS NULL OR mmx_run_score.created_at >= sqlc.narg('since')::timestamptz)
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
+    SELECT 1 FROM issue hidden_issue
+    WHERE hidden_issue.id = mmx_run_score.issue_id
+      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])
+  ))
+  AND (sqlc.narg('issue_ids')::uuid[] IS NULL OR mmx_run_score.issue_id = ANY(sqlc.narg('issue_ids')::uuid[]))
+  AND (sqlc.narg('task_ids')::uuid[] IS NULL OR mmx_run_score.task_id = ANY(sqlc.narg('task_ids')::uuid[]))
+ORDER BY mmx_run_score.created_at DESC
+LIMIT sqlc.arg('limit_count')::int;
+
+-- name: ListMmxRunScoreDetails :many
+SELECT id, task_id, issue_id, workspace_id, agent_role, model_quality,
+    complexity_tier, raw_score, retro_adjustment, expected_score, harness_lift,
+    model_adj_score, model_fit, infra_failure, identity_score, created_at,
+    tools_used_json, identity_behavior_json, total_tool_calls, tool_error_rate,
+    skills_injected, skills_loaded
 FROM mmx_run_score
 WHERE mmx_run_score.workspace_id = $1
   AND (sqlc.narg('issue_id')::uuid IS NULL OR mmx_run_score.issue_id = sqlc.narg('issue_id')::uuid)
@@ -193,6 +202,8 @@ FROM (
     FROM mmx_run_score
     CROSS JOIN LATERAL jsonb_object_keys(mmx_run_score.tools_used_json) AS k(name)
     WHERE mmx_run_score.workspace_id = $1
+      AND (sqlc.narg('since')::timestamptz IS NULL OR mmx_run_score.created_at >= sqlc.narg('since')::timestamptz)
+      AND (sqlc.narg('until')::timestamptz IS NULL OR mmx_run_score.created_at < sqlc.narg('until')::timestamptz)
       AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
         SELECT 1 FROM issue hidden_issue
         WHERE hidden_issue.id = mmx_run_score.issue_id
@@ -203,6 +214,8 @@ FROM (
     FROM mmx_run_score
     CROSS JOIN LATERAL unnest(mmx_run_score.skills_loaded_names) AS s(name)
     WHERE mmx_run_score.workspace_id = $1
+      AND (sqlc.narg('since')::timestamptz IS NULL OR mmx_run_score.created_at >= sqlc.narg('since')::timestamptz)
+      AND (sqlc.narg('until')::timestamptz IS NULL OR mmx_run_score.created_at < sqlc.narg('until')::timestamptz)
       AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
         SELECT 1 FROM issue hidden_issue
         WHERE hidden_issue.id = mmx_run_score.issue_id
