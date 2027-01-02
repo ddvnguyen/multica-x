@@ -630,6 +630,13 @@ func (p *Proxy) lookupRecords(w http.ResponseWriter, ctx context.Context, ids []
 			_, _ = w.Write(raw)
 			return
 		}
+		var out struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(raw, &out) != nil || out.ID != id {
+			missing = append(missing, id)
+			continue
+		}
 		records = append(records, json.RawMessage(raw))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"records": records, "missing": missing})

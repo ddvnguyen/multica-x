@@ -676,3 +676,44 @@ func TestMachineIdentityReadsStayOpenWithoutCredential(t *testing.T) {
 		})
 	}
 }
+
+func TestLookupRecordsTreatsMismatchedIDAsMissing(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/team/v1/memory/mem_1":
+			_, _ = io.WriteString(w, `{"id":"mem_1","workspaceId":"multica:ws:ws-a"}`)
+		case "/team/v1/memory/usage":
+			// Static GET route payload has no matching record id.
+			_, _ = io.WriteString(w, `{"byHome":[],"total":5}`)
+		case "/team/v1/memory/inject":
+			// Static GET route payload has a different id.
+			_, _ = io.WriteString(w, `{"id":"other_id","entries":[]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"ok":false,"code":"NOT_FOUND"}`)
+		}
+	}))
+	defer backend.Close()
+	req := httptest.NewRequest(http.MethodPost, "http://app.test/team/v1/memory/get", strings.NewReader(`{"ids":["mem_1","usage","inject"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	New(backend.URL).Serve(res, req, Identity{WorkspaceID: "ws-a", ActorID: "user-a"}, "/team/v1/memory/get")
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d body %s, want 200", res.Code, res.Body.String())
+	}
+	var out struct {
+		Records []struct {
+			ID string `json:"id"`
+		} `json:"records"`
+		Missing []string `json:"missing"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode response: %v body=%s", err, res.Body.String())
+	}
+	if len(out.Records) != 1 || out.Records[0].ID != "mem_1" {
+		t.Fatalf("records = %+v, want only mem_1", out.Records)
+	}
+	if len(out.Missing) != 2 || out.Missing[0] != "usage" || out.Missing[1] != "inject" {
+		t.Fatalf("missing = %v, want [usage inject]", out.Missing)
+	}
+}
