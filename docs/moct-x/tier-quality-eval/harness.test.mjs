@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
 import { aggregateRecords, computeABSummary, WEIGHT } from './compute.mjs';
-import { rubricKeyFor } from './grade_rubric.mjs';
+import { renderPrompt, rubricKeyFor } from './grade_rubric.mjs';
 import {
   archiveTranscript,
   buildOmpArgs,
@@ -176,6 +176,114 @@ test('computeABSummary reports pass-rate lift, harm-rate, and tool-call delta', 
   assert.deepEqual(ab.unchanged_tasks, ['G1']);
   assert.equal(ab.tool_call_delta, -1);
   assert.equal(ab.tool_call_delta_pct, -25);
+});
+
+test('aggregateRecords records mean per-task cost and propagates partial errors/kills', () => {
+  const recs = [
+    { task: 'G1', attempt: 1, pass: true, cost_usd: 0.01, total_tokens: 100, tool_calls: 2 },
+    { task: 'G1', attempt: 2, pass: false, cost_usd: 0.02, total_tokens: 200, tool_calls: 4 },
+    { task: 'G2', attempt: 1, pass: true, cost_usd: 0.03, killed: 'timeout' },
+    { task: 'G3', attempt: 1, pass: false, cost_usd: 0.04, error: 'boom' },
+    { task: 'G4', attempt: 1, pass: true, cost_usd: 0.05 },
+    { task: 'G4', attempt: 2, pass: false, cost_usd: 0.07, killed: 'timeout' },
+  ];
+  const agg = aggregateRecords(recs, {}, 't');
+  const byTask = Object.fromEntries(agg.per_task.map((t) => [t.task, t]));
+  assert.equal(byTask.G1.cost_usd, 0.015);
+  assert.equal(byTask.G1.error, null);
+  assert.equal(byTask.G1.killed, null);
+  assert.equal(byTask.G2.cost_usd, 0.03);
+  assert.equal(byTask.G2.killed, 'timeout');
+  assert.ok(byTask.G2.error);
+  assert.equal(byTask.G3.error, 'boom');
+  assert.equal(byTask.G3.killed, null);
+  // Repeat run: a single killed attempt marks the whole task errored.
+  assert.equal(byTask.G4.attempts, 2);
+  assert.equal(byTask.G4.cost_usd, 0.06);
+  assert.equal(byTask.G4.killed, 'timeout');
+  assert.ok(byTask.G4.error);
+  // Aggregate single-arm cost field stays the total across runs.
+  assert.equal(agg.cost_usd, 0.22);
+});
+
+test('A/B cost and token deltas only use paired tasks and exclude infra errors', () => {
+  const rubric = { V1: { score: 1 } };
+  const control = aggregateRecords([
+    { task: 'G1', arm: 'control', pass: true, total_tokens: 100, tool_calls: 2, cost_usd: 0.01 },
+    { task: 'G2', arm: 'control', pass: true, total_tokens: 100, tool_calls: 2, cost_usd: 0.2 },
+    { task: 'G3', arm: 'control', pass: true, total_tokens: 100, tool_calls: 2, cost_usd: 5 },
+    { task: 'V1', arm: 'control', pass: false, total_tokens: 100, tool_calls: 2, cost_usd: 2, killed: 'timeout' },
+  ], rubric, 'c');
+  const treatment = aggregateRecords([
+    { task: 'G1', arm: 'treatment', pass: true, total_tokens: 120, tool_calls: 3, cost_usd: 0.03 },
+    { task: 'G2', arm: 'treatment', pass: false, total_tokens: 140, tool_calls: 1, cost_usd: 0.25, error: 'boom' },
+    { task: 'V1', arm: 'treatment', pass: true, total_tokens: 100, tool_calls: 2, cost_usd: 3 },
+  ], rubric, 't');
+  const ab = computeABSummary(control, treatment);
+  assert.equal(ab.paired_tasks, 1);
+  assert.equal(ab.infra_excluded, 2);
+  assert.deepEqual(ab.infra_excluded_tasks, ['G2', 'V1']);
+  assert.deepEqual(ab.unchanged_tasks, ['G1']);
+  assert.deepEqual(ab.improved_tasks, []);
+  assert.deepEqual(ab.harmed_tasks, []);
+  assert.equal(ab.cost_delta_usd, 0.02);
+  assert.equal(ab.token_delta, 20);
+  assert.equal(ab.control_mean_tool_calls, 2);
+  assert.equal(ab.treatment_mean_tool_calls, 3);
+});
+
+test('ungraded pairs do not leak cost or tokens into A/B deltas', () => {
+  const rubric = { V1: { score: 1 }, V2: { score: 1 } };
+  const control = aggregateRecords([
+    { task: 'G1', arm: 'control', pass: true, total_tokens: 100, tool_calls: 2, cost_usd: 0.01 },
+    { task: 'V1', arm: 'control', pass: false, total_tokens: 50, tool_calls: 1, cost_usd: 0.02 },
+  ], rubric, 'c');
+  const treatment = aggregateRecords([
+    { task: 'G1', arm: 'treatment', pass: true, total_tokens: 110, tool_calls: 2, cost_usd: 0.04 },
+    { task: 'V1', arm: 'treatment', pass: true, total_tokens: 9999, tool_calls: 99, cost_usd: 50 },
+  ], { V1: { score: null } }, 't');
+  const ab = computeABSummary(control, treatment);
+  assert.deepEqual(ab.ungraded_tasks, ['V1']);
+  assert.equal(ab.paired_tasks, 1);
+  assert.equal(ab.infra_excluded, 0);
+  assert.equal(ab.cost_delta_usd, 0.03);
+  assert.equal(ab.token_delta, 10);
+});
+
+test('empty paired set returns zero metrics instead of NaN', () => {
+  const rubric = { V1: { score: null } };
+  const control = aggregateRecords([
+    { task: 'G1', arm: 'control', pass: true, total_tokens: 100, tool_calls: 2, cost_usd: 0.05, error: 'boom' },
+    { task: 'V1', arm: 'control', pass: false, total_tokens: 50, tool_calls: 1, cost_usd: 10 },
+  ], rubric, 'c');
+  const treatment = aggregateRecords([
+    { task: 'G1', arm: 'treatment', pass: true, total_tokens: 100, tool_calls: 2, cost_usd: 0.05, killed: 'timeout' },
+    { task: 'V1', arm: 'treatment', pass: true, total_tokens: 50, tool_calls: 1, cost_usd: 10 },
+  ], rubric, 't');
+  const ab = computeABSummary(control, treatment);
+  assert.equal(ab.paired_tasks, 0);
+  assert.equal(ab.infra_excluded, 1);
+  assert.deepEqual(ab.infra_excluded_tasks, ['G1']);
+  for (const key of [
+    'pass_rate_lift', 'harm_rate', 'win_rate', 'cost_delta_usd', 'token_delta',
+    'tool_call_delta', 'control_pass_rate', 'treatment_pass_rate', 'control_mean_tool_calls',
+    'treatment_mean_tool_calls',
+  ]) {
+    assert.ok(Number.isFinite(ab[key]), `${key} is not finite: ${ab[key]}`);
+    assert.equal(ab[key], 0, key);
+  }
+});
+
+test('renderPrompt injects answers literally without replacement-pattern corruption', () => {
+  const rubrics = {
+    V1: { ask: 'Explain the bug.', pass_1: ['Names the race'], partial_05: ['Partial'] },
+  };
+  for (const answer of ['$&', '$$', "$'", '$`', "cost $& and $$ and $' and $` done"]) {
+    const prompt = renderPrompt(rubrics, 'V1', answer);
+    assert.ok(prompt.includes(`<answer>\n${answer}\n</answer>`), `answer not preserved: ${answer}`);
+    assert.ok(!prompt.includes('<<<ANSWER>>>'), 'placeholder left in prompt');
+    assert.ok(prompt.includes('Explain the bug.'), 'rubric context missing');
+  }
 });
 
 test('buildOmpArgs isolates both arms identically', () => {

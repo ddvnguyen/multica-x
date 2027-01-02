@@ -51,6 +51,12 @@ function buildPrompt(rubrics, task) {
   ].join('\n');
 }
 
+// Use a replacer function so `$&`, `$\``, `$'`, and `$$` in the answer are
+// inserted literally instead of being interpreted as replacement patterns.
+export function renderPrompt(rubrics, task, answer) {
+  return buildPrompt(rubrics, task).replace('<<<ANSWER>>>', () => answer);
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const args = process.argv.slice(2);
@@ -113,7 +119,7 @@ if (isMain) {
       fs.writeFileSync(outFile, JSON.stringify(prev, null, 2));
       continue;
     }
-    const prompt = buildPrompt(rubrics, rec.task).replace('<<<ANSWER>>>', answer);
+    const prompt = renderPrompt(rubrics, rec.task, answer);
     const r = spawnSync('omp', ['-p', '--no-session', '--mode', 'text', '--no-skills', '--no-rules', '--model', grader, '--cwd', here, prompt], {
       encoding: 'utf8', timeout: 240000, input: '',
     });
