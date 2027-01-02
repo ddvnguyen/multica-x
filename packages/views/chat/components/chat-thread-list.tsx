@@ -195,12 +195,31 @@ export function ChatThreadList({
     setConfirmingStopId(null);
   }, [confirmingStopId, pendingTaskBySessionId]);
 
+  const isDeletingSession = (id: string) =>
+    deleteSession.isPending && deleteSession.variables === id;
+  const isUpdatingSession = (id: string) =>
+    updateSession.isPending && updateSession.variables?.sessionId === id;
+  const isPinningSession = (id: string) =>
+    setPinned.isPending && setPinned.variables?.sessionId === id;
+  const isArchivingSession = (id: string) =>
+    setArchived.isPending && setArchived.variables?.sessionId === id;
+
   const handleConfirmDelete = (session: ChatSession) => {
     const sessionId = session.id;
-    if (activeSessionId === sessionId) setActiveSession(null);
-    deleteSession.mutate(sessionId, {
-      onSettled: () => setConfirmingDeleteId(null),
-    });
+    if (isDeletingSession(sessionId)) return;
+    deleteSession
+      .mutateAsync(sessionId)
+      .then(
+        () => {
+          if (useChatStore.getState().activeSessionId === sessionId) {
+            setActiveSession(null);
+          }
+          setConfirmingDeleteId((current) => (current === sessionId ? null : current));
+        },
+        () => {
+          toast.error(t(($) => $.header.delete_failed_toast));
+        },
+      );
   };
 
   const handleConfirmStop = (
@@ -227,12 +246,14 @@ export function ChatThreadList({
         }
         apiLogger.info("cancelTask.success (list row)", { taskId: task.task_id, sessionId: session.id });
       },
-      (err) =>
-        apiLogger.warn("cancelTask.error (list row; task may have already finished)", {
+      (err) => {
+        apiLogger.warn("cancelTask.error (list row)", {
           taskId: task.task_id,
           sessionId: session.id,
           err,
-        }),
+        });
+        toast.error(t(($) => $.session_history.stop_failed_toast));
+      },
     ).finally(() => {
       queryClient.invalidateQueries({ queryKey: chatKeys.pendingTasks(wsId) });
       queryClient.invalidateQueries({ queryKey: chatKeys.pendingTask(session.id) });
@@ -252,14 +273,22 @@ export function ChatThreadList({
             key: "unarchive",
             icon: <ArchiveRestore className="size-3.5" />,
             label: t(($) => $.list.unarchive),
-            onSelect: () =>
-              setArchived.mutate({ sessionId: session.id, archived: false }),
+            disabled: isArchivingSession(session.id) || isDeletingSession(session.id),
+            onSelect: () => {
+              if (isArchivingSession(session.id)) return;
+              setArchived
+                .mutateAsync({ sessionId: session.id, archived: false })
+                .catch(() => {
+                  toast.error(t(($) => $.header.unarchive_failed_toast));
+                });
+            },
           },
           {
             key: "delete",
             icon: <Trash2 className="size-3.5" />,
             label: t(($) => $.session_history.row_delete_aria),
             danger: true,
+            disabled: isDeletingSession(session.id) || isArchivingSession(session.id),
             onSelect: () => setConfirmingDeleteId(session.id),
           },
         ]
@@ -270,8 +299,20 @@ export function ChatThreadList({
             label: session.pinned
               ? t(($) => $.list.unpin)
               : t(($) => $.list.pin),
-            onSelect: () =>
-              setPinned.mutate({ sessionId: session.id, pinned: !session.pinned }),
+            disabled: isPinningSession(session.id),
+            onSelect: () => {
+              if (isPinningSession(session.id)) return;
+              const nextPinned = !session.pinned;
+              setPinned
+                .mutateAsync({ sessionId: session.id, pinned: nextPinned })
+                .catch(() => {
+                  toast.error(
+                    nextPinned
+                      ? t(($) => $.list.pin_failed_toast)
+                      : t(($) => $.list.unpin_failed_toast),
+                  );
+                });
+            },
           },
           pendingTaskBySessionId.has(session.id)
             ? {
@@ -285,6 +326,7 @@ export function ChatThreadList({
                 key: "archive",
                 icon: <Archive className="size-3.5" />,
                 label: t(($) => $.list.archive),
+                disabled: isArchivingSession(session.id),
                 onSelect: () => onArchive(session),
               },
         ];
@@ -299,6 +341,7 @@ export function ChatThreadList({
         key: "rename",
         icon: <Pencil className="size-3.5" />,
         label: t(($) => $.header.rename),
+        disabled: isUpdatingSession(session.id),
         onSelect: () => setRenamingId(session.id),
       },
       ...(href && getShareableUrl
@@ -322,7 +365,11 @@ export function ChatThreadList({
     setRenamingId(null);
     const title = value.trim();
     if (!title || title === (session.title ?? "")) return;
-    updateSession.mutate({ sessionId: session.id, title });
+    updateSession
+      .mutateAsync({ sessionId: session.id, title })
+      .catch(() => {
+        toast.error(t(($) => $.header.rename_failed_toast));
+      });
   };
 
   const renderRow = (session: ChatSession) => {
@@ -544,11 +591,11 @@ export function ChatThreadList({
                   label={t(($) => $.session_history.delete_dialog.title)}
                   cancelText={t(($) => $.session_history.delete_dialog.cancel)}
                   confirmText={
-                    deleteSession.isPending
+                    isDeletingSession(session.id)
                       ? t(($) => $.session_history.delete_dialog.confirming)
                       : t(($) => $.session_history.delete_dialog.confirm)
                   }
-                  pending={deleteSession.isPending}
+                  pending={isDeletingSession(session.id)}
                   onCancel={() => setConfirmingDeleteId(null)}
                   onConfirm={() => handleConfirmDelete(session)}
                 />
@@ -621,6 +668,7 @@ export function ChatThreadList({
                 icon={action.icon}
                 label={action.label}
                 danger={action.danger}
+                disabled={action.disabled}
                 onClick={action.onSelect}
               />
             ))}
@@ -722,11 +770,13 @@ function RowAction({
   label,
   onClick,
   danger,
+  disabled,
 }: {
   icon: React.ReactNode;
   label: string;
   onClick: () => void;
   danger?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <DeferredTooltip
@@ -735,6 +785,7 @@ function RowAction({
         <button
           type="button"
           aria-label={label}
+          disabled={disabled}
           onPointerDown={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -742,10 +793,10 @@ function RowAction({
           onClick={(e) => {
             e.stopPropagation();
             e.preventDefault();
-            onClick();
+            if (!disabled) onClick();
           }}
           className={cn(
-            "inline-flex size-7 items-center justify-center rounded-xs text-muted-foreground transition-colors focus-visible:outline-none",
+            "inline-flex size-7 items-center justify-center rounded-xs text-muted-foreground transition-colors focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50",
             danger
               ? "hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive"
               : "hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground",

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { motion } from "motion/react";
 import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil, Square, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -685,7 +686,11 @@ function SessionDropdown({
     // server would reject a blank title anyway, and an unchanged title would
     // just bump updated_at for no user-visible reason.
     if (!trimmed || trimmed === current?.title) return;
-    updateSession.mutate({ sessionId, title: trimmed });
+    updateSession
+      .mutateAsync({ sessionId, title: trimmed })
+      .catch(() => {
+        toast.error(t(($) => $.header.rename_failed_toast));
+      });
   };
 
   const handleSelectSession = (session: ChatSession) => {
@@ -721,12 +726,14 @@ function SessionDropdown({
         }
         apiLogger.info("cancelTask.success (history row)", { taskId: task.task_id, sessionId: session.id });
       },
-      (err) =>
-        apiLogger.warn("cancelTask.error (history row; task may have already finished)", {
+      (err) => {
+        apiLogger.warn("cancelTask.error (history row)", {
           taskId: task.task_id,
           sessionId: session.id,
           err,
-        }),
+        });
+        toast.error(t(($) => $.session_history.stop_failed_toast));
+      },
     ).finally(() => {
       queryClient.invalidateQueries({ queryKey: chatKeys.pendingTasks(wsId) });
       queryClient.invalidateQueries({ queryKey: chatKeys.pendingTask(session.id) });

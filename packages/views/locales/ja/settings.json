@@ -2634,7 +2634,10 @@
       "copied": "コピーしました",
       "copy_failed": "コピーできませんでした",
       "retry_failed": "この録音を文字起こしできませんでした",
-      "show_more": "さらに表示"
+      "show_more": "さらに表示",
+      "clear_failed": "履歴を消去できませんでした",
+      "delete_failed": "録音を削除できませんでした",
+      "retention_failed": "保存期間の設定を更新できませんでした"
     }
   },
   "private_projects": {

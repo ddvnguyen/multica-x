@@ -112,6 +112,7 @@ export function VoiceHistorySection() {
   const entries = useHistory(api);
   const keepHistory = useVoiceSettingsStore((state) => state.keepHistory);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
   if (!api) return null;
   return (
     <SettingsSection
@@ -119,7 +120,7 @@ export function VoiceHistorySection() {
       anchor="voice-history"
       action={
         entries && entries.length > 0 ? (
-          <Button size="xs" variant="outline" onClick={() => setConfirmClear(true)}>
+          <Button size="xs" variant="outline" disabled={clearing} onClick={() => setConfirmClear(true)}>
             {t(($) => $.voice_input.history.clear)}
           </Button>
         ) : undefined
@@ -137,15 +138,39 @@ export function VoiceHistorySection() {
           </p>
         </SettingsCard>
       ) : null}
-      <AlertDialog open={confirmClear} onOpenChange={setConfirmClear}>
+      <AlertDialog
+        open={confirmClear}
+        onOpenChange={(open) => {
+          if (!open && !clearing) setConfirmClear(false);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t(($) => $.voice_input.history.clear_dialog.title)}</AlertDialogTitle>
             <AlertDialogDescription>{t(($) => $.voice_input.history.clear_dialog.description)}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t(($) => $.voice_input.history.clear_dialog.cancel)}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => void api.clear()}>
+            <AlertDialogCancel disabled={clearing}>
+              {t(($) => $.voice_input.history.clear_dialog.cancel)}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={clearing}
+              aria-busy={clearing}
+              onClick={async (e) => {
+                e.preventDefault();
+                if (clearing) return;
+                setClearing(true);
+                try {
+                  await api.clear();
+                  setConfirmClear(false);
+                } catch {
+                  toast.error(t(($) => $.voice_input.history.clear_failed));
+                } finally {
+                  setClearing(false);
+                }
+              }}
+            >
               {t(($) => $.voice_input.history.clear)}
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -159,6 +184,7 @@ function KeepHistoryRow({ api }: { api: LocalVoiceHistoryAPI }) {
   const { t } = useT("settings");
   const keepHistory = useVoiceSettingsStore((state) => state.keepHistory);
   const update = useVoiceSettingsStore((state) => state.update);
+  const [updating, setUpdating] = useState(false);
   const label = t(($) => $.voice_input.history.keep.title);
   const options = VOICE_HISTORY_RETENTIONS.map((value) => ({
     value,
@@ -174,14 +200,24 @@ function KeepHistoryRow({ api }: { api: LocalVoiceHistoryAPI }) {
       <Select
         items={options}
         value={keepHistory}
-        onValueChange={(next) => {
-          if (!next) return;
+        disabled={updating}
+        onValueChange={async (next) => {
+          if (!next || updating) return;
+          const prev = keepHistory;
           const retention = next as VoiceHistoryRetention;
           update({ keepHistory: retention });
-          void api.setRetention(voiceHistoryDays(retention));
+          setUpdating(true);
+          try {
+            await api.setRetention(voiceHistoryDays(retention));
+          } catch {
+            update({ keepHistory: prev });
+            toast.error(t(($) => $.voice_input.history.retention_failed));
+          } finally {
+            setUpdating(false);
+          }
         }}
       >
-        <SelectTrigger size="sm" className="w-full" aria-label={label}>
+        <SelectTrigger size="sm" className="w-full" aria-label={label} disabled={updating}>
           <SelectValue>{options.find((option) => option.value === keepHistory)?.label}</SelectValue>
         </SelectTrigger>
         <SelectContent align="end">
@@ -200,6 +236,7 @@ function HistoryList({ api, entries }: { api: LocalVoiceHistoryAPI; entries: Voi
   const { t } = useT("settings");
   const locale = useLocale();
   const [shown, setShown] = useState(PAGE);
+  const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
   const player = usePlayer(api);
   const modelId = useVoiceSettingsStore((state) => state.modelId);
   const canTranscribe = pickVoiceModel(useVoiceModels(), modelId) !== null;
@@ -238,6 +275,21 @@ function HistoryList({ api, entries }: { api: LocalVoiceHistoryAPI; entries: Voi
   const copy = async (text: string) => {
     if (await copyText(text)) toast.success(t(($) => $.voice_input.history.copied));
     else toast.error(t(($) => $.voice_input.history.copy_failed));
+  };
+  const remove = async (id: string) => {
+    if (deletingIds.has(id)) return;
+    setDeletingIds((prev) => new Set(prev).add(id));
+    try {
+      await api.remove(id);
+    } catch {
+      toast.error(t(($) => $.voice_input.history.delete_failed));
+    } finally {
+      setDeletingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
   };
 
   return (
@@ -314,7 +366,9 @@ function HistoryList({ api, entries }: { api: LocalVoiceHistoryAPI; entries: Voi
                     size="icon-sm"
                     className="hover:text-destructive"
                     label={t(($) => $.voice_input.history.actions.delete)}
-                    onClick={() => void api.remove(entry.id)}
+                    disabled={deletingIds.has(entry.id)}
+                    aria-busy={deletingIds.has(entry.id)}
+                    onClick={() => void remove(entry.id)}
                   >
                     <Trash2 />
                   </IconButton>

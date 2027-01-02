@@ -2657,7 +2657,10 @@
       "copied": "Copié",
       "copy_failed": "Impossible de copier",
       "retry_failed": "Impossible de transcrire cet enregistrement",
-      "show_more": "Afficher plus"
+      "show_more": "Afficher plus",
+      "clear_failed": "Impossible d’effacer l’historique",
+      "delete_failed": "Impossible de supprimer l’enregistrement",
+      "retention_failed": "Impossible de mettre à jour la durée de conservation"
     }
   },
   "private_projects": {

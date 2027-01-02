@@ -1,6 +1,7 @@
 "use client";
 
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { Archive, ArchiveRestore, ChevronDown, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
@@ -82,6 +83,11 @@ export function ChatSessionHeader({
   const v1Enabled = useAppShell()?.v1Enabled ?? false;
 
   const isArchived = session.status === "archived";
+  const isDeleting = deleteSession.isPending && deleteSession.variables === session.id;
+  const isRenamePending =
+    updateSession.isPending && updateSession.variables?.sessionId === session.id;
+  const isArchivePending =
+    setArchived.isPending && setArchived.variables?.sessionId === session.id;
 
   const [editing, setEditing] = useState(false);
   const [titleMenuOpen, setTitleMenuOpen] = useState(false);
@@ -89,6 +95,7 @@ export function ChatSessionHeader({
   const [draft, setDraft] = useState(session.title ?? "");
   const inputRef = useRef<HTMLInputElement>(null);
   const isComposingRef = useRef(false);
+  const deletingRef = useRef(false);
   // A browser can blur the input before it emits compositionend. Remember
   // that intent so the final composed value is committed, not the draft.
   const commitAfterCompositionRef = useRef(false);
@@ -131,6 +138,7 @@ export function ChatSessionHeader({
   };
 
   const startRename = () => {
+    if (isRenamePending) return;
     clearPendingBlurCommit();
     isComposingRef.current = false;
     commitAfterCompositionRef.current = false;
@@ -146,24 +154,59 @@ export function ChatSessionHeader({
     setEditing(false);
     const trimmed = raw.trim();
     if (!trimmed || trimmed === session.title) return;
-    updateSession.mutate({ sessionId: session.id, title: trimmed });
+    updateSession
+      .mutateAsync({ sessionId: session.id, title: trimmed })
+      .catch(() => {
+        toast.error(t(($) => $.header.rename_failed_toast));
+      });
   };
 
   const doDelete = () => {
-    setConfirmDelete(false);
-    setActiveSession(null);
-    deleteSession.mutate(session.id);
+    if (isDeleting || deletingRef.current) return;
+    const sessionId = session.id;
+    deletingRef.current = true;
+    deleteSession
+      .mutateAsync(sessionId)
+      .then(
+        () => {
+          if (useChatStore.getState().activeSessionId === sessionId) {
+            setActiveSession(null);
+          }
+          setConfirmDelete(false);
+        },
+        () => {
+          toast.error(t(($) => $.header.delete_failed_toast));
+        },
+      )
+      .finally(() => {
+        deletingRef.current = false;
+      });
   };
 
-  const doArchive = () =>
-    onArchive
-      ? onArchive(session)
-      : setArchived.mutate({ sessionId: session.id, archived: true });
-  const doUnarchive = () => setArchived.mutate({ sessionId: session.id, archived: false });
+  const doArchive = () => {
+    if (onArchive) {
+      onArchive(session);
+      return;
+    }
+    if (isArchivePending) return;
+    setArchived
+      .mutateAsync({ sessionId: session.id, archived: true })
+      .catch(() => {
+        toast.error(t(($) => $.header.archive_failed_toast));
+      });
+  };
+  const doUnarchive = () => {
+    if (isArchivePending) return;
+    setArchived
+      .mutateAsync({ sessionId: session.id, archived: false })
+      .catch(() => {
+        toast.error(t(($) => $.header.unarchive_failed_toast));
+      });
+  };
 
   const sessionMenuItems = (
     <>
-      <DropdownMenuItem onClick={startRename}>
+      <DropdownMenuItem onClick={startRename} disabled={isRenamePending}>
         <Pencil className="h-4 w-4" />
         {t(($) => $.header.rename)}
       </DropdownMenuItem>
@@ -184,18 +227,22 @@ export function ChatSessionHeader({
       <DropdownMenuSeparator />
       {isArchived ? (
         <>
-          <DropdownMenuItem onClick={doUnarchive}>
+          <DropdownMenuItem onClick={doUnarchive} disabled={isArchivePending || isDeleting}>
             <ArchiveRestore className="h-4 w-4" />
             {t(($) => $.header.unarchive)}
           </DropdownMenuItem>
           {/* Hard delete is offered only once a chat is archived. */}
-          <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
+          <DropdownMenuItem
+            variant="destructive"
+            disabled={isDeleting || isArchivePending}
+            onClick={() => setConfirmDelete(true)}
+          >
             <Trash2 className="h-4 w-4" />
             {t(($) => $.header.delete)}
           </DropdownMenuItem>
         </>
       ) : (
-        <DropdownMenuItem onClick={doArchive}>
+        <DropdownMenuItem onClick={doArchive} disabled={isArchivePending}>
           <Archive className="h-4 w-4" />
           {t(($) => $.header.archive)}
         </DropdownMenuItem>
@@ -340,19 +387,30 @@ export function ChatSessionHeader({
         }
       />
 
-      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+      <AlertDialog
+        open={confirmDelete}
+        onOpenChange={(open) => {
+          if (!open && !isDeleting) setConfirmDelete(false);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t(($) => $.session_history.delete_dialog.title)}</AlertDialogTitle>
             <AlertDialogDescription>{title}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t(($) => $.session_history.delete_dialog.cancel)}</AlertDialogCancel>
+            <AlertDialogCancel disabled={isDeleting}>
+              {t(($) => $.session_history.delete_dialog.cancel)}
+            </AlertDialogCancel>
             <AlertDialogAction
+              disabled={isDeleting}
+              aria-busy={isDeleting}
               onClick={doDelete}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              {t(($) => $.session_history.delete_dialog.confirm)}
+              {isDeleting
+                ? t(($) => $.session_history.delete_dialog.confirming)
+                : t(($) => $.session_history.delete_dialog.confirm)}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -2634,7 +2634,10 @@
       "copied": "已复制",
       "copy_failed": "复制失败",
       "retry_failed": "这段录音转写失败",
-      "show_more": "显示更多"
+      "show_more": "显示更多",
+      "clear_failed": "无法清空历史记录",
+      "delete_failed": "无法删除录音",
+      "retention_failed": "无法更新保留设置"
     }
   },
   "private_projects": {

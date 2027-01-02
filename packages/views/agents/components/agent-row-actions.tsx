@@ -81,6 +81,7 @@ export function AgentRowActions({
   const qc = useQueryClient();
 
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [archiving, setArchiving] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
 
   const isArchived = !!agent.archived_at;
@@ -100,13 +101,15 @@ export function AgentRowActions({
     qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
   };
 
-  const handleArchive = async () => {
+  const handleArchive = async (): Promise<boolean> => {
     try {
       await api.archiveAgent(agent.id);
       invalidateAgents();
       toast.success(t(($) => $.row_actions.agent_archived_toast));
+      return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t(($) => $.row_actions.archive_failed_toast));
+      return false;
     }
   };
 
@@ -249,7 +252,7 @@ export function AgentRowActions({
         <AlertDialog
           open
           onOpenChange={(v) => {
-            if (!v) setConfirmArchive(false);
+            if (!v && !archiving) setConfirmArchive(false);
           }}
         >
           <AlertDialogContent>
@@ -270,12 +273,23 @@ export function AgentRowActions({
               </div>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel>{t(($) => $.row_actions.archive_dialog_cancel)}</AlertDialogCancel>
+              <AlertDialogCancel disabled={archiving}>
+                {t(($) => $.row_actions.archive_dialog_cancel)}
+              </AlertDialogCancel>
               <AlertDialogAction
                 variant="destructive"
-                onClick={() => {
-                  setConfirmArchive(false);
-                  void handleArchive();
+                disabled={archiving}
+                aria-busy={archiving}
+                onClick={async (e) => {
+                  e.preventDefault();
+                  if (archiving) return;
+                  setArchiving(true);
+                  try {
+                    const ok = await handleArchive();
+                    if (ok) setConfirmArchive(false);
+                  } finally {
+                    setArchiving(false);
+                  }
                 }}
               >
                 {t(($) => $.row_actions.archive_dialog_confirm)}

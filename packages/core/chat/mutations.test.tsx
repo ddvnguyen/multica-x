@@ -11,6 +11,7 @@ import type { ApiClient } from "../api/client";
 import {
   useConsumeChatDraftRestore,
   useCreateChatSession,
+  useDeleteChatSession,
   useMarkAllChatSessionsRead,
   useSetChatSessionArchived,
   useSetChatSessionProject,
@@ -441,5 +442,79 @@ describe("useCreateChatSession", () => {
     );
     expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.sessions("ws-1") });
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: chatKeys.sessions("ws-2") });
+  });
+});
+
+describe("useDeleteChatSession", () => {
+  let qc: QueryClient;
+  let deleteChatSession: ReturnType<typeof vi.fn<(id: string) => Promise<void>>>;
+
+  beforeEach(() => {
+    workspace.id = "ws-1";
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    deleteChatSession = vi.fn();
+    setApiInstance({ deleteChatSession } as unknown as ApiClient);
+  });
+
+  afterEach(() => {
+    qc.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the row while delete is pending and removes it only on success", async () => {
+    let resolveDelete!: () => void;
+    deleteChatSession.mockImplementation(
+      () => new Promise<void>((resolve) => { resolveDelete = resolve; }),
+    );
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
+      makeSession({ id: "s1" }),
+      makeSession({ id: "s2" }),
+    ]);
+
+    const { result } = renderHook(() => useDeleteChatSession(), {
+      wrapper: createWrapper(qc),
+    });
+
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.mutateAsync("s1");
+    });
+
+    // While pending, the row must remain so open confirmation dialogs stay mounted.
+    await waitFor(() => expect(deleteChatSession).toHaveBeenCalledWith("s1"));
+    expect(qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))?.map((s) => s.id)).toEqual([
+      "s1",
+      "s2",
+    ]);
+
+    await act(async () => {
+      resolveDelete();
+      await pending;
+    });
+
+    expect(qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))?.map((s) => s.id)).toEqual([
+      "s2",
+    ]);
+  });
+
+  it("keeps the row in the cache when delete rejects", async () => {
+    deleteChatSession.mockRejectedValue(new Error("boom"));
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
+      makeSession({ id: "s1" }),
+      makeSession({ id: "s2" }),
+    ]);
+
+    const { result } = renderHook(() => useDeleteChatSession(), {
+      wrapper: createWrapper(qc),
+    });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync("s1")).rejects.toThrow("boom");
+    });
+
+    expect(qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))?.map((s) => s.id)).toEqual([
+      "s1",
+      "s2",
+    ]);
   });
 });

@@ -537,8 +537,9 @@ export function useSetChatSessionArchived() {
 }
 
 /**
- * Hard-deletes a chat session. Optimistically removes the row from the
- * sessions list so the dropdown updates instantly; rolls back on error.
+ * Hard-deletes a chat session. Removes the row from the sessions cache only
+ * after the server confirms deletion (`onSuccess`), so open confirmation
+ * dialogs stay mounted while the request is in flight and on failure.
  * The matching `chat:session_deleted` WS event keeps other tabs/devices
  * in sync — see use-realtime-sync.ts.
  */
@@ -551,20 +552,14 @@ export function useDeleteChatSession() {
       logger.info("deleteChatSession.start", { sessionId });
       return api.deleteChatSession(sessionId);
     },
-    onMutate: async (sessionId) => {
-      await qc.cancelQueries({ queryKey: chatKeys.sessions(wsId) });
-
-      const prevSessions = qc.getQueryData<ChatSession[]>(chatKeys.sessions(wsId));
-
-      const drop = (old?: ChatSession[]) => old?.filter((s) => s.id !== sessionId);
-      qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), drop);
-
-      logger.debug("deleteChatSession.optimistic", { sessionId });
-      return { prevSessions };
+    onSuccess: (_data, sessionId) => {
+      logger.debug("deleteChatSession.success", { sessionId });
+      qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) =>
+        old?.filter((s) => s.id !== sessionId),
+      );
     },
-    onError: (err, sessionId, ctx) => {
-      logger.error("deleteChatSession.error.rollback", { sessionId, err });
-      if (ctx?.prevSessions) qc.setQueryData(chatKeys.sessions(wsId), ctx.prevSessions);
+    onError: (err, sessionId) => {
+      logger.error("deleteChatSession.error", { sessionId, err });
     },
     onSettled: (_data, _err, sessionId) => {
       logger.debug("deleteChatSession.settled", { sessionId });

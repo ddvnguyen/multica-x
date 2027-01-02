@@ -36,6 +36,7 @@ type CancelOptions = {
   restoreDraftToInput: boolean;
   source: string;
   queuedAction?: "edit" | "remove";
+  suppressErrorToast?: boolean;
 };
 
 export function useChatTaskActions(
@@ -119,11 +120,14 @@ export function useChatTaskActions(
         return result;
       } catch (err) {
         qc.setQueryData(pendingKey, pendingSnapshot);
-        apiLogger.warn("cancelTask.error (task may have already finished)", {
+        apiLogger.warn("cancelTask.error", {
           taskId,
           sessionId,
           err,
         });
+        if (!options.queuedAction && !options.suppressErrorToast) {
+          toast.error(t(($) => $.session_history.stop_failed_toast));
+        }
         qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
         qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
         return null;
@@ -135,7 +139,7 @@ export function useChatTaskActions(
         if (wsId) qc.invalidateQueries({ queryKey: chatKeys.pendingTasks(wsId) });
       }
     },
-    [qc, enqueueLocalRestore, wsId],
+    [qc, enqueueLocalRestore, wsId, t],
   );
 
   const handleEditQueuedTask = useCallback(
@@ -215,6 +219,7 @@ export function useChatTaskActions(
           const cancelled = await cancelChatTask(result.active_task_id, activeSessionId, {
             restoreDraftToInput: true,
             source: "queued-message-send-now",
+            suppressErrorToast: true,
           });
           // If the active task already completed in the millisecond between
           // prioritize and cancel, the prioritized task is already next to run.

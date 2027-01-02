@@ -244,7 +244,8 @@
       "confirm": "Supprimer",
       "confirming": "Suppression..."
     },
-    "row_actions_aria": "Actions de discussion"
+    "row_actions_aria": "Actions de discussion",
+    "stop_failed_toast": "Impossible d’arrêter cette exécution"
   },
   "window": {
     "new_chat_tooltip": "Nouvelle discussion",
@@ -360,7 +361,10 @@
     "wakeup_preview": "Revenu faire le point",
     "wakeup_active": "Attend pour faire le point",
     "stopped": "Réponse arrêtée",
-    "failed_reason": "Échec de la réponse · {{reason}}"
+    "failed_reason": "Échec de la réponse · {{reason}}",
+    "pin_failed_toast": "Impossible d’épingler la discussion",
+    "unpin_failed_toast": "Impossible de désépingler la discussion",
+    "project_update_failed_toast": "Impossible de mettre à jour le contexte du projet"
   },
   "header": {
     "agent_settings": "Paramètres de l'agent",
@@ -368,7 +372,11 @@
     "archive": "Archiver la discussion",
     "unarchive": "Désarchiver la discussion",
     "delete": "Supprimer la discussion",
-    "title_menu_hint": "Cliquer pour les options, double-cliquer pour renommer"
+    "title_menu_hint": "Cliquer pour les options, double-cliquer pour renommer",
+    "rename_failed_toast": "Impossible de renommer la discussion",
+    "archive_failed_toast": "Impossible d’archiver la discussion",
+    "unarchive_failed_toast": "Impossible de désarchiver la discussion",
+    "delete_failed_toast": "Impossible de supprimer la discussion"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} prêts",

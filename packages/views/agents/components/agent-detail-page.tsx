@@ -190,6 +190,7 @@ export function AgentDetailPage({ agentId, extraSections }: AgentDetailPageProps
   } = useAgentPermissions(agent, wsId);
 
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [archiving, setArchiving] = useState(false);
   const [confirmCancelRuns, setConfirmCancelRuns] = useState(false);
 
   const requestedView = viewFromParams(navigation.searchParams);
@@ -319,13 +320,15 @@ export function AgentDetailPage({ agentId, extraSections }: AgentDetailPageProps
     [paidFeatureError, qc, t, wsId],
   );
 
-  const handleArchive = async (id: string) => {
+  const handleArchive = async (id: string): Promise<boolean> => {
     try {
       await api.archiveAgent(id);
       qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
       toast.success(t(($) => $.detail.agent_archived_toast));
+      return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t(($) => $.detail.archive_failed_toast));
+      return false;
     }
   };
 
@@ -863,7 +866,7 @@ export function AgentDetailPage({ agentId, extraSections }: AgentDetailPageProps
         <Dialog
           open
           onOpenChange={(v) => {
-            if (!v) setConfirmArchive(false);
+            if (!v && !archiving) setConfirmArchive(false);
           }}
         >
           <DialogContent className="max-w-sm" showCloseButton={false}>
@@ -884,16 +887,27 @@ export function AgentDetailPage({ agentId, extraSections }: AgentDetailPageProps
             <DialogFooter>
               <Button
                 variant="ghost"
+                disabled={archiving}
                 onClick={() => setConfirmArchive(false)}
               >
                 {t(($) => $.detail.archive_dialog_cancel)}
               </Button>
               <Button
                 variant="destructive"
-                onClick={() => {
-                  setConfirmArchive(false);
-                  handleArchive(agent.id);
-                  navigation.push(paths.agents());
+                disabled={archiving}
+                aria-busy={archiving}
+                onClick={async () => {
+                  if (archiving) return;
+                  setArchiving(true);
+                  try {
+                    const ok = await handleArchive(agent.id);
+                    if (ok) {
+                      setConfirmArchive(false);
+                      navigation.push(paths.agents());
+                    }
+                  } finally {
+                    setArchiving(false);
+                  }
                 }}
               >
                 {t(($) => $.detail.archive_dialog_confirm)}

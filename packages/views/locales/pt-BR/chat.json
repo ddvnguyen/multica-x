@@ -244,7 +244,8 @@
       "confirm": "Excluir",
       "confirming": "Excluindo..."
     },
-    "row_actions_aria": "Ações do chat"
+    "row_actions_aria": "Ações do chat",
+    "stop_failed_toast": "Não foi possível parar esta execução"
   },
   "window": {
     "new_chat_tooltip": "Novo chat",
@@ -360,7 +361,10 @@
     "wakeup_preview": "Voltou para reportar",
     "wakeup_active": "Aguardando para reportar",
     "stopped": "Resposta interrompida",
-    "failed_reason": "Falha na resposta · {{reason}}"
+    "failed_reason": "Falha na resposta · {{reason}}",
+    "pin_failed_toast": "Não foi possível fixar o chat",
+    "unpin_failed_toast": "Não foi possível desafixar o chat",
+    "project_update_failed_toast": "Não foi possível atualizar o contexto do projeto"
   },
   "header": {
     "agent_settings": "Configurações do agente",
@@ -368,7 +372,11 @@
     "archive": "Arquivar chat",
     "unarchive": "Desarquivar chat",
     "delete": "Excluir chat",
-    "title_menu_hint": "Clique para opções, clique duplo para renomear"
+    "title_menu_hint": "Clique para opções, clique duplo para renomear",
+    "rename_failed_toast": "Não foi possível renomear o chat",
+    "archive_failed_toast": "Não foi possível arquivar o chat",
+    "unarchive_failed_toast": "Não foi possível desarquivar o chat",
+    "delete_failed_toast": "Não foi possível excluir o chat"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} prontos",

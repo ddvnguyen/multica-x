@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { useT } from "../../i18n";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useAuthStore } from "@multica/core/auth";
 import { getCurrentWsId } from "@multica/core/platform";
@@ -187,6 +189,7 @@ export function useChatWorkspaceController(opts?: {
     setSelectedProjectId(null);
   }, [wsId, projectsLoaded, projects, selectedProjectId, setSelectedProjectId]);
 
+  const { t } = useT("chat");
   const createSession = useCreateChatSession();
   const setSessionProject = useSetChatSessionProject();
   const setArchived = useSetChatSessionArchived();
@@ -450,7 +453,11 @@ export function useChatWorkspaceController(opts?: {
         case "awaitSession":
           return;
         case "detachCurrent":
-          setSessionProject.mutate({ sessionId: plan.sessionId, projectId: null });
+          setSessionProject
+            .mutateAsync({ sessionId: plan.sessionId, projectId: null })
+            .catch(() => {
+              toast.error(t(($) => $.list.project_update_failed_toast));
+            });
           break;
         case "startFreshChat":
           setSelectedAgentId(plan.agentId);
@@ -472,6 +479,7 @@ export function useChatWorkspaceController(opts?: {
       setSelectedProjectId,
       setActiveSession,
       requestInputFocus,
+      t,
     ],
   );
 
@@ -499,8 +507,14 @@ export function useChatWorkspaceController(opts?: {
   );
 
   const archiveSession = useCallback(
-    (sessionId: string) => setArchived.mutate({ sessionId, archived: true }),
-    [setArchived],
+    (sessionId: string) => {
+      void setArchived
+        .mutateAsync({ sessionId, archived: true })
+        .catch(() => {
+          toast.error(t(($) => $.header.archive_failed_toast));
+        });
+    },
+    [setArchived, t],
   );
 
   return {

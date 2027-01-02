@@ -236,7 +236,8 @@
       "confirm": "刪除",
       "confirming": "刪除中..."
     },
-    "row_actions_aria": "聊天操作"
+    "row_actions_aria": "聊天操作",
+    "stop_failed_toast": "無法停止此次執行"
   },
   "window": {
     "new_chat_tooltip": "新對話",
@@ -352,7 +353,10 @@
     "wakeup_preview": "回來匯報",
     "wakeup_active": "等待回來匯報",
     "stopped": "已停止回覆",
-    "failed_reason": "回覆失敗 · {{reason}}"
+    "failed_reason": "回覆失敗 · {{reason}}",
+    "pin_failed_toast": "無法釘選對話",
+    "unpin_failed_toast": "無法取消釘選對話",
+    "project_update_failed_toast": "無法更新專案內容"
   },
   "header": {
     "agent_settings": "AI 代理設定",
@@ -360,7 +364,11 @@
     "delete": "刪除會話",
     "archive": "歸檔會話",
     "unarchive": "取消歸檔",
-    "title_menu_hint": "按一下展開選單，連按兩下重新命名"
+    "title_menu_hint": "按一下展開選單，連按兩下重新命名",
+    "rename_failed_toast": "無法重新命名對話",
+    "archive_failed_toast": "無法封存對話",
+    "unarchive_failed_toast": "無法取消封存對話",
+    "delete_failed_toast": "無法刪除對話"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} 已就緒",
