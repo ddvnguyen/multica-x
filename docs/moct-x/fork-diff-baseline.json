@@ -1,12 +1,12 @@
 {
   "upstream_base": "62f74502cde24882c5cced6ee8d96310112c1274",
   "upstream_tag": "v0.17.4",
-  "modified_files": 920,
-  "changed_lines": 55241,
+  "modified_files": 921,
+  "changed_lines": 55254,
   "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it.",
   "waiver": {
-    "reason": "M-1361: O(1) shared actor directory lookups live inside upstream useActorName, so no fork-only seam exists. Logic and tests are in packages/core/workspace/mmx/; hooks.ts carries only the call-site swaps (+1 file, +38 lines).",
+    "reason": "M-1363: apps/web/app/[workspaceSlug]/layout.tsx must render WorkspaceBootstrapError on initial workspace query failure using errorUpdateCount so Retry stays mounted. View, copy, and new tests are fork-only (+1 file, +13 lines vs baseline).",
     "approver": "Claude Arc",
-    "link": "https://github.com/ddvnguyen/multica-x/pull/789"
+    "link": "https://github.com/ddvnguyen/multica-x/pull/791"
   }
 }
