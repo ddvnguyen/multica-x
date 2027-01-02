@@ -39,6 +39,9 @@ export const GRANDFATHERED_UPSTREAM_ALTER_FILES = new Set([
   "954_agent_task_queue_warm_resume.up.sql",
   "983_runtime_profile_source_profile.up.sql",
   "994_drop_workspace_account_fks.up.sql",
+  // Architect exception (M-1378 plan v2, Owner-approved): only widens the
+  // fork-owned agent_subtype_check / subtype column added by 915; no new column.
+  "1019_agent_external_subtype.up.sql",
 ]);
 
 function listUpSql(dir) {
