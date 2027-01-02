@@ -870,25 +870,25 @@ func TestMoctInjectPromptRoleScopedBudgets(t *testing.T) {
 		wantHalf   int
 	}{
 		{
-			name: "engineer via agent.role",
+			name: "engineer via claim role env",
 			mutate: func(tk *Task) {
-				tk.Agent = &AgentData{ID: moctTestAgentID, Name: "Alpha", Role: "engineer"}
+				tk.Agent = &AgentData{ID: moctTestAgentID, Name: "Alpha", CustomEnv: map[string]string{moctClaimAgentRoleEnv: "engineer"}}
 			},
 			wantBudget: 700,
 			wantHalf:   350,
 		},
 		{
-			name: "architect via agent.role",
+			name: "architect via claim role env",
 			mutate: func(tk *Task) {
-				tk.Agent = &AgentData{ID: moctTestAgentID, Name: "Arc", Role: "architect"}
+				tk.Agent = &AgentData{ID: moctTestAgentID, Name: "Arc", CustomEnv: map[string]string{moctClaimAgentRoleEnv: "architect"}}
 			},
 			wantBudget: 1500,
 			wantHalf:   750,
 		},
 		{
-			name: "orchestrator via agent.role",
+			name: "orchestrator via claim role env",
 			mutate: func(tk *Task) {
-				tk.Agent = &AgentData{ID: moctTestAgentID, Name: "Orch", Role: "orchestrator"}
+				tk.Agent = &AgentData{ID: moctTestAgentID, Name: "Orch", CustomEnv: map[string]string{moctClaimAgentRoleEnv: "orchestrator"}}
 			},
 			wantBudget: 500,
 			wantHalf:   250,
@@ -1003,7 +1003,7 @@ func TestMoctInjectPromptEnforcesRenderedCeiling(t *testing.T) {
 		defer srv.Close()
 
 		task := moctTestTask()
-		task.Agent = &AgentData{ID: moctTestAgentID, Name: "Orchestrator", Role: "orchestrator"}
+		task.Agent = &AgentData{ID: moctTestAgentID, Name: "Orchestrator", CustomEnv: map[string]string{moctClaimAgentRoleEnv: "orchestrator"}}
 		block, part := moctInjectPrompt(context.Background(), srv.URL, task, moctTestLogger())
 		if got := initctx.Estimate(block); got > moctBudgetOrchestrator {
 			t.Fatalf("rendered block tokens = %d, exceeds orchestrator cap %d", got, moctBudgetOrchestrator)
@@ -1031,7 +1031,7 @@ func TestMoctInjectPromptEnforcesRenderedCeiling(t *testing.T) {
 		defer srv.Close()
 
 		task := moctDualTask()
-		task.Agent = &AgentData{ID: moctTestAgentID, Name: "Orchestrator", Role: "orchestrator"}
+		task.Agent = &AgentData{ID: moctTestAgentID, Name: "Orchestrator", CustomEnv: map[string]string{moctClaimAgentRoleEnv: "orchestrator"}}
 		block, part := moctInjectPrompt(context.Background(), srv.URL, task, moctTestLogger())
 		if got := initctx.Estimate(block); got > moctBudgetOrchestrator {
 			t.Fatalf("dual rendered block tokens = %d, exceeds orchestrator cap %d", got, moctBudgetOrchestrator)

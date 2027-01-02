@@ -223,6 +223,16 @@ func (d *Daemon) applyAgentGitHubIdentityMMX(ctx context.Context, task Task, age
 // orchestrator and layers Freebuff Desktop (M-153), Freebuff account (M-165),
 // and engine version pin (M-223) knobs under agentCustomEnv.
 func (d *Daemon) prepareFreebuffTaskEnvMMX(ctx context.Context, task *Task, provider string, agentCustomEnv map[string]string) (map[string]string, string, func(), error) {
+	if _, ok := agentCustomEnv[moctClaimAgentRoleEnv]; ok {
+		cleaned := make(map[string]string, len(agentCustomEnv)-1)
+		for k, v := range agentCustomEnv {
+			if k == moctClaimAgentRoleEnv {
+				continue
+			}
+			cleaned[k] = v
+		}
+		agentCustomEnv = cleaned
+	}
 	release := func() {}
 	var managedFreebuffLaunchID string
 	if task.Agent != nil && task.Agent.AccountDaemonID != "" {

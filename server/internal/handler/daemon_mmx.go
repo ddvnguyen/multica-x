@@ -924,6 +924,7 @@ func (h *Handler) mmxApplyClaimTierStamp(ctx context.Context, task *db.AgentTask
 	if resp.Agent == nil {
 		return
 	}
+	mmxApplyClaimAgentRole(resp.Agent, agent)
 	// M-351: a tier-stamped task carries its enqueue-time model/thinking/
 	// service-tier selection on the row. The stamp wins over the agent
 	// columns: the agent is a position and its single runtime/model is only

@@ -44,6 +44,9 @@ const (
 	moctBudgetArchitect    = 1500
 	moctBudgetOrchestrator = 500
 	moctBudgetDefault      = moctBudgetEngineer
+	// moctClaimAgentRoleEnv mirrors handler.mmxClaimAgentRoleEnv on claim
+	// payloads so role-scoped budgets work without modifying upstream structs.
+	moctClaimAgentRoleEnv = "MULTICA_AGENT_ROLE"
 )
 
 // moctRoleBudget resolves the pre-run memory token ceiling for task's role:
@@ -54,7 +57,7 @@ func moctRoleBudget(task Task) int {
 		return moctBudgetOrchestrator
 	}
 	if task.Agent != nil {
-		if budget, ok := moctBudgetForRoleString(task.Agent.Role); ok {
+		if budget, ok := moctBudgetForRoleString(task.Agent.CustomEnv[moctClaimAgentRoleEnv]); ok {
 			return budget
 		}
 		if budget, ok := moctBudgetForRoleString(task.Agent.Name); ok {
