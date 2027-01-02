@@ -77,6 +77,9 @@ func newMemoryShadow(cfg Config, task Task, logger *slog.Logger) (*memoryShadow,
 	if strings.TrimSpace(cfg.MoctBaseURL) == "" {
 		return nil, "MEMORY_SHADOW=powercontext records a second block beside the MOCT inject, and this daemon has no MOCT_BASE_URL; the shadow read stayed off"
 	}
+	if !moctMemoryInjectEnabled(task) {
+		return nil, ""
+	}
 	return &memoryShadow{cfg: cfg, task: task, logger: logger, finished: make(chan struct{})}, ""
 }
 
@@ -143,7 +146,7 @@ func (s *memoryShadow) fetch(ctx context.Context) (report initctx.MemoryShadowRe
 
 	// The same subtraction the primary path makes: a workspace that does not
 	// want a pre-run block has nothing to compare against.
-	if s.task.MoctMemoryInject != nil && !*s.task.MoctMemoryInject {
+	if !moctMemoryInjectEnabled(s.task) {
 		report.Note = "the workspace switched the pre-run memory block off (S2-C, M-123), so there is nothing to compare"
 		return report
 	}

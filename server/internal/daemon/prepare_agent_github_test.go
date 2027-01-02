@@ -101,7 +101,6 @@ func TestPrepareAgentGitHubIdentity_BrokerDown_NoHostsFile(t *testing.T) {
 	}
 }
 
-
 func TestPrepareAgentGitHubIdentity_CommitUsesAgentIdentity(t *testing.T) {
 	d := &Daemon{logger: slog.Default()}
 	tempDir := t.TempDir()

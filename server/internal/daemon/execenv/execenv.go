@@ -235,6 +235,10 @@ type TaskContextForEnv struct {
 	// omit it. The brief teaches `multica issue comment add --action` only when
 	// it is true.
 	ReplyActionsEnabled bool
+	// MoctMemoryInjectDisabled reports that moct_memory_inject=false is set
+	// for this workspace (M-1348). Using a negative flag keeps zero-value
+	// TaskContextForEnv structs (true/unset) identical to existing behavior.
+	MoctMemoryInjectDisabled bool
 
 	AutopilotRunID          string // non-empty for autopilot run_only tasks
 	AutopilotID             string

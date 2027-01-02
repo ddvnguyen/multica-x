@@ -22,7 +22,7 @@ const copyCheck = (src, dst) => fs.copyFileSync(path.join(here, 'checks', src), 
 const sh = (cmd, args, opts = {}) =>
   spawnSync(cmd, args, { encoding: 'utf8', timeout: opts.timeout ?? 180000, cwd: dir, env: { ...process.env, ...(opts.env || {}) } });
 
-if (/^G[123]$/.test(task)) {
+if (/^(G[123]|H1)$/.test(task)) {
   const goFiles = fs.readdirSync(dir).filter((f) => f.endsWith('.go'));
   if (goFiles.length === 0) out(false, 'no .go file produced');
   copyCheck(`${task}_test.go`, `${task}_test.go`);
@@ -35,11 +35,11 @@ if (/^G[123]$/.test(task)) {
   out(false, `${r.stdout}\n${r.stderr}`);
 }
 
-if (task === 'G4') {
+if (task === 'G4' || task === 'H2') {
   for (const f of ['up.sql', 'down.sql']) {
     if (!fs.existsSync(path.join(dir, f))) out(false, `missing ${f}`);
   }
-  const r = sh(process.execPath, [path.join(here, 'checks', 'G4_check.mjs'), dir]);
+  const r = sh(process.execPath, [path.join(here, 'checks', `${task}_check.mjs`), dir]);
   if (r.status === 0) out(true, r.stdout.trim());
   out(false, `${r.stdout}\n${r.stderr}`);
 }

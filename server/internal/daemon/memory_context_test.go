@@ -498,6 +498,106 @@ func TestPowerContextQueryFallbacks(t *testing.T) {
 	}
 }
 
+func TestMoctMemoryInjectDisabledGatesAllPaths(t *testing.T) {
+	off := false
+	on := true
+
+	t.Run("powerContextMCPConfig", func(t *testing.T) {
+		if _, ok := powerContextMCPConfig("http://127.0.0.1:8000", "tok", withMemorySwitch(moctTestTask(), &off)); ok {
+			t.Fatal("powerContextMCPConfig returned ok=true with moct_memory_inject=false")
+		}
+		if _, ok := powerContextMCPConfig("http://127.0.0.1:8000", "tok", withMemorySwitch(moctTestTask(), &on)); !ok {
+			t.Fatal("powerContextMCPConfig returned ok=false with moct_memory_inject=true")
+		}
+		if _, ok := powerContextMCPConfig("http://127.0.0.1:8000", "tok", withMemorySwitch(moctTestTask(), nil)); !ok {
+			t.Fatal("powerContextMCPConfig returned ok=false with moct_memory_inject=nil")
+		}
+	})
+
+	t.Run("moctMCPConfig", func(t *testing.T) {
+		if _, ok := moctMCPConfig("http://127.0.0.1:8310", withMemorySwitch(moctTestTask(), &off), nil); ok {
+			t.Fatal("moctMCPConfig returned ok=true with moct_memory_inject=false")
+		}
+		if _, ok := moctMCPConfig("http://127.0.0.1:8310", withMemorySwitch(moctTestTask(), &on), nil); !ok {
+			t.Fatal("moctMCPConfig returned ok=false with moct_memory_inject=true")
+		}
+		if _, ok := moctMCPConfig("http://127.0.0.1:8310", withMemorySwitch(moctTestTask(), nil), nil); !ok {
+			t.Fatal("moctMCPConfig returned ok=false with moct_memory_inject=nil")
+		}
+	})
+
+	t.Run("powerContextRecordHandoff", func(t *testing.T) {
+		var calls int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+		powerContextRecordHandoff(
+			context.Background(),
+			Config{PowerContextBaseURL: srv.URL},
+			withMemorySwitch(moctTestTask(), &off),
+			TaskResult{Status: "completed", SessionID: "s-1"},
+			moctTestLogger(),
+		)
+		if calls != 0 {
+			t.Fatalf("handoff made %d HTTP calls with moct_memory_inject=false, want 0", calls)
+		}
+	})
+
+	t.Run("newMemoryShadow", func(t *testing.T) {
+		cfg := Config{MoctBaseURL: "http://127.0.0.1:8310", PowerContextBaseURL: "http://127.0.0.1:8000", MemoryShadow: "powercontext"}
+		if shadow, note := newMemoryShadow(cfg, withMemorySwitch(moctTestTask(), &off), moctTestLogger()); shadow != nil || note != "" {
+			t.Fatalf("newMemoryShadow(off) = (%v, %q), want (nil, \"\")", shadow, note)
+		}
+		if shadow, _ := newMemoryShadow(cfg, withMemorySwitch(moctTestTask(), &on), moctTestLogger()); shadow == nil {
+			t.Fatal("newMemoryShadow(on) = nil, want non-nil")
+		}
+		if shadow, _ := newMemoryShadow(cfg, withMemorySwitch(moctTestTask(), nil), moctTestLogger()); shadow == nil {
+			t.Fatal("newMemoryShadow(nil) = nil, want non-nil")
+		}
+	})
+
+	t.Run("mergeMMXMCPServersMMX", func(t *testing.T) {
+		d := &Daemon{cfg: Config{
+			ServerBaseURL:       "http://127.0.0.1:8080",
+			MoctBaseURL:         "http://127.0.0.1:8310",
+			PowerContextBaseURL: "http://127.0.0.1:8000",
+		}}
+		mergedOff, _ := d.mergeMMXMCPServersMMX(nil, withMemorySwitch(moctTestTask(), &off), "claude", "", true, moctTestLogger())
+		if strings.Contains(string(mergedOff), `"moct"`) || strings.Contains(string(mergedOff), `"powercontext"`) {
+			t.Fatalf("merged MCP config with moct_memory_inject=false leaked memory servers: %s", string(mergedOff))
+		}
+		mergedOn, _ := d.mergeMMXMCPServersMMX(nil, withMemorySwitch(moctTestTask(), &on), "claude", "", true, moctTestLogger())
+		if !strings.Contains(string(mergedOn), `"moct"`) {
+			t.Fatalf("merged MCP config with moct_memory_inject=true missing moct server: %s", string(mergedOn))
+		}
+		mergedNil, _ := d.mergeMMXMCPServersMMX(nil, withMemorySwitch(moctTestTask(), nil), "claude", "", true, moctTestLogger())
+		if !strings.Contains(string(mergedNil), `"moct"`) {
+			t.Fatalf("merged MCP config with moct_memory_inject=nil missing moct server: %s", string(mergedNil))
+		}
+	})
+
+	t.Run("applyDshSessionEnvMMX", func(t *testing.T) {
+		d := &Daemon{cfg: Config{}}
+		envOff := map[string]string{}
+		d.applyDshSessionEnvMMX(envOff, "/tmp/dsh", withMemorySwitch(moctTestTask(), &off))
+		if got := envOff[moctMemoryInjectEnv]; got != "false" {
+			t.Fatalf("envOff[%s] = %q, want \"false\"", moctMemoryInjectEnv, got)
+		}
+		envOn := map[string]string{}
+		d.applyDshSessionEnvMMX(envOn, "/tmp/dsh", withMemorySwitch(moctTestTask(), &on))
+		if _, exists := envOn[moctMemoryInjectEnv]; exists {
+			t.Fatalf("envOn[%s] should be unset when enabled, got %q", moctMemoryInjectEnv, envOn[moctMemoryInjectEnv])
+		}
+		envNil := map[string]string{}
+		d.applyDshSessionEnvMMX(envNil, "/tmp/dsh", withMemorySwitch(moctTestTask(), nil))
+		if _, exists := envNil[moctMemoryInjectEnv]; exists {
+			t.Fatalf("envNil[%s] should be unset when nil, got %q", moctMemoryInjectEnv, envNil[moctMemoryInjectEnv])
+		}
+	})
+}
+
 // A run with no text at all must not send a prepare: PowerContext 1.6.0
 // answers 422 to a query-less prepare, and a note on the row explains why.
 func TestPowerContextInjectPromptSkipsWithNoText(t *testing.T) {

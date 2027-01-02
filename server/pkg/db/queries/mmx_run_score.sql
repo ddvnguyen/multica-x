@@ -265,7 +265,7 @@ RETURNING id, issue_id, complexity_tier, complexity_score, scope_repos, scope_la
 -- A cancelled task waits until :settle_before so late usage rows are counted.
 -- A task that failed to score :max_attempts times leaves the queue.
 SELECT t.id AS task_id, t.issue_id, t.agent_id, t.runtime_id, t.status,
-    t.error, t.failure_reason, t.created_at, t.dispatched_at, t.started_at,
+    t.error, t.failure_reason, t.result, t.created_at, t.dispatched_at, t.started_at,
     t.completed_at, t.session_id, t.work_dir, i.workspace_id
 FROM agent_task_queue t
 JOIN issue i ON i.id = t.issue_id

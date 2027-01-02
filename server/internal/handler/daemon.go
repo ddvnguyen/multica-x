@@ -6070,6 +6070,7 @@ func sanitizeTaskFailRequest(req *protocol.TaskFailRequest) {
 	req.FailureReason = util.SanitizeTextForPostgres(req.FailureReason)
 	req.BranchName = util.SanitizeTextForPostgres(req.BranchName)
 	req.RetiredSessionID = util.SanitizeTextForPostgres(req.RetiredSessionID)
+	sanitizeTaskFailMetadataMMX(req) // M-1347
 }
 
 func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
@@ -6125,6 +6126,10 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 			SessionRolloutMissing: req.SessionRolloutMissing,
 			RetiredSessionID:      req.RetiredSessionID,
 			SessionStartReason:    req.SessionStartReason,
+			InitContext:           req.InitContext,
+			SessionStart:          req.SessionStart,
+			Model:                 req.Model,
+			LastContextTokens:     req.LastContextTokens,
 		})
 		return
 	}

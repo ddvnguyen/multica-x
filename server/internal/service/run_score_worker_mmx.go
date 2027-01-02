@@ -257,6 +257,38 @@ func resolveAgentRole(role, tierRole pgtype.Text) pgtype.Text {
 	return pgtype.Text{}
 }
 
+type mmxInitContext struct {
+	PrefixSHA   string `json:"prefix_sha256"`
+	TotalTokens *int64 `json:"total_tokens"`
+	InBand      *bool  `json:"in_band"`
+}
+
+func parseMmxInitContext(result []byte) (initHash pgtype.Text, initTokens pgtype.Int8, initBudgetOk pgtype.Bool) {
+	if len(result) == 0 {
+		return initHash, initTokens, initBudgetOk
+	}
+	var wrapper struct {
+		InitContext json.RawMessage `json:"init_context"`
+	}
+	if err := json.Unmarshal(result, &wrapper); err != nil || len(wrapper.InitContext) == 0 {
+		return initHash, initTokens, initBudgetOk
+	}
+	var ic mmxInitContext
+	if err := json.Unmarshal(wrapper.InitContext, &ic); err != nil {
+		return initHash, initTokens, initBudgetOk
+	}
+	if ic.PrefixSHA != "" {
+		initHash = pgtype.Text{String: ic.PrefixSHA, Valid: true}
+	}
+	if ic.TotalTokens != nil {
+		initTokens = pgtype.Int8{Int64: *ic.TotalTokens, Valid: true}
+	}
+	if ic.InBand != nil {
+		initBudgetOk = pgtype.Bool{Bool: *ic.InBand, Valid: true}
+	}
+	return initHash, initTokens, initBudgetOk
+}
+
 func (w *MmxRunScoreWorker) scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandidatesRow, now time.Time) error {
 	q := db.New(tx)
 	tier := ""
@@ -552,6 +584,8 @@ func (w *MmxRunScoreWorker) scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c 
 		outcomeClass = pgtype.Text{String: outcome, Valid: true}
 	}
 
+	initHash, initContextTokens, initBudgetOk := parseMmxInitContext(c.Result)
+
 	params := db.UpsertMmxRunScoreParams{
 		TaskID:                c.TaskID,
 		IssueID:               c.IssueID,
@@ -563,6 +597,7 @@ func (w *MmxRunScoreWorker) scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c 
 		ModelQuality:          modelQText,
 		WarmSession:           warm,
 		ComplexityTier:        textOrNull(tier),
+		InitHash:              initHash,
 		ContextManifestJson:   manifest,
 		QueueWaitSec:          queueSec,
 		WallClockSec:          wallSec,
@@ -578,6 +613,8 @@ func (w *MmxRunScoreWorker) scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c 
 		CostUsdEst:            cost,
 		CostModel:             costModel,
 		CostPerComplexity:     costPerCx,
+		InitContextTokens:     initContextTokens,
+		InitBudgetOk:          initBudgetOk,
 		TurnsCount:            turnsCount,
 		StepsCount:            stepsCount,
 		TurnsRatio:            turnsRatio,

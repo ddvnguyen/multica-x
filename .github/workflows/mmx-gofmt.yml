@@ -1,0 +1,72 @@
+name: MMX gofmt
+
+# Fork-owned gofmt check (M-1364). Kept in its own workflow so the upstream
+# ci.yml diff does not grow (fork-diff ratchet).
+on:
+  pull_request:
+    branches: [main, multica-moct, integration]
+    paths:
+      - "server/**/*.go"
+      - "docs/moct-x/fork-diff-baseline.json"
+      - "scripts/check-gofmt-mmx.sh"
+      - "scripts/check-gofmt-mmx.test.sh"
+      - ".github/workflows/mmx-gofmt.yml"
+  push:
+    branches: [main, multica-moct, integration]
+    paths:
+      - "server/**/*.go"
+      - "docs/moct-x/fork-diff-baseline.json"
+      - "scripts/check-gofmt-mmx.sh"
+      - "scripts/check-gofmt-mmx.test.sh"
+      - ".github/workflows/mmx-gofmt.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  gofmt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup Go
+        uses: actions/setup-go@v5.6.0
+        with:
+          go-version: "~1.27.4"
+          check-latest: true
+          cache: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+
+      - name: Test fork-safe gofmt check
+        run: bash scripts/check-gofmt-mmx.test.sh
+
+      - name: Check gofmt on fork-only and changed Go files
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref || '' }}
+          BEFORE_SHA: ${{ github.event.before || '' }}
+        run: |
+          UPSTREAM_BASE="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("docs/moct-x/fork-diff-baseline.json","utf8")).upstream_base)')"
+          git fetch --no-tags --depth=1 origin "$UPSTREAM_BASE"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_REF" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE_REF"
+            bash scripts/check-gofmt-mmx.sh --base "origin/$BASE_REF"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            if git fetch --no-tags --depth=1 origin "$BEFORE_SHA"; then
+              bash scripts/check-gofmt-mmx.sh --base "$BEFORE_SHA"
+            else
+              bash scripts/check-gofmt-mmx.sh
+            fi
+          else
+            bash scripts/check-gofmt-mmx.sh
+          fi

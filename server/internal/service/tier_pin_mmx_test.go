@@ -151,6 +151,25 @@ func TestApplyCardTierExclusionsMergesExisting(t *testing.T) {
 
 // DB-backed: counts are stored as a primitive, excluded per agent, and a
 // success clears only the tier it succeeded on.
+func TestCardTierEscalated(t *testing.T) {
+	agentA := pinUUID(t, pinAgentA)
+	agentB := pinUUID(t, pinAgentB)
+	key := cardTierEscalationKey(agentA)
+	if cardTierEscalated(pinIssueWithMetadata(t, map[string]any{}), agentA) {
+		t.Fatal("unset marker must not read as escalated")
+	}
+	if cardTierEscalated(pinIssueWithMetadata(t, map[string]any{key: ""}), agentA) {
+		t.Fatal("empty marker must not read as escalated")
+	}
+	issue := pinIssueWithMetadata(t, map[string]any{key: "agent_provider_quota_limit"})
+	if !cardTierEscalated(issue, agentA) {
+		t.Fatal("non-empty marker must read as escalated")
+	}
+	if cardTierEscalated(issue, agentB) {
+		t.Fatal("other agent must not inherit escalation marker")
+	}
+}
+
 func TestRecordAndClearCardTierFailures_Integration(t *testing.T) {
 	pool := sharedTestPool(t)
 	q := db.New(pool)
@@ -214,5 +233,42 @@ func TestRecordAndClearCardTierFailures_Integration(t *testing.T) {
 	}
 	if _, ok := util.JSONObjectOrEmpty(load().Metadata)[cardTierFailuresKey(agentA)]; ok {
 		t.Fatalf("empty counts must remove the metadata key")
+	}
+}
+
+func TestCardTierFailureCountsExpireAfterTTL(t *testing.T) {
+	agentA := pinUUID(t, pinAgentA)
+	now := time.Now()
+	const pinTierZ = "00000000-0000-0000-0000-0000000000e1"
+	countsJSON, err := json.Marshal(map[string]int{pinTierX: 2, pinTierY: 2, pinTierZ: 1})
+	if err != nil {
+		t.Fatalf("marshal counts: %v", err)
+	}
+	tsJSON, err := json.Marshal(map[string]int64{
+		pinTierX: now.Add(-cardTierFailureTTL - time.Second).Unix(), // tripped & expired -> downgrades to 1
+		pinTierY: now.Add(-cardTierFailureTTL + time.Minute).Unix(), // tripped & fresh -> stays 2
+		pinTierZ: now.Add(-cardTierFailureTTL - time.Hour).Unix(),   // count 1 & old -> stays 1 (slow failures still trip)
+	})
+	if err != nil {
+		t.Fatalf("marshal timestamps: %v", err)
+	}
+	issue := pinIssueWithMetadata(t, map[string]any{
+		cardTierFailuresKey(agentA):   string(countsJSON),
+		cardTierFailuresAtKey(agentA): string(tsJSON),
+	})
+	got := cardTierFailureCountsAt(issue, agentA, now)
+	if got[pinTierX] != cardTierFailureThreshold-1 {
+		t.Fatalf("expired tripped tier %s count = %d, want %d (released, 1 more failure re-trips)", pinTierX, got[pinTierX], cardTierFailureThreshold-1)
+	}
+	if got[pinTierY] != 2 {
+		t.Fatalf("fresh tripped tier %s count = %d, want 2", pinTierY, got[pinTierY])
+	}
+	if got[pinTierZ] != 1 {
+		t.Fatalf("slow failure tier %s count = %d, want 1 (must not expire count 1)", pinTierZ, got[pinTierZ])
+	}
+	for _, id := range []string{pinTierX, pinTierZ} {
+		if got[id] >= cardTierFailureThreshold {
+			t.Fatalf("tier %s should not be excluded at count %d", id, got[id])
+		}
 	}
 }
