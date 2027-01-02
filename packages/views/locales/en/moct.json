@@ -1454,14 +1454,26 @@
       "custom_args_label": "Custom args",
       "custom_args_placeholder": "--agent codemode-dev",
       "custom_args_hint": "Space-separated CLI flags appended after the agent's own custom args at launch. Antigravity tiers only; clearing the field restores the default launch.",
-      "editor_description": "Profile settings apply to the whole tier; each member is one runtime and model it may run on."
-    },
-    "voice_input": {
-      "history": {
-        "clear_failed": "Couldn’t clear history",
-        "delete_failed": "Couldn’t delete recording",
-        "retention_failed": "Couldn’t update retention setting"
-      }
+      "editor_description": "Profile settings apply to the whole tier; each member is one runtime and model it may run on.",
+      "min_difficulty_label": "Minimum difficulty",
+      "min_difficulty_hint": "Auto (0) derives the floor from the tier's quality score and cost band. Picking 1-5 overrides it manually.",
+      "min_difficulty_option_auto": "0 — Auto (Recommended: auto-scored by quality)",
+      "min_difficulty_option_1": "1 — Trivial / Sweeps / Docs",
+      "min_difficulty_option_2": "2 — Standard / Single-file",
+      "min_difficulty_option_3": "3 — Hard / Multi-file",
+      "min_difficulty_option_4": "4 — Critical / Urgent",
+      "min_difficulty_option_5": "5 — Frontier-only",
+      "recommended_badge": "Recommended: {{level}}",
+      "recommended_badge_hint": "Suggested min_difficulty from this tier's quality score and cost band. Auto (0) uses this value automatically.",
+      "apply_suggestion_action": "Apply suggestion",
+      "suggestion_applied_toast": "Minimum difficulty set to {{level}}",
+      "reset_all_auto_action": "Reset all to Auto (0)",
+      "reset_all_auto_title": "Reset all tiers to Auto?",
+      "reset_all_auto_description": "Every tier's minimum difficulty will be set to Auto (0), so the resolver derives each floor from quality and cost band.",
+      "reset_all_auto_confirm": "Reset all to Auto",
+      "reset_all_auto_done_toast": "All tiers set to Auto (0)",
+      "reset_all_auto_partial_toast": "{{failed}} of {{total}} tiers could not be reset",
+      "empirical_quality_readout": "empirical {{quality}} ({{runs}} runs)"
     }
   },
   "inbox": {

@@ -492,6 +492,10 @@ export const ModelTierSchema = z.object({
   // M-446: explicit null reads back as unknown (undefined here); a number
   // (including 0) is a measured value. Omitted stays unknown.
   quality: z.number().int().nullish(),
+  // M-1330: Auto floor suggestion + empirical quality (additive).
+  suggested_min_difficulty: z.number().int().min(0).max(5).optional(),
+  empirical_quality: z.number().int().nullish(),
+  empirical_runs: z.number().int().nonnegative().optional(),
   provider_slots: z.number().int().default(1),
   enabled: z.boolean().default(true),
   // M-423: defaulted so older backends keep parsing; UI treats missing
@@ -502,8 +506,9 @@ export const ModelTierSchema = z.object({
     role: z.string().default(""),
     auto_pick: z.boolean().default(true),
     idx: z.number().int().default(0),
-    // M-888: older backends omit it; 1 means "every task".
-    min_difficulty: z.number().int().min(1).max(5).default(1),
+    // M-888/M-1330: 0 = Auto (quality/cost-derived); older backends omit it,
+    // so a missing value defaults to 0.
+    min_difficulty: z.number().int().min(0).max(5).default(0),
   })).optional(),
   // M-497: position inside the requested role's list. Present only on
   // role-filtered (?role=) reads and role reorder responses.

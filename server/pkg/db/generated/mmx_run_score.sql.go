@@ -817,6 +817,50 @@ func (q *Queries) ListMmxTaskToolUseCounts(ctx context.Context, taskID pgtype.UU
 	return items, nil
 }
 
+const listTierEmpiricalQuality = `-- name: ListTierEmpiricalQuality :many
+SELECT tier_id,
+       AVG(model_adj_score)::double precision AS avg_model_adj_score,
+       COUNT(*)::bigint AS runs
+FROM mmx_run_score
+WHERE workspace_id = $1
+  AND tier_id IS NOT NULL
+  AND created_at >= $2
+  AND COALESCE(infra_failure, false) = false
+  AND model_adj_score IS NOT NULL
+GROUP BY tier_id
+`
+
+type ListTierEmpiricalQualityParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type ListTierEmpiricalQualityRow struct {
+	TierID           pgtype.UUID `json:"tier_id"`
+	AvgModelAdjScore float64     `json:"avg_model_adj_score"`
+	Runs             int64       `json:"runs"`
+}
+
+func (q *Queries) ListTierEmpiricalQuality(ctx context.Context, arg ListTierEmpiricalQualityParams) ([]ListTierEmpiricalQualityRow, error) {
+	rows, err := q.db.Query(ctx, listTierEmpiricalQuality, arg.WorkspaceID, arg.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTierEmpiricalQualityRow{}
+	for rows.Next() {
+		var i ListTierEmpiricalQualityRow
+		if err := rows.Scan(&i.TierID, &i.AvgModelAdjScore, &i.Runs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockMmxTaskIntakeForIssue = `-- name: LockMmxTaskIntakeForIssue :one
 INSERT INTO mmx_task_intake (
     issue_id, complexity_tier, complexity_score, scope_repos, scope_layer,

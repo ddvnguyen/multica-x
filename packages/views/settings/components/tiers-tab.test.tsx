@@ -1181,4 +1181,100 @@ describe("TiersTab", () => {
     });
     expect(mockUpdate.mock.calls[0]![0]).toMatchObject({ enabled: false });
   });
+
+  it("shows the Auto suggestion badge and applies it to the active role (M-1330)", async () => {
+    mockUpdate.mockResolvedValue({ id: "tier-1" });
+    const suggested = tier({
+      id: "tier-1",
+      name: "fast",
+      roles: ["architect", "engineer"],
+      role_settings: [
+        { role: "architect", auto_pick: true, idx: 0, min_difficulty: 1 },
+        { role: "engineer", auto_pick: true, idx: 0, min_difficulty: 2 },
+      ],
+      suggested_min_difficulty: 4,
+      cost_model: "token_quota",
+    });
+    data.tiers = [suggested];
+    data.tiersByRole.architect = [suggested];
+    data.tiersByRole.engineer = [suggested];
+    data.members = { "tier-1": [member({ id: "member-1" })] };
+    render(<TiersTab />, { wrapper: Wrapper });
+    expect(screen.getByTestId("tier-suggested-min-difficulty-tier-1")).toHaveTextContent(
+      "Recommended: 4",
+    );
+    fireEvent.click(screen.getByTestId("tier-apply-suggestion-tier-1"));
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
+    expect(mockUpdate.mock.calls[0]![0]).toEqual({
+      tierId: "tier-1",
+      role_settings: [
+        { role: "architect", auto_pick: true, idx: 0, min_difficulty: 4 },
+        { role: "engineer", auto_pick: true, idx: 0, min_difficulty: 2 },
+      ],
+    });
+  });
+
+  it("resets every tier in the tab to Auto (0) after confirmation (M-1330)", async () => {
+    mockUpdate.mockResolvedValue({ id: "tier-1" });
+    const first = tier({
+      id: "tier-1",
+      name: "fast",
+      roles: ["architect"],
+      role_settings: [{ role: "architect", auto_pick: true, idx: 0, min_difficulty: 3 }],
+      suggested_min_difficulty: 4,
+    });
+    const second = tier({
+      id: "tier-2",
+      name: "fallback",
+      idx: 1,
+      roles: ["architect"],
+      role_settings: [{ role: "architect", auto_pick: true, idx: 1, min_difficulty: 2 }],
+      suggested_min_difficulty: 3,
+    });
+    data.tiers = [first, second];
+    data.tiersByRole.architect = [first, second];
+    render(<TiersTab />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByTestId("tier-reset-all-auto"));
+    fireEvent.click(await screen.findByTestId("tier-reset-all-auto-confirm"));
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2));
+    expect(mockUpdate.mock.calls[0]![0]).toEqual({
+      tierId: "tier-1",
+      role_settings: [{ role: "architect", auto_pick: true, idx: 0, min_difficulty: 0 }],
+    });
+    expect(mockUpdate.mock.calls[1]![0]).toEqual({
+      tierId: "tier-2",
+      role_settings: [{ role: "architect", auto_pick: true, idx: 1, min_difficulty: 0 }],
+    });
+  });
+
+  it("offers plain-English min_difficulty options with Auto first and a 1-click suggestion in the editor (M-1330)", async () => {
+    const editTier = tier({
+      id: "tier-1",
+      name: "fast",
+      roles: ["architect"],
+      role_settings: [{ role: "architect", auto_pick: true, idx: 0, min_difficulty: 0 }],
+      suggested_min_difficulty: 4,
+    });
+    data.tiers = [editTier];
+    data.tiersByRole.architect = [editTier];
+    data.members = { "tier-1": [member({ id: "member-1" })] };
+    render(<TiersTab />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByRole("button", { name: /edit/i }));
+    await screen.findByTestId("tier-editor");
+    const select = screen.getByTestId(
+      "tier-role-min-difficulty-architect",
+    ) as HTMLSelectElement;
+    expect(Array.from(select.options).map((option) => option.textContent)).toEqual([
+      "0 — Auto (Recommended: auto-scored by quality)",
+      "1 — Trivial / Sweeps / Docs",
+      "2 — Standard / Single-file",
+      "3 — Hard / Multi-file",
+      "4 — Critical / Urgent",
+      "5 — Frontier-only",
+    ]);
+    expect(select.value).toBe("0");
+    expect(screen.getByTestId("tier-min-difficulty-hint")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("tier-role-apply-suggestion-architect"));
+    expect(select.value).toBe("4");
+  });
 });

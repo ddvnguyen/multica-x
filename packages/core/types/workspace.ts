@@ -71,6 +71,12 @@ export interface ModelTier {
   service_tier?: string;
   cost?: string;
   quality?: number;
+  /** M-1330: recommended min_difficulty for Auto (cost-band-clamped quality floor). */
+  suggested_min_difficulty?: number;
+  /** M-1330: empirical quality blended from recent run scores (n>=5). */
+  empirical_quality?: number | null;
+  /** M-1330: run-score sample count behind empirical_quality. */
+  empirical_runs?: number;
   provider_slots: number;
   enabled: boolean;
   /** Roles served (M-423). Empty = legacy/unconfigured. */
@@ -120,7 +126,10 @@ export interface ModelTierRoleSetting {
   role: string;
   auto_pick: boolean;
   idx: number;
-  /** M-888: auto-pick only when task difficulty (1..5) is at least this. */
+  /**
+   * M-888/M-1330: 0 = Auto (derived from tier quality and cost band);
+   * 1..5 = explicit manual floor. Older backends omit it (default 0).
+   */
   min_difficulty?: number;
 }
 

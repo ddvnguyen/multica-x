@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -68,8 +69,15 @@ type ModelTierResponse struct {
 	ServiceTier   string  `json:"service_tier,omitempty"`
 	Cost          *string `json:"cost,omitempty"`
 	Quality       *int    `json:"quality,omitempty"`
-	ProviderSlots int     `json:"provider_slots"`
-	Enabled       bool    `json:"enabled"`
+	// M-1330: Auto (min_difficulty = 0) suggestion and empirical quality.
+	// SuggestedMinDifficulty is the cost-band-clamped quality floor shared
+	// with the resolver; EmpiricalQuality appears once enough run samples
+	// exist to shift stored quality.
+	SuggestedMinDifficulty *int `json:"suggested_min_difficulty,omitempty"`
+	EmpiricalQuality       *int `json:"empirical_quality,omitempty"`
+	EmpiricalRuns          int  `json:"empirical_runs,omitempty"`
+	ProviderSlots          int  `json:"provider_slots"`
+	Enabled                bool `json:"enabled"`
 	// Roles served by this tier (M-423). Empty = legacy/unconfigured: matches
 	// only agents with no role set. M-497: derived from model_tier_role rows.
 	Roles []string `json:"roles"`
@@ -124,9 +132,11 @@ type ModelTierRoleSetting struct {
 	Role     string `json:"role"`
 	AutoPick bool   `json:"auto_pick"`
 	Idx      int    `json:"idx"`
-	// MinDifficulty (M-888): this role only auto-picks tiers whose computed
-	// task difficulty (1..5) is at least this value. 1 = every task.
-	MinDifficulty int `json:"min_difficulty"`
+	// MinDifficulty (M-888, M-1330): 0 = Auto (derived from quality and cost
+	// band); 1..5 = explicit manual floor. Omitted from responses when 0 so
+	// older clients whose schema required min(1) can still parse the payload
+	// (the new schema defaults a missing value to 0).
+	MinDifficulty int `json:"min_difficulty,omitempty"`
 }
 
 func modelTierToResponse(t db.ModelTier) ModelTierResponse {
@@ -632,13 +642,10 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 			}
 			seen[r] = struct{}{}
 			setting.Role = r
-			// M-888: min_difficulty is optional on older clients (0 = unset →
-			// 1, today's behaviour); anything else must be 1..5.
-			if setting.MinDifficulty == 0 {
-				setting.MinDifficulty = 1
-			}
-			if setting.MinDifficulty < 1 || setting.MinDifficulty > 5 {
-				return params, nil, errors.New("role_settings min_difficulty must be between 1 and 5")
+			// M-1330: 0 = Auto is the new default; 1..5 stays an explicit
+			// override. Anything outside 0..5 is rejected.
+			if setting.MinDifficulty < 0 || setting.MinDifficulty > 5 {
+				return params, nil, errors.New("role_settings min_difficulty must be between 0 and 5")
 			}
 			roles = append(roles, r)
 		}
@@ -995,7 +1002,7 @@ func (h *Handler) syncTierRoleRows(
 				return false, err
 			}
 			value := defaultAutoPick
-			minDifficulty := 1
+			minDifficulty := 0
 			if settingsSet {
 				if configured, ok := wanted[role]; ok {
 					value = configured.AutoPick
@@ -1018,7 +1025,7 @@ func (h *Handler) syncTierRoleRows(
 				}
 				row.AutoPick = false
 			}
-			if minDifficulty != 1 {
+			if minDifficulty != 0 {
 				if err := h.Queries.SetModelTierRoleMinDifficulty(ctx, db.SetModelTierRoleMinDifficultyParams{
 					TierID: tierID, Role: role, MinDifficulty: int16(minDifficulty),
 				}); err != nil {
@@ -1121,6 +1128,26 @@ func withRoleIdx(tiers []ModelTierResponse, roleIdx map[string]int32) []ModelTie
 	return tiers
 }
 
+// tierEmpiricalForWorkspace loads the empirical run-score rollups used for
+// M-1330 Auto suggestions; failures degrade to an empty map.
+func (h *Handler) tierEmpiricalForWorkspace(ctx context.Context, wsUUID pgtype.UUID) map[string]service.TierEmpiricalQuality {
+	return service.ListTierEmpiricalQualities(ctx, h.Queries, wsUUID, time.Now())
+}
+
+// applyTierAutoSuggestion fills the M-1330 Auto floor suggestion and the
+// empirical quality fields on a tier response.
+func applyTierAutoSuggestion(resp *ModelTierResponse, t db.ModelTier, empirical map[string]service.TierEmpiricalQuality) {
+	emp := empirical[uuidToString(t.ID)]
+	suggested := service.TierSuggestedMinDifficulty(t, emp)
+	resp.SuggestedMinDifficulty = &suggested
+	if emp.Runs > 0 {
+		resp.EmpiricalRuns = emp.Runs
+	}
+	if q, ok := service.TierEmpiricalDisplayQuality(t, emp); ok {
+		resp.EmpiricalQuality = &q
+	}
+}
+
 // ListModelTiers returns the workspace's tiers ordered by idx. Member-visible:
 // the payload names runtimes and models only, and M-351 agent pickers need it.
 // With ?role=<key> (M-497) only tiers in that role's list are returned,
@@ -1147,9 +1174,12 @@ func (h *Handler) ListModelTiers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list tiers")
 		return
 	}
+	empirical := h.tierEmpiricalForWorkspace(r.Context(), wsUUID)
 	out := make([]ModelTierResponse, 0, len(tiers))
 	for _, t := range tiers {
-		out = append(out, modelTierToResponse(t))
+		resp := modelTierToResponse(t)
+		applyTierAutoSuggestion(&resp, t, empirical)
+		out = append(out, resp)
 	}
 	roleRows, err := h.Queries.ListModelTierRolesByWorkspace(r.Context(), wsUUID)
 	if err != nil {
@@ -1499,6 +1529,7 @@ func (h *Handler) CreateModelTier(w http.ResponseWriter, r *http.Request) {
 	}
 	created.AutoPick, created.ManualOnly = anyAutoPick, !anyAutoPick
 	response := modelTierToResponse(created)
+	applyTierAutoSuggestion(&response, created, h.tierEmpiricalForWorkspace(r.Context(), wsUUID))
 	rows, err := h.Queries.ListModelTierRolesByTier(r.Context(), created.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load tier role settings")
@@ -1703,6 +1734,7 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 	}
 	updated.AutoPick, updated.ManualOnly = anyAutoPick, !anyAutoPick
 	response := modelTierToResponse(updated)
+	applyTierAutoSuggestion(&response, updated, h.tierEmpiricalForWorkspace(r.Context(), wsUUID))
 	rows, err := h.Queries.ListModelTierRolesByTier(r.Context(), tierUUID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load tier role settings")
@@ -1764,6 +1796,7 @@ func (h *Handler) ClearModelTierCooldown(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	response := modelTierToResponse(tier)
+	applyTierAutoSuggestion(&response, tier, h.tierEmpiricalForWorkspace(r.Context(), wsUUID))
 	rows, err := h.Queries.ListModelTierRolesByTier(r.Context(), tierUUID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load tier role settings")
@@ -1950,12 +1983,15 @@ func (h *Handler) ReorderModelTiers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		roleIdx := h.tierRoleIdxMap(r, wsUUID, role)
+		empirical := h.tierEmpiricalForWorkspace(r.Context(), wsUUID)
 		out := make([]ModelTierResponse, 0, len(tiers))
 		for _, t := range tiers {
 			if _, ok := roleIdx[uuidToString(t.ID)]; !ok {
 				continue
 			}
-			out = append(out, modelTierToResponse(t))
+			resp := modelTierToResponse(t)
+			applyTierAutoSuggestion(&resp, t, empirical)
+			out = append(out, resp)
 		}
 		roleRows, err := h.Queries.ListModelTierRolesByWorkspace(r.Context(), wsUUID)
 		if err != nil {
@@ -1986,9 +2022,12 @@ func (h *Handler) ReorderModelTiers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list tiers")
 		return
 	}
+	empirical := h.tierEmpiricalForWorkspace(r.Context(), wsUUID)
 	out := make([]ModelTierResponse, 0, len(tiers))
 	for _, t := range tiers {
-		out = append(out, modelTierToResponse(t))
+		resp := modelTierToResponse(t)
+		applyTierAutoSuggestion(&resp, t, empirical)
+		out = append(out, resp)
 	}
 	roleRows, err := h.Queries.ListModelTierRolesByWorkspace(r.Context(), wsUUID)
 	if err != nil {
