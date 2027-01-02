@@ -6459,39 +6459,6 @@ func (s *TaskService) FailClaimedTask(ctx context.Context, task db.AgentTaskQueu
 	return failed, err
 }
 
-// buildTaskFailResult marshals the optional session metadata and init_context
-// fields carried on a failure report into JSONB for agent_task_queue.result.
-// Returns nil when none are set so COALESCE leaves any existing result intact.
-func buildTaskFailResult(report protocol.TaskFailRequest) []byte {
-	result := map[string]any{}
-	if report.SessionStartReason != "" {
-		result["session_start_reason"] = util.SanitizeTextForPostgres(report.SessionStartReason)
-	}
-	if report.SessionStart != "" {
-		result["session_start"] = util.SanitizeTextForPostgres(report.SessionStart)
-	}
-	if report.Model != "" {
-		result["model"] = util.SanitizeTextForPostgres(report.Model)
-	}
-	if report.LastContextTokens > 0 {
-		result["last_context_tokens"] = report.LastContextTokens
-	}
-	if len(report.InitContext) > 0 {
-		var decoded any
-		if err := json.Unmarshal(report.InitContext, &decoded); err == nil {
-			result["init_context"] = util.SanitizeJSONForPostgres(decoded)
-		}
-	}
-	if len(result) == 0 {
-		return nil
-	}
-	raw, err := json.Marshal(result)
-	if err != nil {
-		return nil
-	}
-	return raw
-}
-
 func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.UUID, report protocol.TaskFailRequest, fence *ClaimGenerationFence) (*db.AgentTaskQueue, bool, error) {
 	// Strip bytes PostgreSQL cannot store before anything else reads errMsg, so
 	// the classifier, the transaction and every downstream consumer see the one
@@ -6596,10 +6563,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		if err := lockClaimGeneration(ctx, qtx, taskID, fence); err != nil {
 			return err
 		}
-		// M-1008 / M-1347: a fail report carries session metadata and
-		// init_context in result JSONB like the completion path does; nil
-		// leaves the column as-is.
-		failResult := buildTaskFailResult(report)
+		failResult := buildTaskFailResult(report) // M-1347
 		t, err := qtx.FailAgentTask(ctx, db.FailAgentTaskParams{
 			ID:             taskID,
 			Error:          pgtype.Text{String: errMsg, Valid: true},

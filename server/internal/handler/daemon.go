@@ -6070,10 +6070,7 @@ func sanitizeTaskFailRequest(req *protocol.TaskFailRequest) {
 	req.FailureReason = util.SanitizeTextForPostgres(req.FailureReason)
 	req.BranchName = util.SanitizeTextForPostgres(req.BranchName)
 	req.RetiredSessionID = util.SanitizeTextForPostgres(req.RetiredSessionID)
-	req.SessionStart = util.SanitizeTextForPostgres(req.SessionStart)
-	req.SessionStartReason = util.SanitizeTextForPostgres(req.SessionStartReason)
-	req.Model = util.SanitizeTextForPostgres(req.Model)
-	req.InitContext = sanitizeEmbeddedJSON(req.InitContext)
+	sanitizeTaskFailMetadataMMX(req) // M-1347
 }
 
 func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {

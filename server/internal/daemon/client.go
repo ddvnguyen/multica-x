@@ -1037,11 +1037,8 @@ func (c *Client) failTaskWithRetrySchedule(ctx context.Context, report terminalT
 		UnfinishedToolCalls:   report.unfinishedToolCalls,
 		OutputBytes:           report.outputBytes,
 		ProcessCleanupCheck:   report.processCleanupCheck,
-		InitContext:           report.initContext,
-		SessionStart:          report.sessionStart,
-		Model:                 report.model,
-		LastContextTokens:     report.lastContextTokens,
 	}
+	setFailRunMetadataMMX(&body, report) // M-1347
 	// Older servers automatically replay a provider_network failure. Keep the
 	// original server-error label on the wire when the turn cannot be verified.
 	if !body.NoToolCallsStarted && body.FailureReason == taskfailure.ReasonAgentProviderNetwork.String() && taskfailure.IsTraePromptStreamDisconnect(body.Error) {
