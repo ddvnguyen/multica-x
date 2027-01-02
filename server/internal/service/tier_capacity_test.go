@@ -28,36 +28,36 @@ func TestTierMemberFreeSlots(t *testing.T) {
 		want                          int64
 	}{
 		{
-			name:             "member quota only",
-			slots:            3, resumeConcurrency: 0, memberRunning: 1, want: 2,
+			name:  "member quota only",
+			slots: 3, resumeConcurrency: 0, memberRunning: 1, want: 2,
 		},
 		{
-			name:             "runtime cap is tighter than the member quota",
-			slots:            3, resumeConcurrency: 0, memberRunning: 1, runtimeRunning: 4, runtimeCap: cap(5), want: 1,
+			name:  "runtime cap is tighter than the member quota",
+			slots: 3, resumeConcurrency: 0, memberRunning: 1, runtimeRunning: 4, runtimeCap: cap(5), want: 1,
 		},
 		{
-			name:             "member quota is tighter than the runtime cap",
-			slots:            3, resumeConcurrency: 0, memberRunning: 2, runtimeRunning: 1, runtimeCap: cap(9), want: 1,
+			name:  "member quota is tighter than the runtime cap",
+			slots: 3, resumeConcurrency: 0, memberRunning: 2, runtimeRunning: 1, runtimeCap: cap(9), want: 1,
 		},
 		{
-			name:             "runtime already at cap",
-			slots:            99, resumeConcurrency: 0, runtimeRunning: 3, runtimeCap: cap(3), want: 0,
+			name:  "runtime already at cap",
+			slots: 99, resumeConcurrency: 0, runtimeRunning: 3, runtimeCap: cap(3), want: 0,
 		},
 		{
-			name:             "runtime over cap is negative, never free",
-			slots:            99, resumeConcurrency: 0, runtimeRunning: 5, runtimeCap: cap(3), want: -2,
+			name:  "runtime over cap is negative, never free",
+			slots: 99, resumeConcurrency: 0, runtimeRunning: 5, runtimeCap: cap(3), want: -2,
 		},
 		{
-			name:             "a zero slot quota floors at one",
-			slots:            0, resumeConcurrency: 0, want: 1,
+			name:  "a zero slot quota floors at one",
+			slots: 0, resumeConcurrency: 0, want: 1,
 		},
 		{
-			name:             "resume_concurrency adds burst slots",
-			slots:            2, resumeConcurrency: 1, memberRunning: 2, want: 1,
+			name:  "resume_concurrency adds burst slots",
+			slots: 2, resumeConcurrency: 1, memberRunning: 2, want: 1,
 		},
 		{
-			name:             "resume_concurrency still respects runtime cap",
-			slots:            2, resumeConcurrency: 2, memberRunning: 1, runtimeRunning: 3, runtimeCap: cap(4), want: 1,
+			name:  "resume_concurrency still respects runtime cap",
+			slots: 2, resumeConcurrency: 2, memberRunning: 1, runtimeRunning: 3, runtimeCap: cap(4), want: 1,
 		},
 	}
 	for _, tc := range cases {

@@ -353,7 +353,7 @@ func (d *Daemon) prepareTurnPromptContextMMX(
 	*promptOptions = append(*promptOptions, WithComposerDeltaMode(deltaMode))
 	if deltaMode {
 		memoryPart.Mode = "delta"
-		if task.ContextCursor["memory"] == initctx.Hash(memoryBlock) {
+		if memoryBlock != "" && task.ContextCursor["memory"] == initctx.Hash(memoryBlock) {
 			memoryPart.Reused = true
 		}
 	} else {
@@ -450,7 +450,7 @@ func (p *turnPromptContextMMX) recomputeDeltaModeMMX(task Task, promptOptions *[
 	p.commitDelta = delta
 	if delta {
 		p.memoryPart.Mode = "delta"
-		p.memoryPart.Reused = task.ContextCursor["memory"] == initctx.Hash(p.memoryBlock)
+		p.memoryPart.Reused = p.memoryBlock != "" && task.ContextCursor["memory"] == initctx.Hash(p.memoryBlock)
 	} else {
 		p.memoryPart.Mode = "init"
 		p.memoryPart.Reused = false
@@ -513,7 +513,9 @@ func (p *turnPromptContextMMX) finalizeInitContextAndCursorMMX(task Task, initCo
 		return
 	}
 	cursor := map[string]string{}
-	cursor["memory"] = initctx.Hash(p.memoryBlock)
+	if p.memoryBlock != "" {
+		cursor["memory"] = initctx.Hash(p.memoryBlock)
+	}
 	if p.ownerStatus.State != "" {
 		cursor[ownerStatusCursorKey] = p.ownerStatus.State
 	}

@@ -12,7 +12,7 @@ Every fork feature or customization must land in the lowest-coupling tier that c
 
 1. **Tier 1 — DSH Cordis plugins (`packages/dsh-plugin/`):** Self-contained runtime/UI capabilities isolated behind `src/fork.ts` and `src/client/island.css` (enforced by the `dsh-plugin` provenance lint gate).
 2. **Tier 2 — Platform SDK & MCP (`packages/plugin-sdk/`, `server/internal/{askplanmcp,moctmcp}/`, `packages/dsh-session-hub/`):** Out-of-process tools and SDK plugins speaking documented HTTP/MCP contracts with zero edits to upstream core files.
-3. **Tier 3 — Compile-time `*_mmx` seams (`*_mmx.go`, `server/pkg/db/queries/mmx_*.sql`, `packages/core/api/mmx/`, `packages/views/issues/components/mmx/`):** Features that must integrate inside upstream call paths live in fork-owned sibling files wired via minimal 1–3 line hooks in the upstream file, gated by `MMX_*` feature flags where applicable.
+3. **Tier 3 — Compile-time `*_mmx` seams (`*_mmx.go`, `server/pkg/db/queries/mmx_*.sql`, `packages/core/api/mmx/`, `packages/views/**/mmx/`):** Features that must integrate inside upstream call paths live in fork-owned sibling files wired via minimal 1–3 line hooks in the upstream file, gated by `MMX_*` feature flags where applicable.
 
 ## CI diff ratchet
 
@@ -21,14 +21,24 @@ Every fork feature or customization must land in the lowest-coupling tier that c
 `v0.17.4` (`62f74502cde24882c5cced6ee8d96310112c1274`), counts upstream files
 that differ from it and the added + deleted lines in those files, and fails
 when either count exceeds the recorded baseline in
-`docs/moct-x/fork-diff-baseline.json` (currently `1045` files / `71033` lines
-after the `v0.17.4` sync, web-only CI cleanup, and Tier-3 seam extractions —
-down `-7,198` changed lines from the pre-Tier-3 `v0.17.4` baseline of `78231`).
+`docs/moct-x/fork-diff-baseline.json` (source of truth for the current
+modified-file and changed-line counts).
 Fork-only new files are ignored. After an upstream sync or a seam extraction
 that shrinks the diff, lower the baseline with `node
 scripts/check-mmx-diff-ratchet.mjs --write-baseline`. Raising the baseline is
 allowed only for an Architect-approved bug fix that has no fork-only seam,
 and the approval must be recorded in the PR.
+
+## Fork-safe gofmt check
+
+`bash scripts/check-gofmt-mmx.sh` enforces `gofmt -l` across all fork-only Go
+files under `server/` (files absent from `upstream_base` in
+`docs/moct-x/fork-diff-baseline.json`) plus any Go files changed relative to
+`--base <rev>` (using `--diff-filter=ACMR` so deleted files do not error).
+Untouched upstream Go files are excluded so upstream `AGENTS.md` and
+`.github/workflows/ci.yml` stay untouched and the fork-diff ratchet does not
+grow. It runs in `.github/workflows/mmx-gofmt.yml` alongside its unit tests
+(`bash scripts/check-gofmt-mmx.test.sh`).
 
 ## Feature switches (default on)
 
@@ -79,6 +89,9 @@ Helpers: `featureflags.MmxTiersEnabled`, `MmxSessionPolicyEnabled`,
   - `server/internal/handler/daemon_mmx.go` & `agent_mmx.go` (M-1225: daemon/agent claim, session-policy, tier/role and account fork hooks extracted out of upstream `daemon.go` / `agent.go`)
   - `packages/core/api/mmx/` (`schemas.ts`, `tiers.ts`, `ask-plan.ts`, `decisions.ts`, `memory.ts`, `runtimes.ts`, `transport.ts`, `index.ts`)
   - `packages/views/issues/components/mmx/` (`issue-detail-slots.tsx`, `use-issue-detail-mmx.ts`, `comment-card-mmx.tsx`, `mmx-flags.test.tsx`): honors `MMX_TIERS_FLAG`, `MMX_ASK_PLAN_FLAG`, and `MMX_DECISIONS_FLAG` off-state hiding and skips off-module queries while preserving default-ON behavior.
+  - `packages/views/editor/extensions/mmx/` (`tier-pick-suggestion.tsx`): role preset filtering, auto-tier trigger helpers (`stripTransientTierTrigger`, `dismissAutoTierTrigger`, `autoTierTriggerEditors`), `roleTierKey`, `insertPlainMention`, `insertRoleWithTierPick`, `buildTierPickItems`, `activeTierMember`, `TierPickList`, `isTierPickTriggerAt`, `createTierPickSuggestion`, and `createTierPickExtension`.
+  - `packages/views/agents/components/mmx/` (`agent-inspector-mmx.tsx`, alongside existing `agent-role-meta.ts`): `useAgentInspectorRoleMmx`, `TrustedAutomationSection`, `AgentTypeRow`, `AgentRoleSettingsRows`, `AgentTypeChangeDialog`, `AgentAccountRow`, `AgentFreebuffAccountRow`, `ImplementsRoleRow`, `ImplementerSummary`, and `RolePreviewRow` (gated by `AGENT_ROLE_TYPE_FLAG`).
+  - `packages/views/common/task-transcript/mmx/` (`transcript-insights-mmx.tsx`): `useTranscriptInsightsMmx`, `useTranscriptInsightsData`, `TranscriptInsightTabSwitcher`, `TranscriptTrajectoryPanel`, and `TranscriptContextPanel` (including Recharts `LineChart`, gated by `useInsightTabsStore`).
 
 ## Module -> files / hooked upstream paths
 
@@ -145,6 +158,9 @@ Helpers: `featureflags.MmxTiersEnabled`, `MmxSessionPolicyEnabled`,
 - `server/internal/service/task.go` -> `task_{tier_enqueue,claim}_mmx.go`
 - `packages/core/api/client.ts` + `schemas.ts` -> `packages/core/api/mmx/*`
 - `packages/views/issues/components/issue-detail.tsx` + `comment-card.tsx` -> `packages/views/issues/components/mmx/*`
+- `packages/views/editor/extensions/mention-suggestion.tsx` -> `packages/views/editor/extensions/mmx/tier-pick-suggestion.tsx`
+- `packages/views/agents/components/agent-detail-inspector.tsx` -> `packages/views/agents/components/mmx/agent-inspector-mmx.tsx`
+- `packages/views/common/task-transcript/agent-transcript-dialog.tsx` -> `packages/views/common/task-transcript/mmx/transcript-insights-mmx.tsx`
 
 ## v0.17.4 upstream-hunk audit (M-1230)
 

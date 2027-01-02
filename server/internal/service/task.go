@@ -1617,19 +1617,12 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 	if tierErr != nil {
 		return db.AgentTaskQueue{}, tierErr
 	}
-	// M-993: the account-level wall is checked after tier resolution so a Role
-	// whose runtime comes from a tier stamp is gated on the same account as a
-	// pinned agent. A member's own action is never deferred.
 	quotaDefer := s.checkQuotaWall(ctx, issue.WorkspaceID, issue.AssigneeID, issue.ID, tierRes.runtimeID, attr.HumanAction)
 	if quotaDefer.existing {
 		return db.AgentTaskQueue{}, ErrDuplicatePendingTask
 	}
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(ctx, attr)
 	inheritedSquadID := s.resolveInheritedSquadID(ctx, issue, issue.AssigneeID, pgtype.UUID{}, attrDelegatedFrom)
-	// M-604: fold every correction signal known here. A non-fresh manual
-	// rerun resumes the source run to fix it; a member comment on a failed
-	// or just-sent-back card corrects the previous pass. Explicit callers
-	// (back-step dispatch, changes_requested resume) OR in via wasCorrected.
 	if !wasCorrected && rerunOfTaskID.Valid && !freshRerun {
 		wasCorrected = true
 	}
@@ -1925,8 +1918,6 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 	if err != nil {
 		return db.AgentTaskQueue{}, err
 	}
-	// M-351 auto path, or the M-359 explicit pick when override is set. A Role
-	// pick is authorized against the human the actor acts for (M-597).
 	tierRequester := actorUserID
 	if roleRunEnabled(ctx, s, agent) {
 		tierRequester = rolePickRequester(actorUserID, rolePickOriginator)
@@ -1938,18 +1929,12 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 	if tierErr != nil {
 		return db.AgentTaskQueue{}, tierErr
 	}
-	// M-993: an agent-authored mention is the largest single source of runs
-	// fired into a live quota wall. Defer it to the account's resume instant
-	// unless a member authored it; coalesce bursts into one deferred row.
 	quotaDefer := s.checkQuotaWall(ctx, issue.WorkspaceID, agentID, issue.ID, tierRes.runtimeID, attr.HumanAction)
 	if quotaDefer.existing {
 		return db.AgentTaskQueue{}, ErrDuplicatePendingTask
 	}
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(ctx, attr)
 	resolvedSquadID := s.resolveInheritedSquadID(ctx, issue, agentID, squadID, attrDelegatedFrom)
-	// M-604: same fold as the issue impl — non-fresh rerun, or a member
-	// comment on a failed/sent-back card. Back-step dispatch ORs in below
-	// via the new param.
 	if !wasCorrected && rerunOfTaskID.Valid && !freshRerun {
 		wasCorrected = true
 	}
@@ -6563,15 +6548,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		if err := lockClaimGeneration(ctx, qtx, taskID, fence); err != nil {
 			return err
 		}
-		// M-1008: a fail report carries the session-gate reason in result
-		// JSONB like the completion path does; nil leaves the column as-is.
-		var failResult []byte
-		if report.SessionStartReason != "" {
-			reason := util.SanitizeTextForPostgres(report.SessionStartReason)
-			if raw, merr := json.Marshal(map[string]string{"session_start_reason": reason}); merr == nil {
-				failResult = raw
-			}
-		}
+		failResult := buildTaskFailResult(report) // M-1347
 		t, err := qtx.FailAgentTask(ctx, db.FailAgentTaskParams{
 			ID:             taskID,
 			Error:          pgtype.Text{String: errMsg, Valid: true},
@@ -6770,18 +6747,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			}
 		}
 		if createRetry {
-			var child db.AgentTaskQueue
-			_, cerr := qtx.LockAgentForTaskEnqueue(ctx, t.AgentID)
-			if cerr == nil {
-				child, cerr = qtx.CreateRetryTask(ctx, db.CreateRetryTaskParams{
-					NewTaskID:            dbid.NewV7(),
-					ID:                   taskID,
-					FireAt:               retryFireAt,
-					MaxAttempts:          retryMaxAttempts,
-					RuntimeMcpOverlay:    retryOverlay.Overlay,
-					RuntimeConnectedApps: retryOverlay.ConnectedApps,
-				})
-			}
+			child, cerr := s.createFailTaskRetryIfAllowedMMX(ctx, qtx, t, taskID, failureReason, retryFireAt, retryMaxAttempts, retryOverlay)
 			switch {
 			case cerr == nil:
 				transferErr := transferPendingSourceContextToRetry(ctx, qtx, t, child)
@@ -7384,18 +7350,7 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 		}
 		return nil, err
 	}
-	var child db.AgentTaskQueue
-	_, err = qtx.LockAgentForTaskEnqueue(ctx, parent.AgentID)
-	if err == nil {
-		child, err = qtx.CreateRetryTask(ctx, db.CreateRetryTaskParams{
-			NewTaskID:            dbid.NewV7(),
-			ID:                   parent.ID,
-			FireAt:               retryFireAt,
-			MaxAttempts:          pgtype.Int4{Int32: retryAttemptCeiling(reason, parent.MaxAttempts), Valid: true},
-			RuntimeMcpOverlay:    runtimeMCPOverlay.Overlay,
-			RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
-		})
-	}
+	child, err := s.createAutoRetryTaskIfAllowedMMX(ctx, qtx, parent, reason, retryFireAt, runtimeMCPOverlay)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Workspace torn down, or the pending slot was taken between the check
 		// above and this insert. Same contract as FailTask's path: no retry, no
@@ -7646,6 +7601,7 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 		}
 	}
 
+	s.clearCardTierFailuresOnManualRerunMMX(ctx, issue, actorUserID, agentID)
 	// Clear only the tasks that have not begun executing. Those are the rows the
 	// fresh enqueue would collide with under
 	// idx_one_pending_task_per_issue_agent_v2, and replacing them costs no work
@@ -8685,22 +8641,7 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 	if err != nil || !allowed {
 		return delegatedFailureRecoveryCovered, err
 	}
-	// M-989: never re-arm the coordinator while the failed run is inside a
-	// provider quota backoff. The reset is re-derived from the failed row's
-	// persisted failure_reason/error anchored to its completion time (the same
-	// parser that armed the tier cooldown), so the invariant survives restarts
-	// without new state and an old failure clears once its reset passes. The
-	// recovery comment stays pending and the sweeper replays it after reset.
-	failedReason, failedErr := failedTaskFailure(target.failed)
-	failedAt := time.Now()
-	if target.failed.CompletedAt.Valid {
-		failedAt = target.failed.CompletedAt.Time
-	}
-	if _, blocked := delegatedQuotaBackoffMMX(failedReason, failedErr, failedAt, time.Now()); blocked {
-		slog.Info("delegated failure recovery deferred for provider quota backoff",
-			"failed_task_id", util.UUIDToString(target.failed.ID),
-			"coordinator_agent_id", util.UUIDToString(target.agent.ID),
-		)
+	if delegatedFailureRecoveryBlockedForQuotaMMX(target.failed, target.agent.ID) {
 		return delegatedFailureRecoveryDeferred, nil
 	}
 	target.issue = issue

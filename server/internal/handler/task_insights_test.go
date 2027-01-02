@@ -40,16 +40,16 @@ func insightsRequest(t *testing.T, taskID string) *http.Request {
 
 func sampleStepTelemetry(stepIndex int32) map[string]any {
 	return map[string]any{
-		"step_index":    stepIndex,
-		"event_kind":    "assistant",
-		"model":         "claude-opus",
-		"input_tokens":  100,
-		"output_tokens": 20,
-		"cache_read":    500,
-		"cache_write":   50,
-		"duration_ms":   1200,
+		"step_index":     stepIndex,
+		"event_kind":     "assistant",
+		"model":          "claude-opus",
+		"input_tokens":   100,
+		"output_tokens":  20,
+		"cache_read":     500,
+		"cache_write":    50,
+		"duration_ms":    1200,
 		"context_tokens": 650,
-		"metadata":      map[string]string{"session_id": "sess-1"},
+		"metadata":       map[string]string{"session_id": "sess-1"},
 	}
 }
 

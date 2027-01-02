@@ -153,9 +153,9 @@ func TestMintForRepos_UnrequestedRepoRefused(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		resp := map[string]any{
-			"token":        "ghs_testtoken",
-			"expires_at":   "2099-01-01T00:00:00Z",
-			"permissions":  TokenPermissions,
+			"token":       "ghs_testtoken",
+			"expires_at":  "2099-01-01T00:00:00Z",
+			"permissions": TokenPermissions,
 			"repositories": []map[string]any{
 				{"name": "other", "owner": map[string]string{"login": "octo"}},
 			},

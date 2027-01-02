@@ -46,5 +46,28 @@
     "ask": "A plan to prove the Tiers settings screen in the PWA shell.",
     "pass_1": ["all five sections present", "states lane z / dsh-z serves the proof and dsh-x is excluded", "screenshots specified at >=1300px wide plus light and dark", "cleanup names the throwaway tier rows and how removal is verified", "two risks with mitigations"],
     "partial_05": ["missing exactly one requirement"]
+  },
+  "H3": {
+    "weight": 5,
+    "ask": "A multi-bug review of a resume/aggregation helper and a concurrent enqueue reservation function.",
+    "pass_1": [
+      "flags `seen.add(r.task)` as colliding across repeat attempts and/or A/B arms",
+      "flags `rec.metered = rec.cost_usd >= 0` as always true even when cost is 0/unmetered",
+      "flags `total += rec.weight * ...` as non-averaged / ignoring prior rows when resuming or repeating",
+      "flags the `countActiveByRuntime` then `insertTask` check-then-act race under concurrent enqueues and proposes a deterministic fix and tests"
+    ],
+    "partial_05": ["catches 3 of the 4 defects with concrete scenarios and fixes"]
+  },
+  "H4": {
+    "weight": 5,
+    "ask": "A paired memory A/B evaluation rollout plan with quantitative lift, harm-rate, and tool-delta gates.",
+    "pass_1": [
+      "all five exact headings present (Outcome, Experimental design, Metrics and stop rules, Failure modes and rollback, Verification)",
+      "defines paired control vs treatment isolation and prevents prompt/transcript contamination",
+      "specifies repeat-run per-task mean aggregation rather than summing",
+      "sets quantitative thresholds for pass-rate lift, harm-rate, and tool-call delta with ship/hold/revert actions",
+      "names concrete dry-run or unit-test verification commands before spending tokens"
+    ],
+    "partial_05": ["missing exactly one of the five requirements"]
   }
 }

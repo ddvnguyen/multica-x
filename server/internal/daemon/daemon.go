@@ -7216,7 +7216,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		// classifier so the failure_reason column reflects the actual
 		// shape of the failure (provider 5xx, network, process crash,
 		// …) rather than the coarse legacy "agent_error" bucket.
-		if failErr := d.reportTerminalTask(ctx, terminalTaskReport{
+		if failErr := d.reportTerminalTask(ctx, withRunMetadataMMX(terminalTaskReport{
 			kind:             terminalTaskReportFail,
 			taskID:           task.ID,
 			errorMessage:     err.Error(),
@@ -7225,7 +7225,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 			durableWorkDir:   result.DurableWorkDir,
 			failureReason:    taskRunFailureReason(err),
 			retiredSessionID: result.RetiredSessionID,
-		}); failErr != nil {
+		}, result)); failErr != nil {
 			taskLog.Error("fail task callback failed", "error", failErr)
 		}
 		return
@@ -9815,6 +9815,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		DocsEnabled:                   task.DocsEnabled,
 		AgentQuestionsEnabled:         task.AgentQuestionsEnabled,
 		ReplyActionsEnabled:           task.ReplyActionsEnabled,
+		MoctMemoryInjectDisabled:      !moctMemoryInjectEnabled(task),
 		AutopilotRunID:                task.AutopilotRunID,
 		AutopilotID:                   task.AutopilotID,
 		AutopilotSessionKey:           task.AutopilotSessionKey,
@@ -11235,7 +11236,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["REASONIX_STATE_HOME"] = reasonixStateHome
 	}
 	if provider == "dsh" {
-		d.applyDshSessionEnvMMX(agentEnv, dshStoreRoot)
+		d.applyDshSessionEnvMMX(agentEnv, dshStoreRoot, task)
 	}
 	taskWarmPool := selectTaskWarmPool(d.warmPool, provider, usesCustomProfileCommand, env.LocalWorktree != nil)
 	if mmxOtelForcesColdStartMMX(provider) {
