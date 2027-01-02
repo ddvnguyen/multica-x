@@ -290,6 +290,9 @@ func (s *TaskService) continueUnfinishedInTx(ctx context.Context, qtx *db.Querie
 		slog.Info("turn-end-router: would queue same-agent continuation", "issue_id", util.UUIDToString(issue.ID), "reason", "same_step_no_pending_work")
 		return "shadow:would_queue", "", nil
 	}
+	if _, block, _ := cardIdleWatchdogDecision(issue, task.AgentID, time.Now()); block {
+		return "suppressed:idle_watchdog_breaker", "", nil
+	}
 	cont, err := s.enqueueContinuationInTx(ctx, qtx, issue, task, step, chain)
 	if err != nil {
 		return "", "", err
@@ -572,6 +575,9 @@ func (s *TaskService) enqueueContinuationInTx(ctx context.Context, qtx *db.Queri
 	}
 	txSvc := &TaskService{Queries: qtx, TxStarter: nil, Bus: s.Bus, Metrics: s.Metrics, FeatureFlags: s.FeatureFlags}
 	fireAt := pgtype.Timestamptz{Time: time.Now().Add(continuationDelay), Valid: true}
+	if deferTo, _, _ := cardIdleWatchdogDecision(issue, issue.AssigneeID, time.Now()); !deferTo.IsZero() && deferTo.After(fireAt.Time) {
+		fireAt = pgtype.Timestamptz{Time: deferTo, Valid: true}
+	}
 	cont, err := txSvc.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, handoff, pgtype.UUID{}, task.ID, fireAt, OriginDerived)
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("enqueue continuation: %w", err)

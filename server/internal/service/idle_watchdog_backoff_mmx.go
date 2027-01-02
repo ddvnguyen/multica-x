@@ -105,15 +105,44 @@ func cardIdleWatchdogWouldExceedBreaker(ctx context.Context, q *db.Queries, issu
 }
 
 // applyIssueEnqueueDeferralsMMX applies the M-1376 fallback-less idle_watchdog
-// backoff/cap and the existing quota-wall deferral before creating an issue
-// task. Kept in this fork-owned seam so upstream task.go shrinks instead of
-// growing the fork diff ratchet.
-func applyIssueEnqueueDeferralsMMX(issue db.Issue, agentID pgtype.UUID, fireAt *pgtype.Timestamptz, quotaDefer quotaDeferral, createParams *db.CreateAgentTaskParams) error {
-	if err := applyCardIdleWatchdogBackoffMMX(issue, agentID, fireAt, time.Now()); err != nil {
-		return err
+// backoff/cap (automatic enqueues only; human actions bypass it) and the
+// existing quota-wall deferral, keeping the later fire_at of the two. Kept in
+// this fork-owned seam so upstream task.go shrinks instead of growing the
+// fork diff ratchet.
+func applyIssueEnqueueDeferralsMMX(issue db.Issue, agentID pgtype.UUID, humanAction bool, fireAt *pgtype.Timestamptz, quotaDefer quotaDeferral, createParams *db.CreateAgentTaskParams) error {
+	if !humanAction {
+		if err := applyCardIdleWatchdogBackoffMMX(issue, agentID, fireAt, time.Now()); err != nil {
+			return err
+		}
 	}
 	if !fireAt.Valid {
 		quotaDefer.apply(createParams, createParams.ExtraContext)
+		return nil
+	}
+	if quotaDefer.fireAt.Valid && quotaDefer.fireAt.Time.After(fireAt.Time) {
+		*fireAt = quotaDefer.fireAt
+		quotaDefer.apply(createParams, createParams.ExtraContext)
+	}
+	return nil
+}
+
+// applyMentionEnqueueDeferralsMMX applies the M-1376 fallback-less
+// idle_watchdog backoff/cap (automatic enqueues only; human actions bypass it)
+// and quota-wall deferral on mention/router enqueues, keeping the later
+// fire_at of the two.
+func applyMentionEnqueueDeferralsMMX(issue db.Issue, agentID pgtype.UUID, humanAction, workflowHandoff bool, quotaDefer quotaDeferral, params *db.CreateAgentTaskParams) error {
+	if workflowHandoff {
+		return nil
+	}
+	if !humanAction {
+		if err := applyCardIdleWatchdogBackoffMMX(issue, agentID, &params.FireAt, time.Now()); err != nil {
+			return err
+		}
+	}
+	savedFireAt := params.FireAt
+	quotaDefer.apply(params, params.ExtraContext)
+	if savedFireAt.Valid && (!params.FireAt.Valid || savedFireAt.Time.After(params.FireAt.Time)) {
+		params.FireAt = savedFireAt
 	}
 	return nil
 }
