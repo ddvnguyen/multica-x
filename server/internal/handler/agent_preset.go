@@ -201,7 +201,7 @@ func (h *Handler) saveAgentPreset(w http.ResponseWriter, r *http.Request, update
 		status = http.StatusCreated
 	}
 	writeJSON(w, status, map[string]string{
-		"id":          uuidToString(id),
+		"id":           uuidToString(id),
 		"workspace_id": uuidToString(savedWorkspaceID),
 		"name":         savedName,
 		"agent_id":     uuidToString(savedAgentID),

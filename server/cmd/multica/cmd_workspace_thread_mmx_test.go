@@ -34,11 +34,11 @@ func TestWorkspaceThreadResolvesWorkspaceThreadTable(t *testing.T) {
 		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
 		if r.URL.Path == "/api/workspaces/workspace-1/mmx/threads/resolve" {
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":               "thread-ws",
-				"workspace_id":     "workspace-1",
-				"issue_id":         workspaceThreadWorkspaceIssueID,
+				"id":                "thread-ws",
+				"workspace_id":      "workspace-1",
+				"issue_id":          workspaceThreadWorkspaceIssueID,
 				"allowed_agent_ids": []string{},
-				"can_manage":       false,
+				"can_manage":        false,
 			})
 			return
 		}
@@ -92,12 +92,12 @@ func TestWorkspaceThreadResolvesProjectThreadJSON(t *testing.T) {
 				t.Errorf("project_id = %q", r.URL.Query().Get("project_id"))
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":               "thread-proj",
-				"workspace_id":     "workspace-1",
-				"project_id":       workspaceThreadProjectID,
-				"issue_id":         workspaceThreadProjectIssueID,
+				"id":                "thread-proj",
+				"workspace_id":      "workspace-1",
+				"project_id":        workspaceThreadProjectID,
+				"issue_id":          workspaceThreadProjectIssueID,
 				"allowed_agent_ids": []string{},
-				"can_manage":       false,
+				"can_manage":        false,
 			})
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
