@@ -244,7 +244,8 @@
       "confirm": "Delete",
       "confirming": "Deleting..."
     },
-    "row_actions_aria": "Chat actions"
+    "row_actions_aria": "Chat actions",
+    "stop_failed_toast": "Couldn’t stop this run"
   },
   "window": {
     "new_chat_tooltip": "New chat",
@@ -360,7 +361,10 @@
     "wakeup_preview": "Came back to report",
     "wakeup_active": "Waiting to report back",
     "stopped": "Reply stopped",
-    "failed_reason": "Reply failed · {{reason}}"
+    "failed_reason": "Reply failed · {{reason}}",
+    "pin_failed_toast": "Couldn’t pin chat",
+    "unpin_failed_toast": "Couldn’t unpin chat",
+    "project_update_failed_toast": "Couldn’t update project context"
   },
   "header": {
     "agent_settings": "Agent settings",
@@ -368,7 +372,11 @@
     "archive": "Archive chat",
     "unarchive": "Unarchive chat",
     "delete": "Delete chat",
-    "title_menu_hint": "Click for options, double-click to rename"
+    "title_menu_hint": "Click for options, double-click to rename",
+    "rename_failed_toast": "Couldn’t rename chat",
+    "archive_failed_toast": "Couldn’t archive chat",
+    "unarchive_failed_toast": "Couldn’t unarchive chat",
+    "delete_failed_toast": "Couldn’t delete chat"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} ready",

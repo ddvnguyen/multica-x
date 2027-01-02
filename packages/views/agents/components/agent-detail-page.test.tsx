@@ -898,6 +898,7 @@ describe("AgentDetailPage more actions", () => {
 
   it("archives an owned agent after confirmation and returns to the list", async () => {
     agentsRef.current = [{ ...baseAgent, owner_id: "user-1" }];
+    mockArchiveAgent.mockResolvedValueOnce({});
     const { push } = renderPage();
 
     await screen.findByRole("button", { name: "Assign work" });
@@ -907,7 +908,27 @@ describe("AgentDetailPage more actions", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
 
     expect(mockArchiveAgent).toHaveBeenCalledWith("agent-1");
-    expect(push).toHaveBeenCalledWith("/acme/agents");
+    await waitFor(() => {
+      expect(push).toHaveBeenCalledWith("/acme/agents");
+    });
+  });
+
+  it("keeps the archive dialog open and stays on the page when archive fails", async () => {
+    agentsRef.current = [{ ...baseAgent, owner_id: "user-1" }];
+    mockArchiveAgent.mockRejectedValueOnce(new Error("archive failed"));
+    const { push } = renderPage();
+
+    await screen.findByRole("button", { name: "Assign work" });
+    fireEvent.click(
+      within(openMoreActions()).getByRole("menuitem", { name: "Archive agent" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
+
+    await waitFor(() => {
+      expect(mockArchiveAgent).toHaveBeenCalledWith("agent-1");
+    });
+    expect(push).not.toHaveBeenCalledWith("/acme/agents");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
   it("opens Settings at General", async () => {

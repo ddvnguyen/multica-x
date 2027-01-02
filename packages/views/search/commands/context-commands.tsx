@@ -304,6 +304,7 @@ export function useInboxCommandGroup(context: ContextOf<"inbox"> | null): Palett
 
 export function useChatCommandGroup(context: ContextOf<"chat"> | null): PaletteCommandGroup | null {
   const { t } = useT("search");
+  const { t: tChat } = useT("chat");
   const setPinned = useSetChatSessionPinned();
   return useMemo(() => {
     if (!context) return null;
@@ -325,7 +326,18 @@ export function useChatCommandGroup(context: ContextOf<"chat"> | null): PaletteC
         label: pinned ? t(($) => $.chat.unpin) : t(($) => $.chat.pin),
         icon: pinned ? PinnedCommandIcon : UnpinnedCommandIcon,
         keywords: ["pin", "固定"],
-        run: () => setPinned.mutate({ sessionId: session.id, pinned: !pinned }),
+        run: () => {
+          const nextPinned = !pinned;
+          setPinned
+            .mutateAsync({ sessionId: session.id, pinned: nextPinned })
+            .catch(() => {
+              toast.error(
+                nextPinned
+                  ? tChat(($) => $.list.pin_failed_toast)
+                  : tChat(($) => $.list.unpin_failed_toast),
+              );
+            });
+        },
         primary: true,
       },
       {
@@ -342,5 +354,5 @@ export function useChatCommandGroup(context: ContextOf<"chat"> | null): PaletteC
       heading: <ContextHeading label={t(($) => $.context.current_chat)} detail={session.title} />,
       commands,
     };
-  }, [context, setPinned, t]);
+  }, [context, setPinned, t, tChat]);
 }

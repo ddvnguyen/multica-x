@@ -5,6 +5,11 @@ import { DEFAULT_VOICE_SETTINGS, useVoiceModelsStore, useVoiceSettingsStore, typ
 import { renderWithI18n } from "../../test/i18n";
 import { VoiceHistorySection } from "./voice-history";
 
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({
+  toast: { error: toastError, success: vi.fn() },
+}));
+
 const transcribe = vi.hoisted(() => vi.fn());
 vi.mock("@multica/core/voice", async (original) => ({
   ...(await original<typeof import("@multica/core/voice")>()),
@@ -35,6 +40,7 @@ beforeEach(() => {
     { id: "c", createdAt: now - 3 * 24 * 60 * 60 * 1000, durationMs: 1000, status: "interrupted", text: "" },
   ];
   Object.values(api).forEach((fn) => fn.mockClear());
+  toastError.mockClear();
   transcribe.mockReset();
   useVoiceSettingsStore.getState().update(DEFAULT_VOICE_SETTINGS);
   useVoiceModelsStore.getState().setModels({
@@ -89,5 +95,41 @@ describe("VoiceHistorySection", () => {
     expect(api.clear).toHaveBeenCalledOnce();
     expect(api.setRetention).not.toHaveBeenCalled();
     expect(useVoiceSettingsStore.getState().keepHistory).toBe("30d");
+  });
+
+  it("keeps the clear dialog open and shows an error toast when clear fails", async () => {
+    api.clear.mockRejectedValueOnce(new Error("clear boom"));
+    renderWithI18n(<VoiceHistorySection />);
+    await screen.findByText("今天的第一条");
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Clear all" }));
+    });
+    expect(api.clear).toHaveBeenCalledOnce();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(toastError).toHaveBeenCalledWith("Couldn’t clear history");
+  });
+
+  it("reverts retention and shows an error toast when setRetention fails", async () => {
+    api.setRetention.mockRejectedValueOnce(new Error("retention boom"));
+    const user = userEvent.setup();
+    renderWithI18n(<VoiceHistorySection />);
+    await screen.findByText("今天的第一条");
+    await user.click(screen.getByRole("combobox", { name: "Keep history" }));
+    await user.click(await screen.findByRole("option", { name: "7 days" }));
+    await waitFor(() => expect(useVoiceSettingsStore.getState().keepHistory).toBe("30d"));
+    expect(toastError).toHaveBeenCalledWith("Couldn’t update retention setting");
+  });
+
+  it("shows an error toast when deleting a recording fails", async () => {
+    api.remove.mockRejectedValueOnce(new Error("remove boom"));
+    renderWithI18n(<VoiceHistorySection />);
+    await screen.findByText("今天的第一条");
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]!);
+    });
+    expect(api.remove).toHaveBeenCalledWith("a");
+    expect(toastError).toHaveBeenCalledWith("Couldn’t delete recording");
   });
 });

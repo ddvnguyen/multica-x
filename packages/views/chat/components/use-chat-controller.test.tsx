@@ -63,7 +63,7 @@ const h = vi.hoisted(() => {
   return {
     store,
     queryClient,
-    archivedMutate: vi.fn(),
+    archivedMutate: vi.fn().mockResolvedValue(undefined),
     markReadMutate: vi.fn(),
     // Stable across renders so tests can assert on it; lazy-creates the session
     // a new chat's first send needs.
@@ -72,7 +72,7 @@ const h = vi.hoisted(() => {
     appForeground: { value: true },
     currentWorkspaceId: "ws-1",
     consumeRestoreMutate: vi.fn(),
-    setProjectMutate: vi.fn(),
+    setProjectMutate: vi.fn().mockResolvedValue(undefined),
     removeFromCaches: vi.fn(),
     // useQuery reads these so each test can vary the loaded data.
     sessions: [] as ChatSession[],
@@ -154,9 +154,10 @@ vi.mock("@multica/core/hooks/use-file-upload", () => ({
 vi.mock("@multica/core/chat/mutations", () => ({
   useCreateChatSession: () => ({ mutateAsync: h.createSessionMutate }),
   useMarkChatSessionRead: () => ({ mutate: h.markReadMutate }),
-  useSetChatSessionArchived: () => ({ mutate: h.archivedMutate }),
+  useSetChatSessionArchived: () => ({ mutate: h.archivedMutate, mutateAsync: h.archivedMutate }),
   useSetChatSessionProject: () => ({
     mutate: h.setProjectMutate,
+    mutateAsync: h.setProjectMutate,
     isPending: false,
   }),
   useConsumeChatDraftRestore: () => ({ mutate: h.consumeRestoreMutate }),

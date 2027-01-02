@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { useChatStore } from "@multica/core/chat";
 import { useSetChatSessionArchived } from "@multica/core/chat/mutations";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
@@ -36,7 +37,13 @@ export function ChatPeek() {
           agents={agents}
           activeSessionId={activeSessionId}
           onSelectSession={(session) => push(`${p.chat()}?session=${session.id}`)}
-          onArchive={(session) => setArchived.mutate({ sessionId: session.id, archived: true })}
+          onArchive={(session) => {
+            setArchived
+              .mutateAsync({ sessionId: session.id, archived: true })
+              .catch(() => {
+                toast.error(t(($) => $.header.archive_failed_toast));
+              });
+          }}
         />
       </div>
     </>

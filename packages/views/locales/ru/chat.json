@@ -260,7 +260,8 @@
       "confirm": "Удалить",
       "confirming": "Удаление..."
     },
-    "row_actions_aria": "Действия с чатом"
+    "row_actions_aria": "Действия с чатом",
+    "stop_failed_toast": "Не удалось остановить этот запуск"
   },
   "window": {
     "new_chat_tooltip": "Новый чат",
@@ -376,7 +377,10 @@
     "wakeup_preview": "Вернулся с отчётом",
     "wakeup_active": "Ждёт, чтобы вернуться с отчётом",
     "stopped": "Ответ остановлен",
-    "failed_reason": "Ошибка ответа · {{reason}}"
+    "failed_reason": "Ошибка ответа · {{reason}}",
+    "pin_failed_toast": "Не удалось закрепить чат",
+    "unpin_failed_toast": "Не удалось открепить чат",
+    "project_update_failed_toast": "Не удалось обновить контекст проекта"
   },
   "header": {
     "agent_settings": "Настройки агента",
@@ -384,7 +388,11 @@
     "archive": "Архивировать чат",
     "unarchive": "Разархивировать чат",
     "delete": "Удалить чат",
-    "title_menu_hint": "Нажмите для меню, двойной клик для переименования"
+    "title_menu_hint": "Нажмите для меню, двойной клик для переименования",
+    "rename_failed_toast": "Не удалось переименовать чат",
+    "archive_failed_toast": "Не удалось архивировать чат",
+    "unarchive_failed_toast": "Не удалось разархивировать чат",
+    "delete_failed_toast": "Не удалось удалить чат"
   },
   "wakeup": {
     "ready": "Готово {{ready}}/{{total}}",

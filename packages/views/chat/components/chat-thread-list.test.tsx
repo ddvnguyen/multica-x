@@ -18,7 +18,18 @@ import enIssues from "../../locales/en/issues.json";
 // archive anymore.
 
 const setActiveSession = vi.fn();
-const archiveMutate = vi.fn();
+const archiveMutate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const deleteMutate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const pinMutate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const updateMutate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const toastError = vi.hoisted(() => vi.fn());
+const cancelTaskById = vi.hoisted(() => vi.fn());
+const pendingTasksData = vi.hoisted(() => ({ tasks: [] as Array<{ task_id: string; chat_session_id: string }> }));
+const activeState = vi.hoisted(() => ({ activeSessionId: null as string | null }));
+
+vi.mock("sonner", () => ({
+  toast: { error: toastError, success: vi.fn() },
+}));
 
 const shell = vi.hoisted(() => ({ v1Enabled: false }));
 vi.mock("../../layout/app-shell-context", () => ({
@@ -44,19 +55,22 @@ vi.mock("@multica/core/agents", async (importOriginal) => {
 });
 
 vi.mock("@multica/core/api", () => ({
-  api: { cancelTaskById: vi.fn() },
+  api: { cancelTaskById },
 }));
 
 vi.mock("@multica/core/chat", () => ({
-  useChatStore: (selector: (s: { setActiveSession: typeof setActiveSession }) => unknown) =>
-    selector({ setActiveSession }),
+  useChatStore: Object.assign(
+    (selector: (s: { setActiveSession: typeof setActiveSession }) => unknown) =>
+      selector({ setActiveSession }),
+    { getState: () => ({ activeSessionId: activeState.activeSessionId }) },
+  ),
 }));
 
 vi.mock("@multica/core/chat/mutations", () => ({
-  useDeleteChatSession: () => ({ mutate: vi.fn(), isPending: false }),
-  useSetChatSessionPinned: () => ({ mutate: vi.fn(), isPending: false }),
-  useSetChatSessionArchived: () => ({ mutate: archiveMutate, isPending: false }),
-  useUpdateChatSession: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteChatSession: () => ({ mutate: deleteMutate, mutateAsync: deleteMutate, isPending: false, variables: undefined }),
+  useSetChatSessionPinned: () => ({ mutate: pinMutate, mutateAsync: pinMutate, isPending: false, variables: undefined }),
+  useSetChatSessionArchived: () => ({ mutate: archiveMutate, mutateAsync: archiveMutate, isPending: false, variables: undefined }),
+  useUpdateChatSession: () => ({ mutate: updateMutate, mutateAsync: updateMutate, isPending: false, variables: undefined }),
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
@@ -64,7 +78,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
   return {
     ...actual,
     useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) =>
-      queryKey.includes("my-wakeups") ? { data: [] } : { data: { tasks: [] } },
+      queryKey.includes("my-wakeups") ? { data: [] } : { data: pendingTasksData },
     useQueryClient: () => ({ setQueryData: vi.fn(), invalidateQueries: vi.fn() }),
   };
 });
@@ -580,5 +594,98 @@ describe("ChatThreadList prefetch and smooth exit", () => {
 
     const scrollerAfter = document.querySelector("[data-chat-session-scroller]");
     expect(scrollerAfter).toBe(scrollerBefore);
+  });
+});
+
+describe("ChatThreadList error toasts and unmount-safe mutations", () => {
+  beforeEach(() => {
+    setActiveSession.mockClear();
+    archiveMutate.mockReset().mockResolvedValue(undefined);
+    deleteMutate.mockReset().mockResolvedValue(undefined);
+    pinMutate.mockReset().mockResolvedValue(undefined);
+    updateMutate.mockReset().mockResolvedValue(undefined);
+    toastError.mockReset();
+    cancelTaskById.mockReset();
+    pendingTasksData.tasks = [];
+    activeState.activeSessionId = null;
+  });
+
+  it("shows a localized stop error toast when cancelTaskById rejects", async () => {
+    pendingTasksData.tasks = [{ task_id: "task-1", chat_session_id: "s1" }];
+    cancelTaskById.mockRejectedValueOnce(new Error("stop failed"));
+    renderList("s1");
+
+    const stopBtn = screen.getByRole("button", { name: enChat.session_history.row_stop_aria });
+    fireEvent.click(stopBtn);
+    const confirmBtn = screen.getByRole("button", {
+      name: enChat.session_history.stop_dialog.confirm,
+    });
+    fireEvent.click(confirmBtn);
+
+    await screen.findByText("Chat s1");
+    await vi.waitFor(() => {
+      expect(cancelTaskById).toHaveBeenCalledWith("task-1");
+      expect(toastError).toHaveBeenCalledWith(enChat.session_history.stop_failed_toast);
+    });
+  });
+
+  it("keeps the delete confirm row and selection when delete fails and toasts error", async () => {
+    let rejectDelete!: (err: Error) => void;
+    deleteMutate.mockImplementation(
+      () => new Promise<void>((_, reject) => { rejectDelete = reject; }),
+    );
+    activeState.activeSessionId = "a1";
+    const archived = [
+      makeSession({ id: "a1", status: "archived", updated_at: "2026-07-08T03:00:00Z" }),
+    ];
+    renderList("a1", { renderedSessions: [...sessions, ...archived] });
+    fireEvent.click(screen.getByRole("button", { name: /Archived.*1/ }));
+    fireEvent.click(
+      screen.getByRole("button", { name: enChat.session_history.row_delete_aria }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: enChat.session_history.delete_dialog.confirm }),
+    );
+
+    expect(deleteMutate).toHaveBeenCalledWith("a1");
+    expect(setActiveSession).not.toHaveBeenCalled();
+
+    rejectDelete(new Error("delete failed"));
+    await vi.waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith(enChat.header.delete_failed_toast);
+    });
+    expect(setActiveSession).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: enChat.session_history.delete_dialog.confirm }),
+    ).toBeInTheDocument();
+  });
+
+  it("toasts a pin error even after the list unmounts", async () => {
+    let rejectPin!: (err: Error) => void;
+    pinMutate.mockImplementation(
+      () => new Promise<void>((_, reject) => { rejectPin = reject; }),
+    );
+    const view = render(
+      <VirtuosoMockContext.Provider value={{ viewportHeight: 560, itemHeight: 56 }}>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <ChatThreadList
+            sessions={sessions}
+            agents={[agent]}
+            activeSessionId="s1"
+            onSelectSession={vi.fn()}
+            onArchive={vi.fn()}
+          />
+        </I18nProvider>
+      </VirtuosoMockContext.Provider>,
+    );
+
+    fireEvent.click(screen.getAllByRole("button", { name: enChat.list.pin })[0]!);
+    expect(pinMutate).toHaveBeenCalledWith({ sessionId: "s1", pinned: true });
+
+    view.unmount();
+    rejectPin(new Error("pin failed"));
+    await vi.waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith(enChat.list.pin_failed_toast);
+    });
   });
 });

@@ -5,22 +5,57 @@ import type { Agent, ChatSession } from "@multica/core/types";
 import enChat from "../../locales/en/chat.json";
 import enCommon from "../../locales/en/common.json";
 
-const updateMutate = vi.hoisted(() => vi.fn());
+const updateMutate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const deleteMutate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const archiveMutate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const setActiveSession = vi.hoisted(() => vi.fn());
+const toastError = vi.hoisted(() => vi.fn());
 const pushMock = vi.hoisted(() => vi.fn());
+const mutationState = vi.hoisted(() => ({
+  deletePending: false,
+  deleteVariables: undefined as string | undefined,
+  updatePending: false,
+  updateVariables: undefined as { sessionId: string; title: string } | undefined,
+  archivePending: false,
+  archiveVariables: undefined as { sessionId: string; archived: boolean } | undefined,
+  activeSessionId: "session-1" as string | null,
+}));
+
+vi.mock("sonner", () => ({
+  toast: { error: toastError, success: vi.fn() },
+}));
 
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({ agentDetail: (id: string) => `/agents/${id}` }),
 }));
 
 vi.mock("@multica/core/chat/mutations", () => ({
-  useUpdateChatSession: () => ({ mutate: updateMutate }),
-  useDeleteChatSession: () => ({ mutate: vi.fn() }),
-  useSetChatSessionArchived: () => ({ mutate: vi.fn() }),
+  useUpdateChatSession: () => ({
+    mutate: updateMutate,
+    mutateAsync: updateMutate,
+    isPending: mutationState.updatePending,
+    variables: mutationState.updateVariables,
+  }),
+  useDeleteChatSession: () => ({
+    mutate: deleteMutate,
+    mutateAsync: deleteMutate,
+    isPending: mutationState.deletePending,
+    variables: mutationState.deleteVariables,
+  }),
+  useSetChatSessionArchived: () => ({
+    mutate: archiveMutate,
+    mutateAsync: archiveMutate,
+    isPending: mutationState.archivePending,
+    variables: mutationState.archiveVariables,
+  }),
 }));
 
 vi.mock("@multica/core/chat", () => ({
-  useChatStore: (selector: (state: { setActiveSession: () => void }) => unknown) =>
-    selector({ setActiveSession: vi.fn() }),
+  useChatStore: Object.assign(
+    (selector: (state: { setActiveSession: typeof setActiveSession }) => unknown) =>
+      selector({ setActiveSession }),
+    { getState: () => ({ activeSessionId: mutationState.activeSessionId }) },
+  ),
 }));
 
 vi.mock("../../common/actor-avatar", () => ({
@@ -167,7 +202,7 @@ function startRename(): HTMLInputElement {
 
 describe("ChatSessionHeader rename keyboard behavior", () => {
   beforeEach(() => {
-    updateMutate.mockReset();
+    updateMutate.mockReset().mockResolvedValue(undefined);
   });
 
   it.each([
@@ -316,5 +351,130 @@ describe("ChatSessionHeader rename keyboard behavior", () => {
 
     expect(screen.queryByRole("textbox", { name: RENAME_LABEL })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next session" })).toBeInTheDocument();
+  });
+});
+
+describe("ChatSessionHeader pending guards and error toasts", () => {
+  beforeEach(() => {
+    updateMutate.mockReset().mockResolvedValue(undefined);
+    deleteMutate.mockReset().mockResolvedValue(undefined);
+    archiveMutate.mockReset().mockResolvedValue(undefined);
+    setActiveSession.mockReset();
+    toastError.mockReset();
+    mutationState.deletePending = false;
+    mutationState.deleteVariables = undefined;
+    mutationState.updatePending = false;
+    mutationState.updateVariables = undefined;
+    mutationState.archivePending = false;
+    mutationState.archiveVariables = undefined;
+    mutationState.activeSessionId = "session-1";
+  });
+
+  it("keeps the delete dialog mounted with busy disabled buttons while pending and after failure", async () => {
+    let rejectDelete!: (err: Error) => void;
+    deleteMutate.mockImplementation(
+      () => new Promise<void>((_, reject) => { rejectDelete = reject; }),
+    );
+    const archivedSession: ChatSession = { ...session, status: "archived" };
+    const { rerender } = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <ChatSessionHeader session={archivedSession} agent={null} />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: enChat.header.delete }));
+    const dialog = await screen.findByRole("alertdialog");
+    const confirmBtn = within(dialog).getByRole("button", {
+      name: enChat.session_history.delete_dialog.confirm,
+    });
+    fireEvent.click(confirmBtn);
+
+    expect(deleteMutate).toHaveBeenCalledWith("session-1");
+    expect(setActiveSession).not.toHaveBeenCalled();
+
+    mutationState.deletePending = true;
+    mutationState.deleteVariables = "session-1";
+    rerender(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <ChatSessionHeader session={archivedSession} agent={null} />
+      </I18nProvider>,
+    );
+
+    const pendingDialog = screen.getByRole("alertdialog");
+    expect(
+      within(pendingDialog).getByRole("button", {
+        name: enChat.session_history.delete_dialog.cancel,
+      }),
+    ).toBeDisabled();
+    const busyConfirm = within(pendingDialog).getByRole("button", {
+      name: enChat.session_history.delete_dialog.confirming,
+    });
+    expect(busyConfirm).toBeDisabled();
+    expect(busyConfirm).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => {
+      rejectDelete(new Error("delete failed"));
+    });
+    mutationState.deletePending = false;
+    mutationState.deleteVariables = undefined;
+    rerender(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <ChatSessionHeader session={archivedSession} agent={null} />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(setActiveSession).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith(enChat.header.delete_failed_toast);
+  });
+
+  it("clears activeSession only if it still equals the deleted session", async () => {
+    mutationState.activeSessionId = "other-session";
+    const archivedSession: ChatSession = { ...session, status: "archived" };
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <ChatSessionHeader session={archivedSession} agent={null} />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: enChat.header.delete }));
+    const dialog = await screen.findByRole("alertdialog");
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", {
+          name: enChat.session_history.delete_dialog.confirm,
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+    expect(setActiveSession).not.toHaveBeenCalled();
+  });
+
+  it("shows a localized rename error toast even after the header unmounts", async () => {
+    let rejectUpdate!: (err: Error) => void;
+    updateMutate.mockImplementation(
+      () => new Promise<void>((_, reject) => { rejectUpdate = reject; }),
+    );
+    const { unmount } = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <ChatSessionHeader session={session} agent={null} />
+      </I18nProvider>,
+    );
+    fireEvent.dblClick(screen.getByRole("button", { name: "Original title" }));
+    const input = screen.getByRole("textbox", { name: RENAME_LABEL });
+    fireEvent.change(input, { target: { value: "New title" } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: false, keyCode: 13 });
+
+    unmount();
+    await act(async () => {
+      rejectUpdate(new Error("rename failed"));
+    });
+
+    expect(toastError).toHaveBeenCalledWith(enChat.header.rename_failed_toast);
   });
 });

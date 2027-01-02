@@ -2657,7 +2657,10 @@
       "copied": "Copied",
       "copy_failed": "Couldn't copy",
       "retry_failed": "Couldn't transcribe this recording",
-      "show_more": "Show more"
+      "show_more": "Show more",
+      "clear_failed": "Couldn’t clear history",
+      "delete_failed": "Couldn’t delete recording",
+      "retention_failed": "Couldn’t update retention setting"
     }
   },
   "private_projects": {
