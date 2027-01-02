@@ -3848,9 +3848,19 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// execution persona or workflow rules (MUL-11485).
 		agentInstructions = ""
 	}
+	agentRole := ""
+	switch {
+	case agent.Role.Valid && strings.TrimSpace(agent.Role.String) != "":
+		agentRole = strings.TrimSpace(agent.Role.String)
+	case agent.TierRole.Valid && strings.TrimSpace(agent.TierRole.String) != "":
+		agentRole = strings.TrimSpace(agent.TierRole.String)
+	case composition.Active() && strings.TrimSpace(composition.RoleName) != "":
+		agentRole = strings.TrimSpace(composition.RoleName)
+	}
 	resp.Agent = &TaskAgentData{
 		ID:                    uuidToString(agent.ID),
 		Name:                  agent.Name,
+		Role:                  agentRole,
 		Instructions:          agentInstructions,
 		CustomEnv:             customEnv,
 		CustomArgs:            customArgs,

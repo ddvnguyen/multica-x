@@ -298,7 +298,9 @@ func Finalize(provider string, parts []PartReport, prefixSHA256 string) *Report 
 			p = PartReport{Part: part, Measured: true}
 		}
 		p.Part = part
-		p.Budget = Budget(part)
+		if p.Budget <= 0 {
+			p.Budget = Budget(part)
+		}
 		p.Over = p.Budget > 0 && p.Tokens > p.Budget
 		ordered = append(ordered, p)
 		total += p.Tokens

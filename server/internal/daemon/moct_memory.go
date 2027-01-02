@@ -38,6 +38,52 @@ import (
 // tools. It is a bare TOML key, which Codex's config writer requires.
 const moctMemoryServerName = "moct"
 
+// Role-scoped pre-run MOCT memory token ceilings.
+const (
+	moctBudgetEngineer     = 700
+	moctBudgetArchitect    = 1500
+	moctBudgetOrchestrator = 500
+	moctBudgetDefault      = moctBudgetEngineer
+)
+
+// moctRoleBudget resolves the pre-run memory token ceiling for task's role:
+// 700 for Engineer, 1500 for Architect, 500 for Orchestrator, and a safe
+// default (700) for unclassified roles.
+func moctRoleBudget(task Task) int {
+	if task.WakeToolsMode == "orchestrator" || strings.TrimSpace(task.OrchestratorWakeBatch) != "" {
+		return moctBudgetOrchestrator
+	}
+	if task.Agent != nil {
+		if budget, ok := moctBudgetForRoleString(task.Agent.Role); ok {
+			return budget
+		}
+		if budget, ok := moctBudgetForRoleString(task.Agent.Name); ok {
+			return budget
+		}
+	}
+	if task.IsLeaderTask {
+		return moctBudgetOrchestrator
+	}
+	return moctBudgetDefault
+}
+
+func moctBudgetForRoleString(raw string) (int, bool) {
+	role := strings.ToLower(strings.TrimSpace(raw))
+	if role == "" {
+		return 0, false
+	}
+	switch {
+	case role == "orchestrator" || role == "management" || role == "leader" || role == "lead" || strings.Contains(role, "orchestrator"):
+		return moctBudgetOrchestrator, true
+	case role == "architect" || role == "planning" || strings.Contains(role, "architect"):
+		return moctBudgetArchitect, true
+	case role == "engineer" || role == "worker" || role == "developer" || role == "coder" || strings.Contains(role, "engineer"):
+		return moctBudgetEngineer, true
+	default:
+		return 0, false
+	}
+}
+
 // moctInjectPrompt fetches and renders the pre-run memory block for task, and
 // reports the memory part of the run's init-context row.
 //
@@ -51,9 +97,11 @@ const moctMemoryServerName = "moct"
 // turned it off" and "no memory because moct-be was down" are different facts
 // and the run row has to say which one happened (M-140).
 func moctInjectPrompt(ctx context.Context, baseURL string, task Task, logger *slog.Logger) (string, initctx.PartReport) {
+	budget := moctRoleBudget(task)
 	if strings.TrimSpace(baseURL) == "" {
 		return "", initctx.PartReport{
 			Part:     initctx.PartMemory,
+			Budget:   budget,
 			Measured: true,
 			Note:     "MOCT seam is off on this daemon (no moct base URL); no memory was injected",
 		}
@@ -64,6 +112,7 @@ func moctInjectPrompt(ctx context.Context, baseURL string, task Task, logger *sl
 	if !moctMemoryInjectEnabled(task) {
 		return "", initctx.PartReport{
 			Part:     initctx.PartMemory,
+			Budget:   budget,
 			Measured: true,
 			Note:     "the workspace switched the pre-run memory block off (S2-C, M-123)",
 		}
@@ -72,27 +121,24 @@ func moctInjectPrompt(ctx context.Context, baseURL string, task Task, logger *sl
 	if !ok {
 		return "", initctx.PartReport{
 			Part:     initctx.PartMemory,
+			Budget:   budget,
 			Measured: true,
 			Note:     "task carries no workspace or agent identity, so there is no memory scope to read",
 		}
 	}
-	// Cap the block at the memory part's budget instead of accepting whatever
-	// moct-be's own configured inject budget happens to be: this is the number
-	// the band is built from, and leaving it implicit is what let the first
-	// request drift unpriced (M-140). A run that implements a Role (M-542)
-	// asks twice — the Role's read-only scope, then the run Agent's own — so
-	// each request is bounded by half the budget. That half is not a partition
-	// of the block: moct-be applies layerTokens per layer and caps the
-	// allowance itself, which is why deduping the two answers loses nothing
-	// instead of freeing budget (M-643).
+	// Cap the block at the active role's memory budget instead of accepting
+	// whatever moct-be's own configured inject budget happens to be. A run that
+	// implements a Role (M-542) asks twice — the Role's read-only scope and the
+	// run Agent's own — so the role budget is partitioned across the two calls
+	// and the combined rendered block is bounded by the same role ceiling.
 	// moctReadExpert derefs the claim's Role scope: absent on Role-less runs
 	// and on claims from servers that predate Roles, which keeps the
 	// single-expert seam byte-identical for both.
 	readExpert := moctReadExpert(task)
 	if readExpert == "" {
-		params.LayerTokens = initctx.BudgetMemory
+		params.LayerTokens = budget
 	} else {
-		params.LayerTokens = initctx.BudgetMemory / 2
+		params.LayerTokens = budget / 2
 	}
 	client, err := moct.NewClient(moct.Config{BaseURL: baseURL})
 	if err != nil {
@@ -104,6 +150,7 @@ func moctInjectPrompt(ctx context.Context, baseURL string, task Task, logger *sl
 		}
 		return "", initctx.PartReport{
 			Part:     initctx.PartMemory,
+			Budget:   budget,
 			Measured: true,
 			Note:     "this daemon's moct base URL does not parse; the run went without memory",
 		}
@@ -116,18 +163,20 @@ func moctInjectPrompt(ctx context.Context, baseURL string, task Task, logger *sl
 		}
 		return "", initctx.PartReport{
 			Part:     initctx.PartMemory,
+			Budget:   budget,
 			Measured: true,
 			Note:     "moct pre-run inject failed; the run went without memory",
 		}
 	}
 	// M-542: widen the block to the implemented Role's scope. The second call
-	// is bounded like the first and degrades the same way: a Role-side failure
-	// loses the Role section, never the run's own memory and never the run.
+	// is bounded by the remaining half of the role budget and degrades the same
+	// way: a Role-side failure loses the Role section, never the run's own
+	// memory and never the run.
 	var roleInjection *moct.Injection
 	if readExpert != "" {
 		roleParams := params
 		roleParams.ExpertID = readExpert
-		roleParams.LayerTokens = initctx.BudgetMemory - params.LayerTokens
+		roleParams.LayerTokens = budget - params.LayerTokens
 		if role, rerr := client.Inject(ctx, roleParams); rerr != nil {
 			if logger != nil {
 				logger.Warn("moct: role pre-run inject failed; running on agent memory only",
@@ -138,34 +187,50 @@ func moctInjectPrompt(ctx context.Context, baseURL string, task Task, logger *sl
 		}
 	}
 	if roleInjection == nil {
-		block := renderMoctInjectBlock(injection)
-		return block, moctMemoryPart(block, injection)
+		rendered := buildMoctSingleMemory(injection, budget)
+		return rendered.block, moctMemoryPart(rendered, injection, budget)
 	}
-	dual := buildMoctDualMemory(roleInjection, injection)
-	return dual.block, moctMemoryDualPart(dual)
+	dual := buildMoctDualMemoryWithBudget(roleInjection, injection, budget)
+	return dual.block, moctMemoryDualPart(dual, budget)
+}
+
+// moctSingleMemory is a single-scope inject rendered once for both the prompt
+// block and the init-context report, enforcing the role ceiling.
+type moctSingleMemory struct {
+	block   string
+	entries []initctx.MemoryEntry
+	trimmed bool
+	dropped []string
 }
 
 // moctMemoryPart is the memory row for a run. An empty block is reported with
 // the reason moct-be gave (or its silence), and a non-empty one names any
 // records that were deferred so the row does not read as "this is all the
 // memory there is".
-func moctMemoryPart(block string, injection *moct.Injection) initctx.PartReport {
-	part := initctx.PartReport{Part: initctx.PartMemory, Measured: true, Tokens: initctx.Estimate(block)}
-	if injection == nil || len(injection.Entries) == 0 {
+func moctMemoryPart(rendered moctSingleMemory, injection *moct.Injection, budget int) initctx.PartReport {
+	part := initctx.PartReport{
+		Part:     initctx.PartMemory,
+		Budget:   budget,
+		Measured: true,
+		Tokens:   initctx.Estimate(rendered.block),
+		Trimmed:  rendered.trimmed,
+		Dropped:  rendered.dropped,
+	}
+	if injection == nil || len(rendered.entries) == 0 {
+		if rendered.trimmed {
+			part.Note = fmt.Sprintf("all %d entries exceeded the %d-token role budget and were deferred to the moct MCP tools", len(rendered.dropped), budget)
+			return part
+		}
 		part.Note = "moct returned no entries for this run's scope"
 		return part
 	}
-	note := fmt.Sprintf("%d entries at moct-be's inject budget of %d tokens", len(injection.Entries), initctx.BudgetMemory)
-	if injection.Omitted > 0 || len(injection.Index) > 0 {
-		note += fmt.Sprintf("; %d records were deferred to the moct MCP tools", injection.Omitted)
+	note := fmt.Sprintf("%d entries at moct-be's inject budget of %d tokens", len(rendered.entries), budget)
+	deferredCount := injection.Omitted + len(rendered.dropped)
+	if deferredCount > 0 || len(injection.Index) > 0 {
+		note += fmt.Sprintf("; %d records were deferred to the moct MCP tools", deferredCount)
 	}
 	part.Note = note
-	part.Entries = make([]initctx.MemoryEntry, 0, len(injection.Entries))
-	for _, entry := range injection.Entries {
-		part.Entries = append(part.Entries, initctx.MemoryEntry{
-			ID: entry.ID, Type: entry.Type, Title: entry.Title, Body: entry.Body,
-		})
-	}
+	part.Entries = rendered.entries
 	return part
 }
 
@@ -201,28 +266,71 @@ const moctHeadingMaxRunes = 200
 // fit are still readable through the `moct` MCP tools.
 const moctDeferredRecordsNote = "Some records did not fit above; read them with the `moct` MCP tools `memory_search` and `memory_get`.\n\n"
 
+// formatMoctInjectEntry renders one entry as its heading plus trimmed body.
+func formatMoctInjectEntry(entry moct.Entry) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "#### [%s] %s\n\n", moctOneLine(entry.Type, 64), moctHeading(entry))
+	if body := strings.TrimSpace(entry.Body); body != "" {
+		b.WriteString(body)
+		b.WriteString("\n\n")
+	}
+	return b.String()
+}
+
 // renderMoctInjectBlock turns inject entries into the prompt block, or "" when
 // there is nothing to say — an empty block would only cost tokens and tell the
 // agent that memory exists when it does not.
 func renderMoctInjectBlock(injection *moct.Injection) string {
+	return buildMoctSingleMemory(injection, 0).block
+}
+
+// buildMoctSingleMemory renders a single-scope inject block bounded by budget
+// tokens (when budget > 0) so the rendered block never exceeds the role ceiling.
+func buildMoctSingleMemory(injection *moct.Injection, budget int) moctSingleMemory {
 	if injection == nil || len(injection.Entries) == 0 {
-		return ""
+		return moctSingleMemory{}
 	}
-	var b strings.Builder
-	b.WriteString("## MOCT memory (pre-run inject)\n\n")
+	const header = "## MOCT memory (pre-run inject)\n\n"
+	deferred := moctDefersRecords(injection)
+	var entriesBuf strings.Builder
+	kept := make([]initctx.MemoryEntry, 0, len(injection.Entries))
+	var dropped []string
+
 	for _, entry := range injection.Entries {
-		fmt.Fprintf(&b, "#### [%s] %s\n\n", moctOneLine(entry.Type, 64), moctHeading(entry))
-		if body := strings.TrimSpace(entry.Body); body != "" {
-			b.WriteString(body)
-			b.WriteString("\n\n")
+		chunk := formatMoctInjectEntry(entry)
+		if budget > 0 {
+			extra := 0
+			if deferred || len(dropped) > 0 {
+				extra = len(moctDeferredRecordsNote)
+			}
+			if initctx.EstimateBytes(len(header)+entriesBuf.Len()+len(chunk)+extra) > budget {
+				dropped = append(dropped, entry.ID)
+				continue
+			}
+		}
+		entriesBuf.WriteString(chunk)
+		kept = append(kept, initctx.MemoryEntry{
+			ID: entry.ID, Type: entry.Type, Title: entry.Title, Body: entry.Body,
+		})
+	}
+	if len(kept) == 0 {
+		return moctSingleMemory{
+			trimmed: len(dropped) > 0,
+			dropped: dropped,
 		}
 	}
-	// Deferred records: too large or too low priority to inject. Name the way
-	// out so the count is actionable rather than a shrug.
-	if moctDefersRecords(injection) {
+	var b strings.Builder
+	b.WriteString(header)
+	b.WriteString(entriesBuf.String())
+	if (deferred || len(dropped) > 0) && (budget <= 0 || initctx.EstimateBytes(b.Len()+len(moctDeferredRecordsNote)) <= budget) {
 		b.WriteString(moctDeferredRecordsNote)
 	}
-	return b.String()
+	return moctSingleMemory{
+		block:   b.String(),
+		entries: kept,
+		trimmed: len(dropped) > 0,
+		dropped: dropped,
+	}
 }
 
 // moctReadExpert is the claim's Role knowledge scope, or "" when this run
@@ -245,39 +353,91 @@ type moctDualMemory struct {
 	role    int
 	agent   int
 	entries []initctx.MemoryEntry
+	trimmed bool
+	dropped []string
 }
 
 // buildMoctDualMemory merges the Role and Agent injects into one prompt block.
-// The Role section is labeled read-only so the model never treats shared
-// knowledge as its own writable profile. A record present in both scopes
-// renders once, in the Role section, and counts for Role there, so the two
-// counts always add up to the number of entries the block lists (M-643).
 func buildMoctDualMemory(role, agent *moct.Injection) moctDualMemory {
+	return buildMoctDualMemoryWithBudget(role, agent, 0)
+}
+
+// buildMoctDualMemoryWithBudget merges the Role and Agent injects into one
+// prompt block bounded by budget tokens (when budget > 0). The Role section is
+// labeled read-only so the model never treats shared knowledge as its own
+// writable profile. A record present in both scopes renders once, in the Role
+// section, and counts for Role there, so the two counts always add up to the
+// number of entries the block lists (M-643).
+func buildMoctDualMemoryWithBudget(role, agent *moct.Injection, budget int) moctDualMemory {
 	seen := map[string]struct{}{}
-	roleEntries := moctUniqueEntries(role, seen)
-	agentEntries := moctUniqueEntries(agent, seen)
-	m := moctDualMemory{role: len(roleEntries), agent: len(agentEntries)}
+	roleCandidates := moctUniqueEntries(role, seen)
+	agentCandidates := moctUniqueEntries(agent, seen)
+	if len(roleCandidates) == 0 && len(agentCandidates) == 0 {
+		return moctDualMemory{}
+	}
+	const (
+		blockHeader = "## MOCT memory (pre-run inject)\n\n"
+		roleHeader  = "### Role memory (read-only)\n\n"
+		agentHeader = "### Agent memory\n\n"
+	)
+	deferred := moctDefersRecords(role) || moctDefersRecords(agent)
+	usedBytes := len(blockHeader)
+	var roleBuf, agentBuf strings.Builder
+	var roleKept, agentKept []moct.Entry
+	var dropped []string
+
+	fitSection := func(candidates []moct.Entry, secHeader string, buf *strings.Builder, kept *[]moct.Entry) {
+		for _, entry := range candidates {
+			chunk := formatMoctInjectEntry(entry)
+			addBytes := len(chunk)
+			if len(*kept) == 0 {
+				addBytes += len(secHeader)
+			}
+			if budget > 0 {
+				extra := 0
+				if deferred || len(dropped) > 0 {
+					extra = len(moctDeferredRecordsNote)
+				}
+				if initctx.EstimateBytes(usedBytes+addBytes+extra) > budget {
+					dropped = append(dropped, entry.ID)
+					continue
+				}
+			}
+			usedBytes += addBytes
+			buf.WriteString(chunk)
+			*kept = append(*kept, entry)
+		}
+	}
+	fitSection(roleCandidates, roleHeader, &roleBuf, &roleKept)
+	fitSection(agentCandidates, agentHeader, &agentBuf, &agentKept)
+
+	m := moctDualMemory{
+		role:    len(roleKept),
+		agent:   len(agentKept),
+		trimmed: len(dropped) > 0,
+		dropped: dropped,
+	}
 	if m.role == 0 && m.agent == 0 {
 		return m
 	}
 	var b strings.Builder
-	b.WriteString("## MOCT memory (pre-run inject)\n\n")
+	b.WriteString(blockHeader)
 	if m.role > 0 {
-		b.WriteString("### Role memory (read-only)\n\n")
-		writeMoctInjectEntries(&b, roleEntries)
+		b.WriteString(roleHeader)
+		b.WriteString(roleBuf.String())
 	}
 	if m.agent > 0 {
-		b.WriteString("### Agent memory\n\n")
-		writeMoctInjectEntries(&b, agentEntries)
+		b.WriteString(agentHeader)
+		b.WriteString(agentBuf.String())
 	}
 	// One way out per block: both scopes defer into the same tools, so a
 	// second copy would only spend tokens (M-643).
-	if moctDefersRecords(role) || moctDefersRecords(agent) {
+	if (deferred || m.trimmed) && (budget <= 0 || initctx.EstimateBytes(b.Len()+len(moctDeferredRecordsNote)) <= budget) {
 		b.WriteString(moctDeferredRecordsNote)
 	}
 	m.block = b.String()
 	m.entries = make([]initctx.MemoryEntry, 0, m.role+m.agent)
-	for _, entries := range [][]moct.Entry{roleEntries, agentEntries} {
+	for _, entries := range [][]moct.Entry{roleKept, agentKept} {
 		for _, entry := range entries {
 			m.entries = append(m.entries, initctx.MemoryEntry{
 				ID: entry.ID, Type: entry.Type, Title: entry.Title, Body: entry.Body,
@@ -311,30 +471,31 @@ func moctDefersRecords(injection *moct.Injection) bool {
 	return injection != nil && (injection.Omitted > 0 || len(injection.Index) > 0)
 }
 
-// writeMoctInjectEntries renders already-deduped records as headings plus
-// bodies. Shared with the single-expert block above it so the two paths cannot
-// drift in shape.
-func writeMoctInjectEntries(b *strings.Builder, entries []moct.Entry) {
-	for _, entry := range entries {
-		entryType := moctOneLine(entry.Type, 64)
-		fmt.Fprintf(b, "#### [%s] %s\n\n", entryType, moctHeading(entry))
-		if body := strings.TrimSpace(entry.Body); body != "" {
-			b.WriteString(body)
-			b.WriteString("\n\n")
-		}
-	}
-}
-
 // moctMemoryDualPart is the memory row for a dual-scope run: what each section
 // actually rendered, so the row never reads as "this is all the memory there
 // is" and never claims more than the block lists (M-643).
-func moctMemoryDualPart(m moctDualMemory) initctx.PartReport {
-	part := initctx.PartReport{Part: initctx.PartMemory, Measured: true, Tokens: initctx.Estimate(m.block)}
+func moctMemoryDualPart(m moctDualMemory, budget int) initctx.PartReport {
+	part := initctx.PartReport{
+		Part:     initctx.PartMemory,
+		Budget:   budget,
+		Measured: true,
+		Tokens:   initctx.Estimate(m.block),
+		Trimmed:  m.trimmed,
+		Dropped:  m.dropped,
+	}
 	if m.block == "" {
+		if m.trimmed {
+			part.Note = fmt.Sprintf("all %d entries exceeded the %d-token role budget and were deferred to the moct MCP tools", len(m.dropped), budget)
+			return part
+		}
 		part.Note = "moct returned no entries for this run's agent or role scope"
 		return part
 	}
-	part.Note = fmt.Sprintf("%d role (read-only) + %d agent entries at moct-be's inject budget of %d tokens", m.role, m.agent, initctx.BudgetMemory)
+	note := fmt.Sprintf("%d role (read-only) + %d agent entries at moct-be's inject budget of %d tokens", m.role, m.agent, budget)
+	if len(m.dropped) > 0 {
+		note += fmt.Sprintf("; %d records were deferred to the moct MCP tools", len(m.dropped))
+	}
+	part.Note = note
 	part.Entries = m.entries
 	return part
 }

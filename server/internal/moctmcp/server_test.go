@@ -703,3 +703,73 @@ func TestMemoryUpdateForwardsConflictsWith(t *testing.T) {
 		}
 	}
 }
+
+func TestContextPreviewEnforcesLayerTokensBudget(t *testing.T) {
+	var gotLayerTokens string
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/team/v1/memory/inject" {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		gotLayerTokens = r.URL.Query().Get("layerTokens")
+		w.Header().Set("Content-Type", "application/json")
+		// Simulate an unpatched backend returning > 1000 tokens across homes.
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"entries": []map[string]any{
+				{"id": "mem_1", "type": "rule", "title": "Rule 1", "body": "a", "home": map[string]string{"kind": "task", "ref": testTaskRef}, "tokens": 600, "pinned": true},
+				{"id": "mem_2", "type": "convention", "title": "Conv 2", "body": "b", "home": map[string]string{"kind": "channel", "ref": testChannelRef}, "tokens": 350},
+				{"id": "mem_3", "type": "rule", "title": "Rule 3", "body": "c", "home": map[string]string{"kind": "team", "ref": testWorkspaceRef}, "tokens": 450},
+				{"id": "mem_4", "type": "how_to_work", "title": "Habit 4", "body": "d", "home": map[string]string{"kind": "expert", "ref": testExpertRef}, "tokens": 505},
+			},
+			"omitted":     0,
+			"tokens":      1905,
+			"layerTokens": 1000,
+			"index":       []any{},
+		})
+	})
+
+	frames := drive(t, client, testScope(),
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"context_preview","arguments":{"layerTokens":1000}}}`)
+	if len(frames) != 1 {
+		t.Fatalf("frames = %d, want 1", len(frames))
+	}
+	if gotLayerTokens != "1000" {
+		t.Errorf("layerTokens = %q, want 1000", gotLayerTokens)
+	}
+	var got struct {
+		Entries []struct {
+			ID string `json:"id"`
+		} `json:"entries"`
+		Omitted int `json:"omitted"`
+		Tokens  int `json:"tokens"`
+		Index   []struct {
+			Home struct {
+				Kind string `json:"kind"`
+			} `json:"home"`
+			More  int `json:"more"`
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+		} `json:"index"`
+	}
+	if err := json.Unmarshal([]byte(toolText(t, frames[0])), &got); err != nil {
+		t.Fatalf("decode context_preview result: %v", err)
+	}
+	if got.Tokens > 1000 {
+		t.Fatalf("context_preview returned %d tokens, want <= 1000", got.Tokens)
+	}
+	if len(got.Entries) != 2 || got.Entries[0].ID != "mem_1" || got.Entries[1].ID != "mem_2" {
+		t.Errorf("entries = %+v, want mem_1 and mem_2", got.Entries)
+	}
+	if got.Omitted != 2 {
+		t.Errorf("omitted = %d, want 2", got.Omitted)
+	}
+	indexed := map[string]bool{}
+	for _, layer := range got.Index {
+		for _, item := range layer.Items {
+			indexed[item.ID] = true
+		}
+	}
+	if !indexed["mem_3"] || !indexed["mem_4"] {
+		t.Errorf("deferred records missing from index: %+v", got.Index)
+	}
+}
