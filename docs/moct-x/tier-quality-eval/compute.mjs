@@ -75,6 +75,7 @@ export function aggregateRecords(recs, rubric = {}, tag = 'eval') {
     const meanTokens = mean(taskRows.map((r) => r.total_tokens || 0));
     const meanMs = mean(taskRows.map((r) => r.duration_ms || 0));
     const meanTools = mean(taskRows.map((r) => r.tool_calls || 0));
+    const meanCost = mean(taskRows.map((r) => r.cost_usd || 0));
     const w = WEIGHT[task] || 0;
     // Held-out tasks score separately so raw_score stays on the v1 0-100 scale.
     if (HELDOUT(task)) {
@@ -97,6 +98,17 @@ export function aggregateRecords(recs, rubric = {}, tag = 'eval') {
       totalToolCalls += r.tool_calls || 0;
     }
 
+    // Any errored or killed attempt marks the whole task errored so repeat runs
+    // with a partial timeout are excluded from paired A/B averages.
+    const erroredRows = taskRows.filter((r) => r.killed || r.error);
+    const killed = erroredRows.find((r) => r.killed)?.killed ?? null;
+    const errorRow = erroredRows.find((r) => r.error);
+    const error = errorRow
+      ? String(errorRow.error).slice(0, 120)
+      : killed
+        ? `killed: ${killed === true ? 'timeout' : killed}`.slice(0, 120)
+        : null;
+
     perTask.push({
       task,
       score: round(meanScore, 4),
@@ -107,7 +119,9 @@ export function aggregateRecords(recs, rubric = {}, tag = 'eval') {
       tokens: Math.round(meanTokens),
       tool_calls: round(meanTools, 2),
       ms: Math.round(meanMs),
-      error: taskRows.find((r) => r.error)?.error ? String(taskRows.find((r) => r.error).error).slice(0, 120) : null,
+      cost_usd: round(meanCost, 6),
+      killed,
+      error,
     });
   }
 
@@ -141,7 +155,14 @@ export function computeABSummary(controlAgg, treatmentAgg) {
   const shared = [...controlMap.keys()].filter((t) => treatmentMap.has(t)).sort();
   // A missing rubric grade is not a failure; leave the pair out instead of reporting harm or lift.
   const ungraded = shared.filter((t) => controlMap.get(t).ungraded || treatmentMap.get(t).ungraded);
-  const paired = shared.filter((t) => !ungraded.includes(t));
+  const graded = shared.filter((t) => !ungraded.includes(t));
+  // Timed-out or errored runs are infrastructure noise, not model harm; drop those pairs too.
+  const infraExcluded = graded.filter((t) => {
+    const c = controlMap.get(t);
+    const tr = treatmentMap.get(t);
+    return Boolean(c.killed || c.error || tr.killed || tr.error);
+  });
+  const paired = graded.filter((t) => !infraExcluded.includes(t));
 
   const improved = [];
   const harmed = [];
@@ -152,6 +173,8 @@ export function computeABSummary(controlAgg, treatmentAgg) {
   const trtTools = [];
   const ctrlTokens = [];
   const trtTokens = [];
+  const ctrlCosts = [];
+  const trtCosts = [];
 
   for (const task of paired) {
     const c = controlMap.get(task);
@@ -162,6 +185,8 @@ export function computeABSummary(controlAgg, treatmentAgg) {
     trtTools.push(t.tool_calls);
     ctrlTokens.push(c.tokens);
     trtTokens.push(t.tokens);
+    ctrlCosts.push(c.cost_usd);
+    trtCosts.push(t.cost_usd);
     if (t.score > c.score) improved.push(task);
     else if (t.score < c.score) harmed.push(task);
     else unchanged.push(task);
@@ -172,12 +197,14 @@ export function computeABSummary(controlAgg, treatmentAgg) {
   const ctrlToolMean = mean(ctrlTools);
   const trtToolMean = mean(trtTools);
   const toolDelta = trtToolMean - ctrlToolMean;
-  const ctrlCostMean = controlAgg.runs ? controlAgg.cost_usd / controlAgg.runs : 0;
-  const trtCostMean = treatmentAgg.runs ? treatmentAgg.cost_usd / treatmentAgg.runs : 0;
+  const ctrlCostMean = mean(ctrlCosts);
+  const trtCostMean = mean(trtCosts);
 
   return {
     paired_tasks: paired.length,
     ungraded_tasks: ungraded,
+    infra_excluded: infraExcluded.length,
+    infra_excluded_tasks: infraExcluded,
     control_pass_rate: round(ctrlPassRate, 4),
     treatment_pass_rate: round(trtPassRate, 4),
     pass_rate_lift: round(trtPassRate - ctrlPassRate, 4),
