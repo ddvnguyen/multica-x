@@ -33,6 +33,7 @@ done
 WORKFLOWS=(
   ".github/workflows/ci.yml"
   ".github/workflows/mmx-containment.yml"
+  ".github/workflows/mmx-gofmt.yml"
   ".github/workflows/nightly.yml"
 )
 

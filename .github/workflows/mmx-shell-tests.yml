@@ -12,6 +12,7 @@ on:
       - ".github/workflows/mmx-shell-tests.yml"
       - ".github/workflows/ci.yml"
       - ".github/workflows/mmx-containment.yml"
+      - ".github/workflows/mmx-gofmt.yml"
       - ".github/workflows/nightly.yml"
   push:
     branches: [main, multica-moct, integration]
@@ -21,6 +22,7 @@ on:
       - ".github/workflows/mmx-shell-tests.yml"
       - ".github/workflows/ci.yml"
       - ".github/workflows/mmx-containment.yml"
+      - ".github/workflows/mmx-gofmt.yml"
       - ".github/workflows/nightly.yml"
   workflow_dispatch:
 
