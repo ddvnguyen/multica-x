@@ -7,6 +7,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
+import { api, ApiError } from "@multica/core/api";
 import {
   issueKeys,
   issueTableRowPageOptions,
@@ -15,6 +16,7 @@ import type {
   Issue,
   IssueTableQuerySpec,
   IssueTableRow,
+  IssueTableRowsRequest,
   IssueTableRowsResponse,
 } from "@multica/core/types";
 import type { IssueStatusPageState } from "./use-issue-status-branches";
@@ -28,6 +30,43 @@ import type { IssueStatusPageState } from "./use-issue-status-branches";
  * the same keyset-paged contract as Table instead of merging status pages.
  */
 const NONE_GROUP = { kind: "none" } as const;
+
+/** Module-wide so a remounted branch can never match an older mirror entry. */
+let relatedMirrorVersion = 0;
+
+/** A server that predates `include_hierarchy` rejects unknown request fields, so
+ *  repeat without it; the missing `related_rows` then selects legacy hydration. */
+async function listRowsWithHierarchyFallback(
+  request: IssueTableRowsRequest,
+): Promise<IssueTableRowsResponse> {
+  try {
+    return await api.listIssueTableRows(request);
+  } catch (error) {
+    const unsupported =
+      error instanceof ApiError &&
+      error.status === 400 &&
+      error.message.includes('unknown field "include_hierarchy"');
+    if (!unsupported) throw error;
+    const { include_hierarchy: _, ...legacy } = request;
+    return api.listIssueTableRows(legacy);
+  }
+}
+
+/** Keeps the previous array while every item is the same object. `useQueries`
+ *  returns a new result array each render, so derived lists are rebuilt even
+ *  when no server data changed. */
+function useStableItems<T>(items: T[] | undefined): T[] | undefined {
+  const ref = useRef(items);
+  const previous = ref.current;
+  const same =
+    previous === items ||
+    (!!previous &&
+      !!items &&
+      previous.length === items.length &&
+      previous.every((item, index) => item === items[index]));
+  if (!same) ref.current = items;
+  return ref.current;
+}
 
 interface NoneCursorState {
   identity: string;
@@ -106,16 +145,20 @@ export function useIssueNoneBranch({
       pageTargets.map(({ cursor }) => {
         const placeholder =
           cursor === null ? headPlaceholderRef.current : null;
+        const request: IssueTableRowsRequest = {
+          query,
+          group: NONE_GROUP,
+          group_key: null,
+          hierarchy: { enabled: false },
+          parent_id: null,
+          ...(includeHierarchy ? { include_hierarchy: true } : {}),
+          page: { limit: 50, cursor },
+        };
         return {
-          ...issueTableRowPageOptions(wsId, {
-            query,
-            group: NONE_GROUP,
-            group_key: null,
-            hierarchy: { enabled: false },
-            parent_id: null,
-            ...(includeHierarchy ? { include_hierarchy: true } : {}),
-            page: { limit: 50, cursor },
-          }),
+          ...issueTableRowPageOptions(wsId, request),
+          ...(includeHierarchy
+            ? { queryFn: () => listRowsWithHierarchyFallback(request) }
+            : {}),
           // Keep the last settled head across a filter/sort transition, the
           // same way the status branches do; tails are detached on purpose.
           ...(placeholder ? { placeholderData: () => placeholder } : {}),
@@ -205,41 +248,41 @@ export function useIssueNoneBranch({
     () => [...issueKeys.tableAll(wsId), "related-mirror", identity] as const,
     [identity, wsId],
   );
-  const relatedSignature = useMemo(
-    () =>
-      data.relatedRows
-        ?.map((row) => `${row.issue.id}:${row.issue.revision}:${row.issue.updated_at}`)
-        .join("|") ?? "",
-    [data.relatedRows],
+  const relatedRows = useStableItems(data.relatedRows);
+  // A new version per server change. Optimistic updates patch only the mirror,
+  // so it must not be rewritten until the server rows themselves change.
+  const relatedVersion = useMemo(
+    () => (relatedRows ? ++relatedMirrorVersion : 0),
+    [relatedRows],
   );
   const relatedMirrorQuery = useQuery<{
     rows: IssueTableRow[];
-    sourceSignature: string;
+    sourceVersion: number;
   }>({
     queryKey: relatedMirrorKey,
-    queryFn: () => ({ rows: [], sourceSignature: "" }),
+    queryFn: () => ({ rows: [], sourceVersion: 0 }),
     enabled: false,
   });
   useEffect(() => {
-    if (!enabled || data.relatedRows === undefined) {
+    if (!enabled || relatedRows === undefined) {
       queryClient.removeQueries({ queryKey: relatedMirrorKey, exact: true });
       return;
     }
     queryClient.setQueryData(relatedMirrorKey, {
-      rows: data.relatedRows,
-      sourceSignature: relatedSignature,
+      rows: relatedRows,
+      sourceVersion: relatedVersion,
     });
-  }, [data.relatedRows, enabled, queryClient, relatedMirrorKey, relatedSignature]);
+  }, [enabled, queryClient, relatedMirrorKey, relatedRows, relatedVersion]);
 
   const relatedIssues = useMemo(() => {
-    if (data.relatedRows === undefined) return undefined;
+    if (relatedRows === undefined) return undefined;
     const mirrored = relatedMirrorQuery.data;
     const activeRows =
-      mirrored && mirrored.sourceSignature === relatedSignature
+      mirrored && mirrored.sourceVersion === relatedVersion
         ? mirrored.rows
-        : data.relatedRows;
+        : relatedRows;
     return activeRows.map((row) => row.issue);
-  }, [data.relatedRows, relatedMirrorQuery.data, relatedSignature]);
+  }, [relatedMirrorQuery.data, relatedRows, relatedVersion]);
 
   const headRevisionRef = useRef<{ identity: string; revision: number }>({
     identity,
