@@ -460,7 +460,7 @@ func (q *Queries) InsertMmxRetroEvent(ctx context.Context, arg InsertMmxRetroEve
 
 const listMmxRunScoreCandidates = `-- name: ListMmxRunScoreCandidates :many
 SELECT t.id AS task_id, t.issue_id, t.agent_id, t.runtime_id, t.status,
-    t.error, t.failure_reason, t.created_at, t.dispatched_at, t.started_at,
+    t.error, t.failure_reason, t.result, t.created_at, t.dispatched_at, t.started_at,
     t.completed_at, i.workspace_id
 FROM agent_task_queue t
 JOIN issue i ON i.id = t.issue_id
@@ -490,6 +490,7 @@ type ListMmxRunScoreCandidatesRow struct {
 	Status        string             `json:"status"`
 	Error         pgtype.Text        `json:"error"`
 	FailureReason pgtype.Text        `json:"failure_reason"`
+	Result        []byte             `json:"result"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	DispatchedAt  pgtype.Timestamptz `json:"dispatched_at"`
 	StartedAt     pgtype.Timestamptz `json:"started_at"`
@@ -524,6 +525,7 @@ func (q *Queries) ListMmxRunScoreCandidates(ctx context.Context, arg ListMmxRunS
 			&i.Status,
 			&i.Error,
 			&i.FailureReason,
+			&i.Result,
 			&i.CreatedAt,
 			&i.DispatchedAt,
 			&i.StartedAt,

@@ -7216,7 +7216,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		// classifier so the failure_reason column reflects the actual
 		// shape of the failure (provider 5xx, network, process crash,
 		// …) rather than the coarse legacy "agent_error" bucket.
-		if failErr := d.reportTerminalTask(ctx, terminalTaskReport{
+		if failErr := d.reportTerminalTask(ctx, withRunMetadataMMX(terminalTaskReport{
 			kind:             terminalTaskReportFail,
 			taskID:           task.ID,
 			errorMessage:     err.Error(),
@@ -7225,7 +7225,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 			durableWorkDir:   result.DurableWorkDir,
 			failureReason:    taskRunFailureReason(err),
 			retiredSessionID: result.RetiredSessionID,
-		}); failErr != nil {
+		}, result)); failErr != nil {
 			taskLog.Error("fail task callback failed", "error", failErr)
 		}
 		return

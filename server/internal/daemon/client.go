@@ -568,7 +568,7 @@ var errStartClaimRejected = errors.New("task start claim rejected")
 // unknown capability and omits the echo, which keeps a daemon-first rollout
 // fail closed without requiring a synchronized deployment.
 type TaskStartCapabilities struct {
-	TaskSupplement bool
+	TaskSupplement    bool
 	Questions         bool
 	ProgressPublished bool
 }
@@ -597,8 +597,8 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 			}
 		}
 		negotiated = TaskStartCapabilities{
-			TaskSupplement: response.SupplementCapability == protocol.DaemonCapabilityTaskSupplementV1,
-			Questions:      response.QuestionCapability == protocol.DaemonCapabilityQuestionsV1,
+			TaskSupplement:    response.SupplementCapability == protocol.DaemonCapabilityTaskSupplementV1,
+			Questions:         response.QuestionCapability == protocol.DaemonCapabilityQuestionsV1,
 			ProgressPublished: response.StartProgressPublished,
 		}
 		if slices.Contains(capabilities, protocol.DaemonCapabilityMuseAppProcessCleanupV1) && response.ProcessCleanupCapability != protocol.DaemonCapabilityMuseAppProcessCleanupV1 {
@@ -1038,6 +1038,7 @@ func (c *Client) failTaskWithRetrySchedule(ctx context.Context, report terminalT
 		OutputBytes:           report.outputBytes,
 		ProcessCleanupCheck:   report.processCleanupCheck,
 	}
+	setFailRunMetadataMMX(&body, report) // M-1347
 	// Older servers automatically replay a provider_network failure. Keep the
 	// original server-error label on the wire when the turn cannot be verified.
 	if !body.NoToolCallsStarted && body.FailureReason == taskfailure.ReasonAgentProviderNetwork.String() && taskfailure.IsTraePromptStreamDisconnect(body.Error) {

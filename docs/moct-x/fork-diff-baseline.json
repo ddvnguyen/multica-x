@@ -2,11 +2,11 @@
   "upstream_base": "62f74502cde24882c5cced6ee8d96310112c1274",
   "upstream_tag": "v0.17.4",
   "modified_files": 921,
-  "changed_lines": 55259,
+  "changed_lines": 55270,
   "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it.",
   "waiver": {
-    "reason": "M-1348: moct_memory_inject=false must omit the memory_note nudge from the runtime brief; adds one commented TaskContextForEnv field and its assignment in daemon.runTask (+5 lines, no new upstream files). The other gates live in already-modified files.",
+    "reason": "M-1347: unavoidable lines in upstream files (TaskFailRequest fields and their one-line call sites); logic lives in *_mmx.go",
     "approver": "Claude Arc",
-    "link": "https://github.com/ddvnguyen/multica-x/pull/782"
+    "link": "https://github.com/ddvnguyen/multica-x/pull/783"
   }
 }

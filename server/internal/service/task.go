@@ -6548,15 +6548,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		if err := lockClaimGeneration(ctx, qtx, taskID, fence); err != nil {
 			return err
 		}
-		// M-1008: a fail report carries the session-gate reason in result
-		// JSONB like the completion path does; nil leaves the column as-is.
-		var failResult []byte
-		if report.SessionStartReason != "" {
-			reason := util.SanitizeTextForPostgres(report.SessionStartReason)
-			if raw, merr := json.Marshal(map[string]string{"session_start_reason": reason}); merr == nil {
-				failResult = raw
-			}
-		}
+		failResult := buildTaskFailResult(report) // M-1347
 		t, err := qtx.FailAgentTask(ctx, db.FailAgentTaskParams{
 			ID:             taskID,
 			Error:          pgtype.Text{String: errMsg, Valid: true},
