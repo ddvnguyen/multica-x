@@ -108,6 +108,7 @@ function formatDuration(ms: number): string {
  */
 export function VoiceHistorySection() {
   const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const api = useMemo(() => localVoiceAPI()?.history, []);
   const entries = useHistory(api);
   const keepHistory = useVoiceSettingsStore((state) => state.keepHistory);
@@ -165,7 +166,7 @@ export function VoiceHistorySection() {
                   await api.clear();
                   setConfirmClear(false);
                 } catch {
-                  toast.error(t(($) => $.voice_input.history.clear_failed));
+                  toast.error(tMoct(($) => $.settings.voice_input.history.clear_failed));
                 } finally {
                   setClearing(false);
                 }
@@ -182,6 +183,7 @@ export function VoiceHistorySection() {
 
 function KeepHistoryRow({ api }: { api: LocalVoiceHistoryAPI }) {
   const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const keepHistory = useVoiceSettingsStore((state) => state.keepHistory);
   const update = useVoiceSettingsStore((state) => state.update);
   const [updating, setUpdating] = useState(false);
@@ -211,7 +213,7 @@ function KeepHistoryRow({ api }: { api: LocalVoiceHistoryAPI }) {
             await api.setRetention(voiceHistoryDays(retention));
           } catch {
             update({ keepHistory: prev });
-            toast.error(t(($) => $.voice_input.history.retention_failed));
+            toast.error(tMoct(($) => $.settings.voice_input.history.retention_failed));
           } finally {
             setUpdating(false);
           }
@@ -234,6 +236,7 @@ function KeepHistoryRow({ api }: { api: LocalVoiceHistoryAPI }) {
 
 function HistoryList({ api, entries }: { api: LocalVoiceHistoryAPI; entries: VoiceHistoryEntry[] }) {
   const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const locale = useLocale();
   const [shown, setShown] = useState(PAGE);
   const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
@@ -282,7 +285,7 @@ function HistoryList({ api, entries }: { api: LocalVoiceHistoryAPI; entries: Voi
     try {
       await api.remove(id);
     } catch {
-      toast.error(t(($) => $.voice_input.history.delete_failed));
+      toast.error(tMoct(($) => $.settings.voice_input.history.delete_failed));
     } finally {
       setDeletingIds((prev) => {
         const next = new Set(prev);

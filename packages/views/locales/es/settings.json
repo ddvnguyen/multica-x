@@ -2657,10 +2657,7 @@
       "copied": "Copiado",
       "copy_failed": "No se pudo copiar",
       "retry_failed": "No se pudo transcribir esta grabación",
-      "show_more": "Mostrar más",
-      "clear_failed": "No se pudo borrar el historial",
-      "delete_failed": "No se pudo eliminar la grabación",
-      "retention_failed": "No se pudo actualizar el periodo de conservación"
+      "show_more": "Mostrar más"
     }
   },
   "private_projects": {

@@ -2634,10 +2634,7 @@
       "copied": "복사됨",
       "copy_failed": "복사하지 못했습니다",
       "retry_failed": "이 녹음을 변환하지 못했습니다",
-      "show_more": "더 보기",
-      "clear_failed": "기록을 지울 수 없습니다",
-      "delete_failed": "녹음을 삭제할 수 없습니다",
-      "retention_failed": "보관 기간 설정을 업데이트할 수 없습니다"
+      "show_more": "더 보기"
     }
   },
   "private_projects": {

@@ -73,6 +73,7 @@ export function ChatSessionHeader({
 }) {
   const { t } = useT("chat");
   const { t: tCommon } = useT("common");
+  const { t: tMoct } = useT("moct");
   const wsPaths = useWorkspacePaths();
   const { push } = useNavigation();
   const updateSession = useUpdateChatSession();
@@ -157,7 +158,7 @@ export function ChatSessionHeader({
     updateSession
       .mutateAsync({ sessionId: session.id, title: trimmed })
       .catch(() => {
-        toast.error(t(($) => $.header.rename_failed_toast));
+        toast.error(tMoct(($) => $.chat.header.rename_failed_toast));
       });
   };
 
@@ -175,7 +176,7 @@ export function ChatSessionHeader({
           setConfirmDelete(false);
         },
         () => {
-          toast.error(t(($) => $.header.delete_failed_toast));
+          toast.error(tMoct(($) => $.chat.header.delete_failed_toast));
         },
       )
       .finally(() => {
@@ -192,7 +193,7 @@ export function ChatSessionHeader({
     setArchived
       .mutateAsync({ sessionId: session.id, archived: true })
       .catch(() => {
-        toast.error(t(($) => $.header.archive_failed_toast));
+        toast.error(tMoct(($) => $.chat.header.archive_failed_toast));
       });
   };
   const doUnarchive = () => {
@@ -200,7 +201,7 @@ export function ChatSessionHeader({
     setArchived
       .mutateAsync({ sessionId: session.id, archived: false })
       .catch(() => {
-        toast.error(t(($) => $.header.unarchive_failed_toast));
+        toast.error(tMoct(($) => $.chat.header.unarchive_failed_toast));
       });
   };
 

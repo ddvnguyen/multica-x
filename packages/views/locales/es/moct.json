@@ -915,6 +915,13 @@
       "ceiling_placeholder": "Model default",
       "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
       "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
+    },
+    "voice_input": {
+      "history": {
+        "clear_failed": "No se pudo borrar el historial",
+        "delete_failed": "No se pudo eliminar la grabación",
+        "retention_failed": "No se pudo actualizar el periodo de conservación"
+      }
     }
   },
   "inbox": {
@@ -988,6 +995,20 @@
       "tier": {
         "tier_for_next_turn": "Tier para el próximo turno"
       }
+    },
+    "session_history": {
+      "stop_failed_toast": "No se pudo detener esta ejecución"
+    },
+    "list": {
+      "pin_failed_toast": "No se pudo fijar el chat",
+      "unpin_failed_toast": "No se pudo desfijar el chat",
+      "project_update_failed_toast": "No se pudo actualizar el contexto del proyecto"
+    },
+    "header": {
+      "rename_failed_toast": "No se pudo renombrar el chat",
+      "archive_failed_toast": "No se pudo archivar el chat",
+      "unarchive_failed_toast": "No se pudo desarchivar el chat",
+      "delete_failed_toast": "No se pudo eliminar el chat"
     }
   },
   "editor": {

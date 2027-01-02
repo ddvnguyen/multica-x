@@ -236,8 +236,7 @@
       "confirm": "実行を停止",
       "confirming": "停止中..."
     },
-    "row_actions_aria": "チャットの操作",
-    "stop_failed_toast": "この実行を停止できませんでした"
+    "row_actions_aria": "チャットの操作"
   },
   "window": {
     "new_chat_tooltip": "新規チャット",
@@ -353,10 +352,7 @@
     "wakeup_preview": "報告に戻りました",
     "wakeup_active": "報告待ち",
     "stopped": "返信を停止しました",
-    "failed_reason": "返信失敗 · {{reason}}",
-    "pin_failed_toast": "チャットをピン留めできませんでした",
-    "unpin_failed_toast": "チャットのピン留めを解除できませんでした",
-    "project_update_failed_toast": "プロジェクトコンテキストを更新できませんでした"
+    "failed_reason": "返信失敗 · {{reason}}"
   },
   "header": {
     "agent_settings": "エージェント設定",
@@ -364,11 +360,7 @@
     "delete": "チャットを削除",
     "archive": "チャットをアーカイブ",
     "unarchive": "アーカイブを解除",
-    "title_menu_hint": "クリックでメニュー、ダブルクリックで名前変更",
-    "rename_failed_toast": "チャット名を変更できませんでした",
-    "archive_failed_toast": "チャットをアーカイブできませんでした",
-    "unarchive_failed_toast": "チャットのアーカイブを解除できませんでした",
-    "delete_failed_toast": "チャットを削除できませんでした"
+    "title_menu_hint": "クリックでメニュー、ダブルクリックで名前変更"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} 件準備完了",

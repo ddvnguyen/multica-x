@@ -899,6 +899,13 @@
       "ceiling_placeholder": "Model default",
       "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
       "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
+    },
+    "voice_input": {
+      "history": {
+        "clear_failed": "無法清除歷史記錄",
+        "delete_failed": "無法刪除錄音",
+        "retention_failed": "無法更新保留設定"
+      }
     }
   },
   "inbox": {
@@ -972,6 +979,20 @@
       "tier": {
         "tier_for_next_turn": "下一回合的層級"
       }
+    },
+    "session_history": {
+      "stop_failed_toast": "無法停止此次執行"
+    },
+    "list": {
+      "pin_failed_toast": "無法釘選對話",
+      "unpin_failed_toast": "無法取消釘選對話",
+      "project_update_failed_toast": "無法更新專案內容"
+    },
+    "header": {
+      "rename_failed_toast": "無法重新命名對話",
+      "archive_failed_toast": "無法封存對話",
+      "unarchive_failed_toast": "無法取消封存對話",
+      "delete_failed_toast": "無法刪除對話"
     }
   },
   "editor": {

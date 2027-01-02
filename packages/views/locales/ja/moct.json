@@ -903,6 +903,13 @@
       "ceiling_placeholder": "Model default",
       "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
       "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
+    },
+    "voice_input": {
+      "history": {
+        "clear_failed": "履歴を消去できませんでした",
+        "delete_failed": "録音を削除できませんでした",
+        "retention_failed": "保存期間の設定を更新できませんでした"
+      }
     }
   },
   "inbox": {
@@ -976,6 +983,20 @@
       "tier": {
         "tier_for_next_turn": "次のターンのtier"
       }
+    },
+    "session_history": {
+      "stop_failed_toast": "この実行を停止できませんでした"
+    },
+    "list": {
+      "pin_failed_toast": "チャットをピン留めできませんでした",
+      "unpin_failed_toast": "チャットのピン留めを解除できませんでした",
+      "project_update_failed_toast": "プロジェクトコンテキストを更新できませんでした"
+    },
+    "header": {
+      "rename_failed_toast": "チャット名を変更できませんでした",
+      "archive_failed_toast": "チャットをアーカイブできませんでした",
+      "unarchive_failed_toast": "チャットのアーカイブを解除できませんでした",
+      "delete_failed_toast": "チャットを削除できませんでした"
     }
   },
   "editor": {

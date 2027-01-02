@@ -1455,6 +1455,13 @@
       "custom_args_placeholder": "--agent codemode-dev",
       "custom_args_hint": "Space-separated CLI flags appended after the agent's own custom args at launch. Antigravity tiers only; clearing the field restores the default launch.",
       "editor_description": "Profile settings apply to the whole tier; each member is one runtime and model it may run on."
+    },
+    "voice_input": {
+      "history": {
+        "clear_failed": "Couldn’t clear history",
+        "delete_failed": "Couldn’t delete recording",
+        "retention_failed": "Couldn’t update retention setting"
+      }
     }
   },
   "inbox": {
@@ -1690,6 +1697,20 @@
       "tier": {
         "tier_for_next_turn": "Tier for next turn"
       }
+    },
+    "session_history": {
+      "stop_failed_toast": "Couldn’t stop this run"
+    },
+    "list": {
+      "pin_failed_toast": "Couldn’t pin chat",
+      "unpin_failed_toast": "Couldn’t unpin chat",
+      "project_update_failed_toast": "Couldn’t update project context"
+    },
+    "header": {
+      "rename_failed_toast": "Couldn’t rename chat",
+      "archive_failed_toast": "Couldn’t archive chat",
+      "unarchive_failed_toast": "Couldn’t unarchive chat",
+      "delete_failed_toast": "Couldn’t delete chat"
     }
   },
   "editor": {

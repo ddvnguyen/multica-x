@@ -189,7 +189,7 @@ export function useChatWorkspaceController(opts?: {
     setSelectedProjectId(null);
   }, [wsId, projectsLoaded, projects, selectedProjectId, setSelectedProjectId]);
 
-  const { t } = useT("chat");
+  const { t: tMoct } = useT("moct");
   const createSession = useCreateChatSession();
   const setSessionProject = useSetChatSessionProject();
   const setArchived = useSetChatSessionArchived();
@@ -456,7 +456,7 @@ export function useChatWorkspaceController(opts?: {
           setSessionProject
             .mutateAsync({ sessionId: plan.sessionId, projectId: null })
             .catch(() => {
-              toast.error(t(($) => $.list.project_update_failed_toast));
+              toast.error(tMoct(($) => $.chat.list.project_update_failed_toast));
             });
           break;
         case "startFreshChat":
@@ -479,7 +479,7 @@ export function useChatWorkspaceController(opts?: {
       setSelectedProjectId,
       setActiveSession,
       requestInputFocus,
-      t,
+      tMoct,
     ],
   );
 
@@ -511,10 +511,10 @@ export function useChatWorkspaceController(opts?: {
       void setArchived
         .mutateAsync({ sessionId, archived: true })
         .catch(() => {
-          toast.error(t(($) => $.header.archive_failed_toast));
+          toast.error(tMoct(($) => $.chat.header.archive_failed_toast));
         });
     },
-    [setArchived, t],
+    [setArchived, tMoct],
   );
 
   return {

@@ -899,6 +899,13 @@
       "ceiling_placeholder": "Model default",
       "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
       "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
+    },
+    "voice_input": {
+      "history": {
+        "clear_failed": "기록을 지울 수 없습니다",
+        "delete_failed": "녹음을 삭제할 수 없습니다",
+        "retention_failed": "보관 기간 설정을 업데이트할 수 없습니다"
+      }
     }
   },
   "inbox": {
@@ -972,6 +979,20 @@
       "tier": {
         "tier_for_next_turn": "다음 턴의 티어"
       }
+    },
+    "session_history": {
+      "stop_failed_toast": "이 실행을 중지할 수 없습니다"
+    },
+    "list": {
+      "pin_failed_toast": "채팅을 고정할 수 없습니다",
+      "unpin_failed_toast": "채팅 고정을 해제할 수 없습니다",
+      "project_update_failed_toast": "프로젝트 컨텍스트를 업데이트할 수 없습니다"
+    },
+    "header": {
+      "rename_failed_toast": "채팅 이름을 바꿀 수 없습니다",
+      "archive_failed_toast": "채팅을 보관할 수 없습니다",
+      "unarchive_failed_toast": "채팅 보관을 해제할 수 없습니다",
+      "delete_failed_toast": "채팅을 삭제할 수 없습니다"
     }
   },
   "editor": {

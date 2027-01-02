@@ -4,6 +4,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import type { Agent, ChatSession } from "@multica/core/types";
 import enChat from "../../locales/en/chat.json";
 import enCommon from "../../locales/en/common.json";
+import enMoct from "../../locales/en/moct.json";
 
 const updateMutate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const deleteMutate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
@@ -76,7 +77,7 @@ vi.mock("../../navigation", () => ({
 
 import { ChatSessionHeader } from "./chat-session-header";
 
-const TEST_RESOURCES = { en: { chat: enChat, common: enCommon } };
+const TEST_RESOURCES = { en: { chat: enChat, common: enCommon, moct: enMoct } };
 const RENAME_LABEL = enChat.header.rename;
 const OUTSIDE_LABEL = "Outside control";
 
@@ -426,7 +427,7 @@ describe("ChatSessionHeader pending guards and error toasts", () => {
 
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     expect(setActiveSession).not.toHaveBeenCalled();
-    expect(toastError).toHaveBeenCalledWith(enChat.header.delete_failed_toast);
+    expect(toastError).toHaveBeenCalledWith(enMoct.chat.header.delete_failed_toast);
   });
 
   it("clears activeSession only if it still equals the deleted session", async () => {
@@ -475,6 +476,6 @@ describe("ChatSessionHeader pending guards and error toasts", () => {
       rejectUpdate(new Error("rename failed"));
     });
 
-    expect(toastError).toHaveBeenCalledWith(enChat.header.rename_failed_toast);
+    expect(toastError).toHaveBeenCalledWith(enMoct.chat.header.rename_failed_toast);
   });
 });
