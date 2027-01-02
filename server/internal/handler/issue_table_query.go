@@ -177,6 +177,8 @@ type issueTableRowsRequest struct {
 	Hierarchy issueTableHierarchyRequest `json:"hierarchy"`
 	ParentID  *string                    `json:"parent_id"`
 	Page      issueTablePageRequest      `json:"page"`
+
+	IncludeHierarchy bool `json:"include_hierarchy,omitempty"`
 }
 
 type issueTableFacetSpec struct {

@@ -512,6 +512,7 @@ export interface IssueTableRowsRequest {
   group_key: string | null;
   hierarchy: { enabled: boolean };
   parent_id: string | null;
+  include_hierarchy?: boolean;
   page?: IssueTablePageRequest;
 }
 
@@ -526,6 +527,7 @@ export interface IssueTableRowsResponse {
   parent_id: string | null;
   total: number;
   rows: IssueTableRow[];
+  related_rows?: IssueTableRow[];
   branch_total: number;
   next_cursor: string | null;
 }

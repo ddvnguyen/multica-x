@@ -23,6 +23,7 @@ import {
   patchIssueInBuckets,
 } from "./cache-helpers";
 import { cleanupDeletedIssueCaches } from "./delete-cache";
+import { anyTableRelatedRowMatches, findTableRelatedRowIssue, patchTableRelatedRows } from "./table-rows-hierarchy-mmx";
 import {
   refreshIssueTableQueries,
   refreshIssueTreeQueries,
@@ -206,6 +207,7 @@ function patchIssueInTableCaches(
       ),
     });
   }
+  patchTableRelatedRows(qc, wsId, (issue) => issue.id === issueId, (issue) => mergeIssuePatch(issue, patch, orderRevision));
 }
 
 function patchIssueSnapshot(
@@ -267,6 +269,7 @@ function freshestCachedIssueRevision(
   }
   for (const [, data] of tableRowEntries(qc, wsId)) {
     consider(data.rows.find((row) => row.issue.id === issueId)?.issue);
+    consider(findTableRelatedRowIssue(data, issueId));
   }
   for (const prefix of [issueKeys.childrenAll(wsId), issueKeys.projectGanttAll(wsId)]) {
     for (const [, data] of issueArrayEntries(qc, prefix)) {
@@ -318,6 +321,7 @@ function invalidateIssueOwnerProjectionsWhere(
     if (data.rows.some((row) => row.issue.id === issueId && shouldInvalidate(row.issue))) {
       staleTablePages.add(hashKey(key));
     }
+    if (anyTableRelatedRowMatches(data, (issue) => issue.id === issueId && shouldInvalidate(issue))) staleTablePages.add(hashKey(key));
   }
   if (staleTablePages.size > 0) {
     refreshIssueTableQueries(qc, wsId, (query) => staleTablePages.has(query.queryHash));
@@ -456,6 +460,7 @@ function advanceIssueSnapshotsByOneRevision(
       });
     }
   }
+  patchTableRelatedRows(qc, wsId, advances, advance, patchable);
   for (const prefix of [issueKeys.childrenAll(wsId), issueKeys.projectGanttAll(wsId)]) {
     for (const [key, data] of issueArrayEntries(qc, prefix)) {
       if (data.some(advances) && patchable(key)) qc.setQueryData<Issue[]>(key, data.map(advance));
@@ -748,6 +753,7 @@ export function onIssueUpdated(
       current.revision === undefined ||
       issue.revision > current.revision,
   });
+  patchTableRelatedRows(qc, wsId, (current) => current.id === issue.id && (issue.revision === undefined || current.revision === undefined || issue.revision > current.revision), (current) => ({ ...current, ...patch }));
   invalidateStaleListKeys(qc, change.staleKeys);
   invalidateIssueDerivatives(qc, wsId, {
     statusOrProjectChanged: false,

@@ -37,9 +37,8 @@ import type { ChildProgress } from "../components/list-row";
 import type {
   IssueStatusBranches,
   IssueStatusPagination,
-  IssueStatusPageState,
 } from "./use-issue-status-branches";
-import type { IssueNoneBranch } from "./use-issue-none-branch";
+import type { IssueNoneBranch, IssueNonePageState } from "./use-issue-none-branch";
 import type { IssueFlatListBranches } from "./use-issue-flat-list";
 import type { IssueGroupBranches } from "./use-issue-group-branches";
 
@@ -86,7 +85,7 @@ export interface IssueSurfaceData {
   columnStatuses: IssueStatus[];
   statusPagination: IssueStatusPagination;
   /** M-920: the single globally-sorted page for the "No grouping" list. */
-  nonePage: IssueStatusPageState;
+  nonePage: IssueNonePageState;
   activeFilters: Omit<IssueFilters, "statusFilters">;
   childProgressMap: Map<string, ChildProgress>;
   projectMap: Map<string, Project> | undefined;

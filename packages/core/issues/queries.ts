@@ -191,13 +191,16 @@ export const issueKeys = {
     groupKey: string | null,
     hierarchy: boolean,
     parentId: string | null,
+    includeHierarchy?: boolean,
   ) => [
     ...issueKeys.tableAll(wsId),
     "rows",
     query,
     group,
     groupKey,
-    { hierarchy, parentId },
+    includeHierarchy
+      ? { hierarchy, parentId, includeHierarchy: true }
+      : { hierarchy, parentId },
   ] as const,
   /** All "my issues" queries — use for bulk invalidation. */
   myAll: (wsId: string) => [...issueKeys.all(wsId), "my"] as const,
@@ -467,6 +470,7 @@ export function issueTableRowPageOptions(
         request.group_key,
         request.hierarchy.enabled,
         request.parent_id,
+        request.include_hierarchy,
       ),
       "page",
       cursor,

@@ -28,6 +28,8 @@ type issueTableRowsResponse struct {
 	Rows             []issueTableRowResponse `json:"rows"`
 	BranchTotal      int64                   `json:"branch_total"` // Current page size; retained for response compatibility.
 	NextCursor       *string                 `json:"next_cursor"`
+
+	RelatedRows *[]issueTableRowResponse `json:"related_rows,omitempty"`
 }
 
 type resolvedIssueTableSort struct {
@@ -250,6 +252,9 @@ func (h *Handler) ListIssueTableRows(w http.ResponseWriter, r *http.Request) {
 // queryIssueTableRows runs one table rows request. On failure it has already
 // written the error response and returns ok=false.
 func (h *Handler) queryIssueTableRows(w http.ResponseWriter, r *http.Request, request issueTableRowsRequest) (issueTableRowsResponse, bool) {
+	if request.IncludeHierarchy {
+		return h.queryIssueTableRowsWithHierarchy(w, r, request)
+	}
 	baseHandler := h
 	r, cancel := withIssueTableQueryTimeout(r)
 	defer cancel()
