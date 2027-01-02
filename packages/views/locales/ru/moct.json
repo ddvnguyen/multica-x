@@ -677,6 +677,13 @@
       "ceiling_placeholder": "Model default",
       "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
       "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
+    },
+    "voice_input": {
+      "history": {
+        "clear_failed": "Не удалось очистить историю",
+        "delete_failed": "Не удалось удалить запись",
+        "retention_failed": "Не удалось обновить срок хранения"
+      }
     }
   },
   "inbox": {
@@ -744,6 +751,20 @@
       "tier": {
         "tier_for_next_turn": "Тир для следующего хода"
       }
+    },
+    "session_history": {
+      "stop_failed_toast": "Не удалось остановить этот запуск"
+    },
+    "list": {
+      "pin_failed_toast": "Не удалось закрепить чат",
+      "unpin_failed_toast": "Не удалось открепить чат",
+      "project_update_failed_toast": "Не удалось обновить контекст проекта"
+    },
+    "header": {
+      "rename_failed_toast": "Не удалось переименовать чат",
+      "archive_failed_toast": "Не удалось архивировать чат",
+      "unarchive_failed_toast": "Не удалось разархивировать чат",
+      "delete_failed_toast": "Не удалось удалить чат"
     }
   },
   "editor": {

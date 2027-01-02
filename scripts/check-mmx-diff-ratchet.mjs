@@ -51,6 +51,31 @@ export function parseNumstat(output) {
   return rows;
 }
 
+export const UPSTREAM_LOCALE_JSON_PREFIX = "packages/views/locales/";
+
+export function evaluateUpstreamLocaleFiles({ baseFiles, rows }) {
+  const upstream = baseFiles instanceof Set ? baseFiles : new Set(baseFiles);
+  const modified = rows
+    .map((row) => row.path)
+    .filter(
+      (path) =>
+        upstream.has(path) &&
+        path.startsWith(UPSTREAM_LOCALE_JSON_PREFIX) &&
+        path.endsWith(".json"),
+    )
+    .sort();
+  return {
+    ok: modified.length === 0,
+    modified,
+    violations:
+      modified.length === 0
+        ? []
+        : [
+            `upstream locale JSON files modified (${modified.length}): ${modified.join(", ")}`,
+          ],
+  };
+}
+
 export function evaluateRatchet({ baseFiles, rows, baseline }) {
   const upstream = baseFiles instanceof Set ? baseFiles : new Set(baseFiles);
   let modifiedFiles = 0;
@@ -185,6 +210,16 @@ function main(argv) {
     return 2;
   }
   const checked = evaluateRatchet({ baseFiles, rows, baseline });
+  const localeGuard = evaluateUpstreamLocaleFiles({ baseFiles, rows });
+
+  if (!localeGuard.ok) {
+    console.error("Upstream locale JSON guard FAILED:");
+    for (const violation of localeGuard.violations) console.error(`  - ${violation}`);
+    console.error(
+      "Do not edit upstream JSON files under packages/views/locales/. Put fork-owned keys in packages/views/locales/<lang>/moct.json (see M-1314 / M-1382).",
+    );
+    return 1;
+  }
 
   // Baseline-raise guard: fail when a PR raises either baseline number above
   // the base branch, unless the same PR adds a waiver, or upstream_base changed

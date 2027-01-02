@@ -2657,10 +2657,7 @@
       "copied": "Copiado",
       "copy_failed": "Não foi possível copiar",
       "retry_failed": "Não foi possível transcrever esta gravação",
-      "show_more": "Mostrar mais",
-      "clear_failed": "Não foi possível limpar o histórico",
-      "delete_failed": "Não foi possível excluir a gravação",
-      "retention_failed": "Não foi possível atualizar a retenção"
+      "show_more": "Mostrar mais"
     }
   },
   "private_projects": {

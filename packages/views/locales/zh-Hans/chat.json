@@ -236,8 +236,7 @@
       "confirm": "删除",
       "confirming": "删除中..."
     },
-    "row_actions_aria": "聊天操作",
-    "stop_failed_toast": "无法停止此次运行"
+    "row_actions_aria": "聊天操作"
   },
   "window": {
     "new_chat_tooltip": "新对话",
@@ -353,10 +352,7 @@
     "wakeup_preview": "回来汇报",
     "wakeup_active": "等待回来汇报",
     "stopped": "已停止回复",
-    "failed_reason": "回复失败 · {{reason}}",
-    "pin_failed_toast": "无法置顶对话",
-    "unpin_failed_toast": "无法取消置顶对话",
-    "project_update_failed_toast": "无法更新项目上下文"
+    "failed_reason": "回复失败 · {{reason}}"
   },
   "header": {
     "agent_settings": "智能体设置",
@@ -364,11 +360,7 @@
     "delete": "删除对话",
     "archive": "归档对话",
     "unarchive": "取消归档",
-    "title_menu_hint": "单击展开菜单，双击重命名",
-    "rename_failed_toast": "无法重命名对话",
-    "archive_failed_toast": "无法归档对话",
-    "unarchive_failed_toast": "无法取消归档对话",
-    "delete_failed_toast": "无法删除对话"
+    "title_menu_hint": "单击展开菜单，双击重命名"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} 已就绪",

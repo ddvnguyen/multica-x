@@ -1,12 +1,7 @@
 {
   "upstream_base": "62f74502cde24882c5cced6ee8d96310112c1274",
   "upstream_tag": "v0.17.4",
-  "modified_files": 951,
-  "changed_lines": 53979,
-  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it.",
-  "waiver": {
-    "reason": "M-1358 bug fix: async chat, agent archive and voice history failures reverted silently. The fix edits upstream views call sites in place; no fork-only seam exists.",
-    "approver": "Claude Arc",
-    "link": "https://github.com/ddvnguyen/multica-x/pull/797"
-  }
+  "modified_files": 933,
+  "changed_lines": 53822,
+  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it."
 }
