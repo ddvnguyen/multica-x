@@ -166,23 +166,25 @@ func (d *Daemon) restartTargetBinaryFallbackMMX(target string) string {
 // reports whether the durable ask/plan server survived.
 func (d *Daemon) mergeMMXMCPServersMMX(effectiveMcpConfig json.RawMessage, task Task, provider, resolvedVersion string, builtinRuntime bool, taskLog *slog.Logger) (json.RawMessage, bool) {
 	askPlanMCPMounted := false
-	if backend, pcBaseURL, pcToken := memoryBackendFor(d.cfg); backend == memoryBackendPowerContext {
-		if pcConfig, ok := powerContextMCPConfig(pcBaseURL, pcToken, task); !ok {
-			taskLog.Warn("powercontext: MCP server not added; running without memory tools")
-		} else if merged, mergeErr := mergeTaskRemoteMCPConfig(effectiveMcpConfig, pcConfig); mergeErr != nil {
-			taskLog.Warn("powercontext: could not merge MCP server; running without memory tools", "error", mergeErr)
+	if moctMemoryInjectEnabled(task) {
+		if backend, pcBaseURL, pcToken := memoryBackendFor(d.cfg); backend == memoryBackendPowerContext {
+			if pcConfig, ok := powerContextMCPConfig(pcBaseURL, pcToken, task); !ok {
+				taskLog.Warn("powercontext: MCP server not added; running without memory tools")
+			} else if merged, mergeErr := mergeTaskRemoteMCPConfig(effectiveMcpConfig, pcConfig); mergeErr != nil {
+				taskLog.Warn("powercontext: could not merge MCP server; running without memory tools", "error", mergeErr)
+			} else {
+				effectiveMcpConfig = merged
+			}
+		}
+		if moctConfig, ok := moctMCPConfig(d.cfg.MoctBaseURL, task, d.cfg.MoctAgentTokens); !ok {
+			if strings.TrimSpace(d.cfg.MoctBaseURL) != "" {
+				taskLog.Warn("moct: MCP server not added; running without memory tools")
+			}
+		} else if merged, mergeErr := mergeTaskRemoteMCPConfig(effectiveMcpConfig, moctConfig); mergeErr != nil {
+			taskLog.Warn("moct: could not merge MCP server; running without memory tools", "error", mergeErr)
 		} else {
 			effectiveMcpConfig = merged
 		}
-	}
-	if moctConfig, ok := moctMCPConfig(d.cfg.MoctBaseURL, task, d.cfg.MoctAgentTokens); !ok {
-		if strings.TrimSpace(d.cfg.MoctBaseURL) != "" {
-			taskLog.Warn("moct: MCP server not added; running without memory tools")
-		}
-	} else if merged, mergeErr := mergeTaskRemoteMCPConfig(effectiveMcpConfig, moctConfig); mergeErr != nil {
-		taskLog.Warn("moct: could not merge MCP server; running without memory tools", "error", mergeErr)
-	} else {
-		effectiveMcpConfig = merged
 	}
 	if askPlanConfig, ok := buildAskPlanMCPConfig(d.cfg.ServerBaseURL, task); !ok {
 		if task.IssueID != "" {
@@ -290,12 +292,16 @@ func (d *Daemon) prepareFreebuffTaskEnvMMX(ctx context.Context, task *Task, prov
 }
 
 // applyDshSessionEnvMMX sets the M-102 dsh session root (unless MESSAGE_SINK=dsh
-// owns the shared store) and disables dsh telemetry.
-func (d *Daemon) applyDshSessionEnvMMX(agentEnv map[string]string, dshStoreRoot string) {
+// owns the shared store), disables dsh telemetry, and propagates
+// MOCT_MEMORY_INJECT=false when the workspace disabled memory injection (M-1348).
+func (d *Daemon) applyDshSessionEnvMMX(agentEnv map[string]string, dshStoreRoot string, task Task) {
 	if d.cfg.MessageSink != "dsh" {
 		agentEnv["MULTICA_DSH_SESSION_ROOT"] = dshStoreRoot
 	}
 	agentEnv["DSH_TELEMETRY_DISABLED"] = "1"
+	if !moctMemoryInjectEnabled(task) {
+		agentEnv[moctMemoryInjectEnv] = "false"
+	}
 }
 
 // applyPostLayerFreebuffEnvMMX sets the per-task Freebuff Desktop scope and

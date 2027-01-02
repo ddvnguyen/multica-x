@@ -2,11 +2,11 @@
   "upstream_base": "62f74502cde24882c5cced6ee8d96310112c1274",
   "upstream_tag": "v0.17.4",
   "modified_files": 921,
-  "changed_lines": 55254,
+  "changed_lines": 55259,
   "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it.",
   "waiver": {
-    "reason": "M-1363: apps/web/app/[workspaceSlug]/layout.tsx must render WorkspaceBootstrapError on initial workspace query failure using errorUpdateCount so Retry stays mounted. View, copy, and new tests are fork-only (+1 file, +13 lines vs baseline).",
+    "reason": "M-1348: moct_memory_inject=false must omit the memory_note nudge from the runtime brief; adds one commented TaskContextForEnv field and its assignment in daemon.runTask (+5 lines, no new upstream files). The other gates live in already-modified files.",
     "approver": "Claude Arc",
-    "link": "https://github.com/ddvnguyen/multica-x/pull/791"
+    "link": "https://github.com/ddvnguyen/multica-x/pull/782"
   }
 }

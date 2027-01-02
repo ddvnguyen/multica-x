@@ -132,3 +132,50 @@ func TestMemoryNudgeForProviderDefault(t *testing.T) {
 		t.Errorf("default wording incorrectly names dsh tool id: %s", out)
 	}
 }
+
+func TestMemoryNudgeDisabled(t *testing.T) {
+	t.Parallel()
+	for _, provider := range []string{"", "claude", "dsh", "opencode"} {
+		var off strings.Builder
+		writeMemoryNudgeForProvider(&off, kindIssue, TaskContextForEnv{
+			IssueID:                  "test-issue",
+			MoctMemoryInjectDisabled: true,
+		}, provider)
+		if off.Len() != 0 {
+			t.Errorf("provider %q: expected empty output when MoctMemoryInjectDisabled=true, got %q", provider, off.String())
+		}
+
+		var on strings.Builder
+		writeMemoryNudgeForProvider(&on, kindIssue, TaskContextForEnv{
+			IssueID:                  "test-issue",
+			MoctMemoryInjectDisabled: false,
+		}, provider)
+		if !strings.Contains(on.String(), "## Memory") {
+			t.Errorf("provider %q: expected ## Memory when MoctMemoryInjectDisabled=false, got %q", provider, on.String())
+		}
+	}
+}
+
+func TestInjectRuntimeConfigMemorySectionToggle(t *testing.T) {
+	t.Parallel()
+	off, err := InjectRuntimeConfig(t.TempDir(), "claude", TaskContextForEnv{
+		IssueID:                  "test-issue",
+		MoctMemoryInjectDisabled: true,
+	})
+	if err != nil {
+		t.Fatalf("InjectRuntimeConfig (disabled): %v", err)
+	}
+	if strings.Contains(off.Content, "## Memory") || strings.Contains(off.Content, "memory_note") {
+		t.Errorf("brief should omit ## Memory and memory_note when MoctMemoryInjectDisabled=true")
+	}
+
+	on, err := InjectRuntimeConfig(t.TempDir(), "claude", TaskContextForEnv{
+		IssueID: "test-issue",
+	})
+	if err != nil {
+		t.Fatalf("InjectRuntimeConfig (default): %v", err)
+	}
+	if !strings.Contains(on.Content, "## Memory") || !strings.Contains(on.Content, "memory_note") {
+		t.Errorf("brief should keep ## Memory and memory_note when MoctMemoryInjectDisabled is unset/false")
+	}
+}
