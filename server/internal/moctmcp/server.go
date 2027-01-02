@@ -813,5 +813,54 @@ func (s *Server) contextPreview(ctx context.Context, args json.RawMessage) (any,
 	if err != nil {
 		return nil, err
 	}
+	if in.LayerTokens > 0 && inj != nil && inj.Tokens > in.LayerTokens {
+		capInjectionToBudget(inj, in.LayerTokens)
+	}
 	return inj, nil
+}
+
+// capInjectionToBudget defensively enforces inj.Tokens <= budget when a backend
+// returns more tokens than requested, deferring overflow entries into Omitted
+// and Index so callers never see an over-budget preview.
+func capInjectionToBudget(inj *moct.Injection, budget int) {
+	if inj == nil || budget <= 0 || inj.Tokens <= budget {
+		return
+	}
+	kept := make([]moct.Entry, 0, len(inj.Entries))
+	used := 0
+	for _, entry := range inj.Entries {
+		if used+entry.Tokens > budget {
+			inj.Omitted++
+			appendDeferredToIndex(inj, entry)
+			continue
+		}
+		kept = append(kept, entry)
+		used += entry.Tokens
+	}
+	inj.Entries = kept
+	inj.Tokens = used
+}
+
+func appendDeferredToIndex(inj *moct.Injection, entry moct.Entry) {
+	item := moct.IndexItem{
+		ID:     entry.ID,
+		Type:   entry.Type,
+		Title:  entry.Title,
+		Tokens: entry.Tokens,
+		Pinned: entry.Pinned,
+	}
+	for i := range inj.Index {
+		if inj.Index[i].Home == entry.Home {
+			inj.Index[i].More++
+			if len(inj.Index[i].Items) < 5 {
+				inj.Index[i].Items = append(inj.Index[i].Items, item)
+			}
+			return
+		}
+	}
+	inj.Index = append(inj.Index, moct.IndexLayer{
+		Home:  entry.Home,
+		More:  1,
+		Items: []moct.IndexItem{item},
+	})
 }

@@ -224,3 +224,28 @@ func TestHashIsStableAndDistinct(t *testing.T) {
 		t.Fatal("Hash collided on a one-byte change")
 	}
 }
+
+func TestFinalizePreservesExplicitPartBudget(t *testing.T) {
+	report := Finalize("dsh", []PartReport{
+		{Part: PartMemory, Budget: 700, Tokens: 650, Measured: true, Note: "within role cap"},
+	}, "abc")
+	var mem PartReport
+	for _, p := range report.Parts {
+		if p.Part == PartMemory {
+			mem = p
+			break
+		}
+	}
+	if mem.Budget != 700 || mem.Over {
+		t.Fatalf("memory part = %+v, want Budget=700 Over=false", mem)
+	}
+
+	overReport := Finalize("dsh", []PartReport{
+		{Part: PartMemory, Budget: 500, Tokens: 501, Measured: true, Note: "over role cap"},
+	}, "abc")
+	for _, p := range overReport.Parts {
+		if p.Part == PartMemory && (p.Budget != 500 || !p.Over) {
+			t.Fatalf("over memory part = %+v, want Budget=500 Over=true", p)
+		}
+	}
+}

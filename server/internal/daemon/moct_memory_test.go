@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/daemon/initctx"
 	"github.com/multica-ai/multica/server/internal/moct"
 )
 
@@ -180,10 +181,16 @@ func TestMoctInjectPromptFetchesAndRenders(t *testing.T) {
 	if !strings.Contains(block, "#### [convention] Test convention") {
 		t.Fatalf("block missing rendered entry:\n%s", block)
 	}
-	// The memory part's budget is sent to moct-be, not left to its own
-	// configured default: this is the number the 20–30 K band is built from.
-	if got := gotQuery.Get("layerTokens"); got != "6000" {
-		t.Errorf("layerTokens = %q, want the memory part's budget", got)
+	// The role-scoped memory budget is sent to moct-be, not left to its own
+	// configured default (unclassified default = 700 tokens).
+	if got := gotQuery.Get("layerTokens"); got != "700" {
+		t.Errorf("layerTokens = %q, want default role budget 700", got)
+	}
+	if part.Budget != 700 {
+		t.Errorf("part.Budget = %d, want 700", part.Budget)
+	}
+	if !strings.Contains(part.Note, "budget of 700 tokens") {
+		t.Errorf("part.Note = %q, want role budget 700", part.Note)
 	}
 	if part.Tokens <= 0 || part.Note == "" {
 		t.Errorf("memory part = %+v, want a measured size and a note", part)
@@ -473,8 +480,8 @@ func TestMoctInjectPromptDualRoleAndAgent(t *testing.T) {
 		t.Fatalf("expected 2 inject calls, got %d", len(queries))
 	}
 	for _, q := range queries {
-		if got := q.Get("layerTokens"); got != "3000" {
-			t.Errorf("layerTokens = %q, want half the budget", got)
+		if got := q.Get("layerTokens"); got != "350" {
+			t.Errorf("layerTokens = %q, want half the default role budget (350)", got)
 		}
 	}
 	for _, want := range []string{
@@ -702,8 +709,8 @@ func TestMoctInjectPromptWithoutRoleIsSingleExpert(t *testing.T) {
 	if len(queries) != 1 {
 		t.Fatalf("expected 1 inject call, got %d", len(queries))
 	}
-	if got := queries[0].Get("layerTokens"); got != "6000" {
-		t.Errorf("layerTokens = %q, want the full budget", got)
+	if got := queries[0].Get("layerTokens"); got != "700" {
+		t.Errorf("layerTokens = %q, want the default role budget 700", got)
 	}
 	if strings.Contains(block, "Role memory") || strings.Contains(block, "Agent memory") {
 		t.Errorf("single-expert block must not carry section labels: %q", block)
@@ -853,4 +860,187 @@ func TestLoadMoctAgentTokensPrefersFileAndFailsClosed(t *testing.T) {
 	if got := loadMoctAgentTokens("", inline); len(got) != 1 || got[agentB] != token {
 		t.Fatalf("inline registry = %v", got)
 	}
+}
+
+func TestMoctInjectPromptRoleScopedBudgets(t *testing.T) {
+	cases := []struct {
+		name       string
+		mutate     func(*Task)
+		wantBudget int
+		wantHalf   int
+	}{
+		{
+			name: "engineer via claim role env",
+			mutate: func(tk *Task) {
+				tk.Agent = &AgentData{ID: moctTestAgentID, Name: "Alpha", CustomEnv: map[string]string{moctClaimAgentRoleEnv: "engineer"}}
+			},
+			wantBudget: 700,
+			wantHalf:   350,
+		},
+		{
+			name: "architect via claim role env",
+			mutate: func(tk *Task) {
+				tk.Agent = &AgentData{ID: moctTestAgentID, Name: "Arc", CustomEnv: map[string]string{moctClaimAgentRoleEnv: "architect"}}
+			},
+			wantBudget: 1500,
+			wantHalf:   750,
+		},
+		{
+			name: "orchestrator via claim role env",
+			mutate: func(tk *Task) {
+				tk.Agent = &AgentData{ID: moctTestAgentID, Name: "Orch", CustomEnv: map[string]string{moctClaimAgentRoleEnv: "orchestrator"}}
+			},
+			wantBudget: 500,
+			wantHalf:   250,
+		},
+		{
+			name: "orchestrator via wake_tools_mode",
+			mutate: func(tk *Task) {
+				tk.WakeToolsMode = "orchestrator"
+			},
+			wantBudget: 500,
+			wantHalf:   250,
+		},
+		{
+			name: "architect via agent.name fallback",
+			mutate: func(tk *Task) {
+				tk.Agent = &AgentData{ID: moctTestAgentID, Name: "Claude Architect"}
+			},
+			wantBudget: 1500,
+			wantHalf:   750,
+		},
+		{
+			name:       "unclassified default fallback",
+			mutate:     func(tk *Task) {},
+			wantBudget: 700,
+			wantHalf:   350,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/single", func(t *testing.T) {
+			var gotLayerTokens []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotLayerTokens = append(gotLayerTokens, r.URL.Query().Get("layerTokens"))
+				_, _ = io.WriteString(w, `{"entries":[{"id":"rec-1","type":"convention","title":"Short","body":"Body."}]}`)
+			}))
+			defer srv.Close()
+
+			task := moctTestTask()
+			tc.mutate(&task)
+			block, part := moctInjectPrompt(context.Background(), srv.URL, task, moctTestLogger())
+			if block == "" {
+				t.Fatal("expected rendered block")
+			}
+			wantStr := fmt.Sprintf("%d", tc.wantBudget)
+			if len(gotLayerTokens) != 1 || gotLayerTokens[0] != wantStr {
+				t.Fatalf("layerTokens = %v, want [%s]", gotLayerTokens, wantStr)
+			}
+			if part.Budget != tc.wantBudget {
+				t.Errorf("part.Budget = %d, want %d", part.Budget, tc.wantBudget)
+			}
+			wantNote := fmt.Sprintf("budget of %d tokens", tc.wantBudget)
+			if !strings.Contains(part.Note, wantNote) {
+				t.Errorf("part.Note = %q, want %q", part.Note, wantNote)
+			}
+			report := initctx.Finalize("dsh", []initctx.PartReport{part}, "sha")
+			for _, p := range report.Parts {
+				if p.Part == initctx.PartMemory {
+					if p.Budget != tc.wantBudget || p.Over {
+						t.Errorf("finalized memory part = %+v, want budget=%d over=false", p, tc.wantBudget)
+					}
+				}
+			}
+		})
+
+		t.Run(tc.name+"/dual", func(t *testing.T) {
+			var gotLayerTokens []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotLayerTokens = append(gotLayerTokens, r.URL.Query().Get("layerTokens"))
+				if r.URL.Query().Get("expertId") == "multica:agent:"+moctTestRoleID {
+					_, _ = io.WriteString(w, `{"entries":[{"id":"role-1","type":"rule","title":"Role rule","body":"Rule."}]}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"entries":[{"id":"agent-1","type":"convention","title":"Agent note","body":"Note."}]}`)
+			}))
+			defer srv.Close()
+
+			task := moctDualTask()
+			tc.mutate(&task)
+			block, part := moctInjectPrompt(context.Background(), srv.URL, task, moctTestLogger())
+			if block == "" {
+				t.Fatal("expected rendered block")
+			}
+			wantHalfStr := fmt.Sprintf("%d", tc.wantHalf)
+			wantRemStr := fmt.Sprintf("%d", tc.wantBudget-tc.wantHalf)
+			if len(gotLayerTokens) != 2 || gotLayerTokens[0] != wantHalfStr || gotLayerTokens[1] != wantRemStr {
+				t.Fatalf("dual layerTokens = %v, want [%s %s]", gotLayerTokens, wantHalfStr, wantRemStr)
+			}
+			if part.Budget != tc.wantBudget {
+				t.Errorf("part.Budget = %d, want %d", part.Budget, tc.wantBudget)
+			}
+			wantNote := fmt.Sprintf("budget of %d tokens", tc.wantBudget)
+			if !strings.Contains(part.Note, wantNote) {
+				t.Errorf("part.Note = %q, want %q", part.Note, wantNote)
+			}
+		})
+	}
+}
+
+func TestMoctInjectPromptEnforcesRenderedCeiling(t *testing.T) {
+	// Each body is ~300 estimated tokens (~1200 bytes). For an Orchestrator
+	// (budget 500), two entries (~600+ tokens) must be trimmed to stay <= 500.
+	bigBody := strings.Repeat("word ", 240)
+	t.Run("single scope", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(moct.Injection{
+				Entries: []moct.Entry{
+					{ID: "e1", Type: "rule", Title: "First", Body: bigBody},
+					{ID: "e2", Type: "convention", Title: "Second", Body: bigBody},
+				},
+			})
+		}))
+		defer srv.Close()
+
+		task := moctTestTask()
+		task.Agent = &AgentData{ID: moctTestAgentID, Name: "Orchestrator", CustomEnv: map[string]string{moctClaimAgentRoleEnv: "orchestrator"}}
+		block, part := moctInjectPrompt(context.Background(), srv.URL, task, moctTestLogger())
+		if got := initctx.Estimate(block); got > moctBudgetOrchestrator {
+			t.Fatalf("rendered block tokens = %d, exceeds orchestrator cap %d", got, moctBudgetOrchestrator)
+		}
+		if part.Tokens > moctBudgetOrchestrator || !part.Trimmed || len(part.Entries) != 1 || part.Entries[0].ID != "e1" {
+			t.Fatalf("part = %+v, want trimmed to 1 entry within 500 tokens", part)
+		}
+		if !strings.Contains(block, "memory_search") {
+			t.Errorf("trimmed block should mention deferred MCP tools:\n%s", block)
+		}
+	})
+
+	t.Run("dual scope", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("expertId") == "multica:agent:"+moctTestRoleID {
+				_ = json.NewEncoder(w).Encode(moct.Injection{
+					Entries: []moct.Entry{{ID: "r1", Type: "rule", Title: "Role entry", Body: bigBody}},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(moct.Injection{
+				Entries: []moct.Entry{{ID: "a1", Type: "convention", Title: "Agent entry", Body: bigBody}},
+			})
+		}))
+		defer srv.Close()
+
+		task := moctDualTask()
+		task.Agent = &AgentData{ID: moctTestAgentID, Name: "Orchestrator", CustomEnv: map[string]string{moctClaimAgentRoleEnv: "orchestrator"}}
+		block, part := moctInjectPrompt(context.Background(), srv.URL, task, moctTestLogger())
+		if got := initctx.Estimate(block); got > moctBudgetOrchestrator {
+			t.Fatalf("dual rendered block tokens = %d, exceeds orchestrator cap %d", got, moctBudgetOrchestrator)
+		}
+		if part.Tokens > moctBudgetOrchestrator || !part.Trimmed || len(part.Entries) != 1 || part.Entries[0].ID != "r1" {
+			t.Fatalf("dual part = %+v, want trimmed to role entry within 500 tokens", part)
+		}
+		if strings.Contains(block, "### Agent memory") {
+			t.Errorf("dropped agent section should not render an empty heading:\n%s", block)
+		}
+	})
 }
