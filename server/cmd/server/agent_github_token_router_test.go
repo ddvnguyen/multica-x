@@ -346,9 +346,9 @@ func TestAgentGitHubToken_ExplicitUninstalledRepo_Returns403AppNotInstalled(t *t
 		}
 		w.Header().Set("Content-Type", "application/json")
 		resp := map[string]any{
-			"token":       "ghs_testtoken",
-			"expires_at":  "2099-01-01T00:00:00Z",
-			"permissions": mmxagent.TokenPermissions,
+			"token":        "ghs_testtoken",
+			"expires_at":   "2099-01-01T00:00:00Z",
+			"permissions":  mmxagent.TokenPermissions,
 			"repositories": []map[string]any{{"name": "repo", "owner": map[string]string{"login": "octo"}}},
 		}
 		json.NewEncoder(w).Encode(resp)

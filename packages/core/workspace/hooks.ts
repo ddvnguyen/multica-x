@@ -14,6 +14,7 @@ import { resolvePublicFileUrl } from "./avatar-url";
 import { useFeatureEnabled } from "../config";
 import { PLUGINS_V1_FLAG } from "../feature-flags";
 import { pluginInstallationsOptions } from "../plugins";
+import { byId, byUserId } from "./mmx/actor-index";
 
 // Stable empties for the still-loading directory queries. A fresh `= []`
 // default allocates a new array on every render while `data` is undefined,
@@ -28,6 +29,7 @@ import { pluginInstallationsOptions } from "../plugins";
 const EMPTY_MEMBERS: MemberWithUser[] = [];
 const EMPTY_AGENTS: Agent[] = [];
 const EMPTY_SQUADS: Squad[] = [];
+const EMPTY_PLUGINS: { id: string; name: string }[] = [];
 const EMPTY_WORKSPACES: Workspace[] = [];
 
 /**
@@ -73,19 +75,19 @@ export function buildActorNameResolver(directories: {
    */
   plugins?: readonly { id: string; name: string }[];
 }) {
-  const memberNames = new Map(directories.members.map((m) => [m.user_id, m.name]));
-  const agentNames = new Map(directories.agents.map((a) => [a.id, a.name]));
-  const squadNames = new Map(directories.squads.map((s) => [s.id, s.name]));
-  const pluginNames = new Map((directories.plugins ?? []).map((p) => [p.id, p.name]));
+  const memberNames = byUserId(directories.members);
+  const agentNames = byId(directories.agents);
+  const squadNames = byId(directories.squads);
+  const pluginNames = byId(directories.plugins ?? EMPTY_PLUGINS);
   return (type: string, id: string) => {
-    if (type === "member") return memberNames.get(id) ?? "Unknown";
-    if (type === "agent") return agentNames.get(id) ?? "Unknown Agent";
-    if (type === "squad") return squadNames.get(id) ?? "Unknown Squad";
+    if (type === "member") return memberNames.get(id)?.name ?? "Unknown";
+    if (type === "agent") return agentNames.get(id)?.name ?? "Unknown Agent";
+    if (type === "squad") return squadNames.get(id)?.name ?? "Unknown Squad";
     // An event-triggered hook writes as the installation itself: there is no
     // person behind it, and borrowing the last member who touched the issue
     // would be a lie the audit trail cannot undo. An id that no longer
     // resolves means the plugin was uninstalled — the row stays readable.
-    if (type === "plugin") return pluginNames.get(id) ?? "Plugin";
+    if (type === "plugin") return pluginNames.get(id)?.name ?? "Plugin";
     if (type === "system") return "Multica";
     return "System";
   };
@@ -108,17 +110,17 @@ export function useActorName() {
   });
 
   const getMemberName = useCallback((userId: string) => {
-    const m = members.find((m) => m.user_id === userId);
+    const m = byUserId(members).get(userId);
     return m?.name ?? "Unknown";
   }, [members]);
 
   const getAgentName = useCallback((agentId: string) => {
-    const a = agents.find((a) => a.id === agentId);
+    const a = byId(agents).get(agentId);
     return a?.name ?? "Unknown Agent";
   }, [agents]);
 
   const getSquadName = useCallback((squadId: string) => {
-    const s = squads.find((s) => s.id === squadId);
+    const s = byId(squads).get(squadId);
     return s?.name ?? "Unknown Squad";
   }, [squads]);
 
@@ -141,9 +143,9 @@ export function useActorName() {
   );
 
   const getActorAvatarUrl = useCallback((type: string, id: string): string | null => {
-    if (type === "member") return resolvePublicFileUrl(members.find((m) => m.user_id === id)?.avatar_url);
-    if (type === "agent") return resolvePublicFileUrl(agents.find((a) => a.id === id)?.avatar_url);
-    if (type === "squad") return resolvePublicFileUrl(squads.find((s) => s.id === id)?.avatar_url);
+    if (type === "member") return resolvePublicFileUrl(byUserId(members).get(id)?.avatar_url);
+    if (type === "agent") return resolvePublicFileUrl(byId(agents).get(id)?.avatar_url);
+    if (type === "squad") return resolvePublicFileUrl(byId(squads).get(id)?.avatar_url);
     return null;
   }, [agents, members, squads]);
 
@@ -161,20 +163,20 @@ export function useActorName() {
       if (type === "member") {
         return memberData === undefined
           ? undefined
-          : members.some((m) => m.user_id === id);
+          : byUserId(members).has(id);
       }
       if (type === "agent") {
         return agentData === undefined
           ? undefined
-          : agents.some((a) => a.id === id);
+          : byId(agents).has(id);
       }
       if (type === "squad") {
         return squadData === undefined
           ? undefined
-          : squads.some((s) => s.id === id);
+          : byId(squads).has(id);
       }
       if (type === "plugin") {
-        return pluginData?.plugins.some((p) => p.id === id);
+        return pluginData && byId(pluginData.plugins).has(id);
       }
       return type === "system";
     },

@@ -20,7 +20,7 @@ import (
 // unbound runtimes report runtime_status "unknown" with no last-seen time and
 // zero free slots so the probe fails closed on them.
 type RoleRouteMemberResponse struct {
-	RuntimeID         *string `json:"runtime_id"`
+	RuntimeID *string `json:"runtime_id"`
 	// RuntimeName is the runtime's display name (custom name when set, else
 	// the daemon-proposed name). Display metadata for the agent tooltip; the
 	// probe ignores it.

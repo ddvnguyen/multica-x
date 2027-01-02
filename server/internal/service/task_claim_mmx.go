@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -184,13 +185,17 @@ func (s *TaskService) runTierFailoverOnFailure(
 	idleWatchdogWasted bool,
 	noToolCallsStarted bool,
 ) bool {
-	// M-1292: count this failed run against the card for its agent before any
-	// failover decision, so terminal refusals and same-tier retries count too.
-	// Infrastructure faults (runtime down, restart, expired queue, interrupted
-	// turn) say nothing about the tier, so they are not counted.
+	// M-1292/M-1332: count this failed run against the card for its agent
+	// before any failover decision, so terminal refusals and same-tier retries
+	// count too. Infrastructure faults (runtime down, restart, expired queue,
+	// interrupted turn) say nothing about the tier, so they are not counted.
+	breakerTripped := false
 	if task.IssueID.Valid && task.TierID.Valid && task.AgentID.Valid && !tierRuntimeDownReasons[failureReason] {
 		if issue, ierr := s.Queries.GetIssue(ctx, task.IssueID); ierr == nil {
 			s.recordCardTierFailure(ctx, issue, task.AgentID, task.TierID)
+			if updated, uerr := s.Queries.GetIssue(ctx, task.IssueID); uerr == nil {
+				breakerTripped = cardTierFailureCounts(updated, task.AgentID)[util.UUIDToString(task.TierID)] >= cardTierFailureThreshold
+			}
 		} else {
 			slog.Warn("tier pin: load card for failure count failed",
 				"task_id", util.UUIDToString(task.ID), "error", ierr)
@@ -200,7 +205,8 @@ func (s *TaskService) runTierFailoverOnFailure(
 	failedOver := false
 	chatFailoverDeferred := task.ChatSessionID.Valid && retried == nil &&
 		tierFailoverEligible(*task, failureReason, false, idleWatchdogWasted, zeroOutput)
-	if tierFailoverEligible(*task, failureReason, retried != nil, idleWatchdogWasted, zeroOutput) {
+	breakerFailover := breakerTripped && retried == nil && !task.TierExplicit && !task.AutopilotRunID.Valid && !task.ChatSessionID.Valid
+	if tierFailoverEligible(*task, failureReason, retried != nil, idleWatchdogWasted, zeroOutput) || breakerFailover {
 		ev := turnInterruptedEvidence{SessionID: sessionID, UnfinishedToolCalls: report.UnfinishedToolCalls, ZeroOutput: zeroOutput}
 		var replacementID string
 		var ok bool
@@ -215,6 +221,12 @@ func (s *TaskService) runTierFailoverOnFailure(
 			failedOver = true
 			task.Context = withFailoverSuperseded(task.Context, replacementID)
 		}
+	}
+	// M-1332: if no healthy fallback tier took over (and no retry is pending)
+	// and this tier hit the 2-failure circuit breaker threshold, escalate once
+	// to Claude Arc when resolution with exclusions finds no healthy tier.
+	if !failedOver && retried == nil && task.IssueID.Valid && task.TierID.Valid && task.AgentID.Valid && !tierRuntimeDownReasons[failureReason] {
+		s.maybeEscalateCardTierFailure(ctx, task.IssueID, task.AgentID, task.TierID, failureReason)
 	}
 	// M-1244: a terminal prompt-policy refusal on a Freebuff runtime must not
 	// leave the card runnable on the same Freebuff runtime. When no
@@ -360,12 +372,125 @@ func (s *TaskService) propagateSweeperCooldownsAfterCommitMMX(ctx context.Contex
 // trySweeperTierFailover implements M-914/M-853 tier failover for sweeper-failed
 // tasks in HandleFailedTasks.
 func (s *TaskService) trySweeperTierFailover(ctx context.Context, t db.AgentTaskQueue, failureReason string, retryPending bool) bool {
-	if retryPending || !tierFailoverEligible(t, failureReason, false, false, false) {
+	// M-1332: count sweeper-failed runs toward the card's 2-failure circuit
+	// breaker too (excluding infrastructure faults in tierRuntimeDownReasons).
+	countCardFailure := t.IssueID.Valid && t.TierID.Valid && t.AgentID.Valid && !tierRuntimeDownReasons[failureReason]
+	breakerTripped := false
+	if countCardFailure {
+		if issue, ierr := s.Queries.GetIssue(ctx, t.IssueID); ierr == nil {
+			s.recordCardTierFailure(ctx, issue, t.AgentID, t.TierID)
+			if updated, uerr := s.Queries.GetIssue(ctx, t.IssueID); uerr == nil {
+				breakerTripped = cardTierFailureCounts(updated, t.AgentID)[util.UUIDToString(t.TierID)] >= cardTierFailureThreshold
+			}
+		} else {
+			slog.Warn("tier pin: load card for sweeper failure count failed",
+				"task_id", util.UUIDToString(t.ID), "error", ierr)
+		}
+	}
+	breakerFailover := breakerTripped && !t.TierExplicit && !t.AutopilotRunID.Valid && !t.ChatSessionID.Valid
+	if retryPending || (!tierFailoverEligible(t, failureReason, false, false, false) && !breakerFailover) {
+		if !retryPending && countCardFailure {
+			s.maybeEscalateCardTierFailure(ctx, t.IssueID, t.AgentID, t.TierID, failureReason)
+		}
 		return false
 	}
 	ev := turnInterruptedEvidence{SessionID: t.SessionID.String}
 	_, ok := s.failoverTierRun(ctx, t, failureReason, ev)
+	if !ok && countCardFailure {
+		s.maybeEscalateCardTierFailure(ctx, t.IssueID, t.AgentID, t.TierID, failureReason)
+	}
 	return ok
+}
+
+// createFailTaskRetryIfAllowedMMX creates the fail-path retry child unless the
+// card's 2-failure circuit breaker would trip on this failure (M-1332).
+// Extracted from task.go to keep upstream diff shrinking.
+func (s *TaskService) createFailTaskRetryIfAllowedMMX(
+	ctx context.Context,
+	qtx *db.Queries,
+	t db.AgentTaskQueue,
+	taskID pgtype.UUID,
+	failureReason string,
+	retryFireAt pgtype.Timestamptz,
+	retryMaxAttempts pgtype.Int4,
+	retryOverlay runtimeMCPOverlayData,
+) (db.AgentTaskQueue, error) {
+	if t.IssueID.Valid && t.AgentID.Valid && t.TierID.Valid && !tierRuntimeDownReasons[failureReason] {
+		if cardTierWouldExceedBreaker(ctx, qtx, t.IssueID, t.AgentID, t.TierID) {
+			slog.Info("fail task auto-retry skipped: tier hit 2-failure circuit breaker",
+				"task_id", util.UUIDToString(taskID),
+				"issue_id", util.UUIDToString(t.IssueID),
+				"agent_id", util.UUIDToString(t.AgentID),
+				"tier_id", util.UUIDToString(t.TierID),
+			)
+			return db.AgentTaskQueue{}, pgx.ErrNoRows
+		}
+	}
+	if _, err := qtx.LockAgentForTaskEnqueue(ctx, t.AgentID); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
+	return qtx.CreateRetryTask(ctx, db.CreateRetryTaskParams{
+		NewTaskID:            dbid.NewV7(),
+		ID:                   taskID,
+		FireAt:               retryFireAt,
+		MaxAttempts:          retryMaxAttempts,
+		RuntimeMcpOverlay:    retryOverlay.Overlay,
+		RuntimeConnectedApps: retryOverlay.ConnectedApps,
+	})
+}
+
+// createAutoRetryTaskIfAllowedMMX creates the sweeper auto-retry child unless
+// the card's 2-failure circuit breaker would trip on this failure (M-1332).
+// Extracted from task.go to keep upstream diff shrinking.
+func (s *TaskService) createAutoRetryTaskIfAllowedMMX(
+	ctx context.Context,
+	qtx *db.Queries,
+	parent db.AgentTaskQueue,
+	reason string,
+	retryFireAt pgtype.Timestamptz,
+	runtimeMCPOverlay runtimeMCPOverlayData,
+) (db.AgentTaskQueue, error) {
+	if parent.IssueID.Valid && parent.AgentID.Valid && parent.TierID.Valid && !tierRuntimeDownReasons[reason] {
+		if cardTierWouldExceedBreaker(ctx, qtx, parent.IssueID, parent.AgentID, parent.TierID) {
+			slog.Info("task auto-retry skipped: tier hit 2-failure circuit breaker",
+				"parent_task_id", util.UUIDToString(parent.ID),
+				"issue_id", util.UUIDToString(parent.IssueID),
+				"agent_id", util.UUIDToString(parent.AgentID),
+				"tier_id", util.UUIDToString(parent.TierID),
+			)
+			return db.AgentTaskQueue{}, pgx.ErrNoRows
+		}
+	}
+	if _, err := qtx.LockAgentForTaskEnqueue(ctx, parent.AgentID); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
+	return qtx.CreateRetryTask(ctx, db.CreateRetryTaskParams{
+		NewTaskID:            dbid.NewV7(),
+		ID:                   parent.ID,
+		FireAt:               retryFireAt,
+		MaxAttempts:          pgtype.Int4{Int32: retryAttemptCeiling(reason, parent.MaxAttempts), Valid: true},
+		RuntimeMcpOverlay:    runtimeMCPOverlay.Overlay,
+		RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
+	})
+}
+
+// delegatedFailureRecoveryBlockedForQuotaMMX reports whether a delegated
+// failure recovery wake must defer because the failed run is inside a provider
+// quota backoff window (M-989). Extracted from task.go to shrink upstream diff.
+func delegatedFailureRecoveryBlockedForQuotaMMX(failed db.AgentTaskQueue, coordinatorID pgtype.UUID) bool {
+	failedReason, failedErr := failedTaskFailure(failed)
+	failedAt := time.Now()
+	if failed.CompletedAt.Valid {
+		failedAt = failed.CompletedAt.Time
+	}
+	if _, blocked := delegatedQuotaBackoffMMX(failedReason, failedErr, failedAt, time.Now()); blocked {
+		slog.Info("delegated failure recovery deferred for provider quota backoff",
+			"failed_task_id", util.UUIDToString(failed.ID),
+			"coordinator_agent_id", util.UUIDToString(coordinatorID),
+		)
+		return true
+	}
+	return false
 }
 
 // failedTaskFailure extracts the persisted failure_reason/error pair used by

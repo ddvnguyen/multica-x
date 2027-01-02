@@ -40,15 +40,25 @@ both fail their checks, so the suites are not vacuous.
 ## Run it
 
 ```
-node run_eval.mjs --model opencode-go/beam-free --tag beam-free [--tasks G1,R1] [--timeout 180]
-node grade_rubric.mjs --tag beam-free --grader opencode-go/glm-5.3
-node compute.mjs --tag beam-free
+node run_eval.mjs --model opencode-go/beam-free --tag beam-free [--tasks G1,R1] [--suite v1|heldout|all] [--repeat 1] [--timeout 300] [--dry-run]
+node run_eval.mjs --model opencode-go/beam-free --tag beam-ab --arm control --suite heldout
+node run_eval.mjs --model opencode-go/beam-free --tag beam-ab --arm treatment --context memory.md --suite heldout
+node grade_rubric.mjs --tag beam-ab --grader opencode-go/glm-5.3
+node compute.mjs --tag beam-ab [--json]
+node compute.mjs --control tag-a --treatment tag-b [--json]
+node --test harness.test.mjs
 ```
 
 Environment used for the pilot: Node v24.15.0, Go 1.23.6 (downloaded into `../../tools/go`),
 `omp` 18.12.6 with the workspace `opencode-go` provider. `grade.mjs` reads
 `EVAL_TOOLS_DIR` / `EVAL_GO_BIN` / `EVAL_VITEST_BIN` if the toolchains live elsewhere.
 
-Runs are resumable: a task already present in `results/<tag>.jsonl` is skipped, so a slow model
-can be run in chunks. Raw per-task logs stay in `runs/<tag>/<task>/log.jsonl` (chat + usage) and
-are not committed because of size; `results/*.jsonl` holds the same facts per run.
+Runs are resumable by `(task, attempt, arm)`: a run already present in `results/<tag>.jsonl` is
+skipped, so slow models and paired A/B arms can be run in chunks. Repeat runs aggregate by per-task
+mean score so `raw_score` (v1 suite) stays bounded in `[0, 100]`; held-out tasks report separately as
+`heldout_score` (also 0-100). The two A/B arms differ only in the `--context` text, which
+`--arm treatment` requires. Rubric tasks without a grade are listed in `ungraded_tasks` and left out of
+the A/B pairs. Each run archives a gzip-compressed raw
+transcript to `transcripts/<tag>/<runKey>.log.jsonl.gz` (allowed by `.gitignore` while scratch
+`runs/` and uncompressed files remain ignored) and records `part_report` telemetry plus SHA-256
+provenance in `results/<tag>.jsonl`.

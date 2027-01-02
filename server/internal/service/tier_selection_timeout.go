@@ -37,10 +37,10 @@ const (
 	// auto-tier run.
 	DefaultTierWarmSelectTimeout = 90 * time.Second
 	// tierCloudSelectTimeoutEnv / tierLocalSelectTimeoutEnv / tierHourQuotaSelectTimeoutEnv / tierWarmSelectTimeoutEnv override.
-	tierCloudSelectTimeoutEnv       = "MULTICA_TIER_CLOUD_SELECT_TIMEOUT"
-	tierLocalSelectTimeoutEnv       = "MULTICA_TIER_LOCAL_SELECT_TIMEOUT"
-	tierHourQuotaSelectTimeoutEnv   = "MULTICA_TIER_HOUR_QUOTA_SELECT_TIMEOUT"
-	tierWarmSelectTimeoutEnv        = "MULTICA_TIER_WARM_SELECT_TIMEOUT"
+	tierCloudSelectTimeoutEnv     = "MULTICA_TIER_CLOUD_SELECT_TIMEOUT"
+	tierLocalSelectTimeoutEnv     = "MULTICA_TIER_LOCAL_SELECT_TIMEOUT"
+	tierHourQuotaSelectTimeoutEnv = "MULTICA_TIER_HOUR_QUOTA_SELECT_TIMEOUT"
+	tierWarmSelectTimeoutEnv      = "MULTICA_TIER_WARM_SELECT_TIMEOUT"
 )
 
 // tierSelectTimeoutFromEnv reads one budget, falling back to def for an unset,

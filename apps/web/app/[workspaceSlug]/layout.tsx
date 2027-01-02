@@ -10,6 +10,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { NoAccessPage } from "@multica/views/workspace/no-access-page";
 import { AppShellSkeleton } from "@multica/views/layout";
 import { useWorkspaceSeen } from "@multica/views/workspace/use-workspace-seen";
+import { WorkspaceBootstrapError } from "@/components/workspace-bootstrap-error";
 import { workspaceSlugFromPathname } from "@/lib/workspace-slug-from-pathname";
 
 export default function WorkspaceLayout({
@@ -48,7 +49,7 @@ export default function WorkspaceLayout({
   // Resolve workspace by slug through the shared workspace-list query. A
   // warm auth bootstrap reuses its cache; a cold route fetches it directly.
   // Keep it disabled until identity has been verified.
-  const { data: workspace } = useQuery({
+  const { data: workspace, errorUpdateCount, isFetching, refetch } = useQuery({
     ...workspaceBySlugOptions(workspaceSlug),
     enabled: !!user,
   });
@@ -85,6 +86,9 @@ export default function WorkspaceLayout({
   // The selector returns undefined until the list has resolved, including
   // after an initial request failure. It returns null only when an
   // authoritative list does not contain this slug.
+  if (workspace === undefined && errorUpdateCount > 0) {
+    return <WorkspaceBootstrapError onRetry={() => void refetch()} isRetrying={isFetching} />;
+  }
   if (workspace === undefined) return loadingIndicator;
   if (workspace === null) {
     // If we've resolved this slug before in this session, it was just
