@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -12,40 +11,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon/initctx"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
-
-// freebuffDesktopScope is an opaque reuse key; incomplete identity fails
-// closed to one task. Account and model separation is also enforced by the
-// bridge's account state directory and selected model.
-func freebuffDesktopScope(task Task) string {
-	surface, id := "task", task.ID
-	if task.InitiatorID != "" && task.WorkspaceID != "" && task.AgentID != "" {
-		if task.ChatSessionID != "" {
-			surface, id = "chat", task.ChatSessionID
-		} else if task.IssueID != "" {
-			surface, id = "issue", task.IssueID
-		}
-	}
-	if id == "" {
-		return ""
-	}
-	account := ""
-	if task.Agent != nil {
-		account = task.Agent.AccountID
-	}
-	raw, _ := json.Marshal([]string{task.WorkspaceID, task.AgentID, task.RuntimeID, account, task.InitiatorType, task.InitiatorID, surface, id})
-	return fmt.Sprintf("%x", sha256.Sum256(raw))
-}
-
-func isFreebuffDesktopRuntime(path string, task Task) bool {
-	if strings.HasPrefix(strings.ToLower(filepath.Base(path)), "freebuff-desktop") {
-		return true
-	}
-	if task.Agent != nil {
-		_, ok := task.Agent.CustomEnv["FREEBUFF_DESKTOP_URL"]
-		return ok
-	}
-	return false
-}
 
 // sessionContinuityNoticeFor picks the notice matching what this surface
 // actually lost. See the constants in execenv for the full reasoning; the
@@ -221,111 +186,6 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	return b.String()
 }
 
-// correctionNoticeLine is the single M-604 line a corrected run carries: the
-// signal to run the mmx inner loop. One line by the brief-cost rule — every
-// added line must pay for itself, and this one fires only on correction runs.
-const correctionNoticeLine = "You were corrected: run the `mmx` inner loop before you end."
-
-// buildCorrectionNoticeBlock renders the M-604 correction line when the server
-// flagged this run as starting from a correction (Task.WasCorrected). Empty
-// for ordinary runs and for claims from old servers that never send the field.
-func buildCorrectionNoticeBlock(task Task) string {
-	if !task.WasCorrected {
-		return ""
-	}
-	return correctionNoticeLine + "\n"
-}
-
-// buildReconciliationBlock renders the M-1100 failover reconciliation note:
-// this run replaces a turn whose process exited mid-flight, so tool calls
-// it started may or may not have taken effect. The note (built server-side
-// from the failed run's evidence) names the prior session and the
-// unfinished calls; the replacement must verify state before repeating
-// side-effecting operations. Empty for ordinary runs and old servers.
-func buildReconciliationBlock(task Task) string {
-	note := strings.TrimSpace(task.ReconciliationNote)
-	if note == "" {
-		return ""
-	}
-	return "\n## Reconciliation needed (previous turn interrupted)\n" + note + "\n"
-}
-
-func buildIssueDecisionRecordsBlock(task Task) string {
-	if task.IssueID == "" || task.ChatSessionID != "" {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("\n## Owner Decision Records\n")
-	issueCount, projectCount := 0, 0
-	for _, record := range task.DecisionRecords {
-		if record.Scope == "project" {
-			projectCount++
-		} else {
-			issueCount++
-		}
-	}
-	if issueCount > 0 {
-		b.WriteString("### Issue decisions\n")
-		b.WriteString("Follow these current Owner decisions for this issue.\n")
-	}
-	for _, record := range task.DecisionRecords {
-		if record.Scope == "project" {
-			continue
-		}
-		decided := strings.Join(strings.Fields(record.Decided), " ")
-		writeDecisionPromptLine(&b, record, decided)
-	}
-	if projectCount > 0 {
-		b.WriteString("### Project decisions\n")
-		b.WriteString("These current Owner decisions apply across this project.\n")
-		for _, record := range task.DecisionRecords {
-			if record.Scope != "project" {
-				continue
-			}
-			decided := strings.Join(strings.Fields(record.Decided), " ")
-			writeDecisionPromptLine(&b, record, decided)
-		}
-	}
-	b.WriteString("After each human comment or prompt, decide whether it resolves a question or sets direction. Record decisions with `multica issue decision add`, pairing the nearest preceding question/problem with the human resolution; skip acknowledgements and status checks. For an answered ask card, cite the system mirror comment that names the card in `--comment` — that is the recordable form of the Owner's answer, attributed to who answered. If a new decision conflicts with an active one without an explicit override, call native `ask` naming both and suggesting a resolution; keep the older active. Use `--supersedes` only when the human explicitly overrides it. Promote clearly general decisions with `--scope project`.\n")
-	return b.String()
-}
-
-func writeDecisionPromptLine(b *strings.Builder, record DecisionRecordData, decided string) {
-	problem := strings.Join(strings.Fields(record.Problem), " ")
-	rationale := strings.Join(strings.Fields(record.Rationale), " ")
-	fmt.Fprintf(b, "- [%s] ", record.ID)
-	if problem != "" {
-		fmt.Fprintf(b, "%s → ", problem)
-	}
-	b.WriteString(decided)
-	if rationale != "" {
-		fmt.Fprintf(b, " — %s", rationale)
-	}
-	// M-902: bounded verbatim Owner excerpt. The full quote lives in the
-	// DB (readable via the CLI); the prompt carries at most 200 characters
-	// so quotes cannot re-bloat Layer 2 on every turn.
-	if excerpt := excerptOwnerQuote(record.OwnerQuote); excerpt != "" {
-		fmt.Fprintf(b, " — Owner: %q", excerpt)
-	}
-	b.WriteByte('\n')
-}
-
-// ownerQuoteExcerptRunes caps the inline Owner quote at 200 characters.
-const ownerQuoteExcerptRunes = 200
-
-// excerptOwnerQuote collapses a verbatim Owner quote to single-spaced text
-// capped at ownerQuoteExcerptRunes, with an ellipsis marker when truncated.
-func excerptOwnerQuote(quote string) string {
-	s := strings.Join(strings.Fields(quote), " ")
-	if s == "" {
-		return ""
-	}
-	if r := []rune(s); len(r) > ownerQuoteExcerptRunes {
-		return string(r[:ownerQuoteExcerptRunes]) + "…"
-	}
-	return s
-}
-
 // Keep the read policy here so the cached brief cannot override a resumed
 // session's shorter instruction. Only a parent this session has itself read
 // may be reused: a summary of it, or a parent the child has since moved away
@@ -421,12 +281,6 @@ type promptOpts struct {
 	gitHubCLIAuthMode execenv.GitHubCLIAuthMode
 }
 
-// WithFreebuffDesktop selects the Desktop-specific introduction without
-// changing task content, identifiers, or prompts for other runtimes.
-func WithFreebuffDesktop() PromptOption {
-	return func(opts *promptOpts) { opts.freebuffDesktop = true }
-}
-
 // PromptOption tunes per-turn prompt copy with run-scoped context.
 type PromptOption func(*promptOpts)
 
@@ -447,39 +301,6 @@ func WithInPlaceLocalDirectory() PromptOption {
 // has to be told (issue #7344).
 func WithSharedLocalDirectory() PromptOption {
 	return func(o *promptOpts) { o.sharedLocalDirectory = true }
-}
-
-// WithMoctInject hands BuildPrompt the MOCT memory block fetched for this
-// claim (docs/moct-seam.md out-path 1). Unlike every other run-scoped block
-// it is PREPENDED rather than appended: it is context the run has not seen
-// before and the seam contract puts it ahead of the task's own instruction.
-// The block is fetched once per claim, so a resumed session's retry sees the
-// same memory instead of a second, possibly different, fetch.
-func WithMoctInject(block string) PromptOption {
-	return func(o *promptOpts) { o.moctInject = block }
-}
-
-// WithOwnerStatus hands BuildPrompt the owner-status prompt block fetched for
-// this claim. Like the memory block it is PREPENDED rather than appended: the
-// agent needs to know whether the Owner is reachable before deciding whether
-// to ask or proceed autonomously.
-func WithOwnerStatus(block string) PromptOption {
-	return func(o *promptOpts) { o.ownerStatus = block }
-}
-
-// WithMachineStatus hands BuildPrompt the scoped machine-status prompt block
-// fetched for this claim (M-832).
-func WithMachineStatus(block string) PromptOption {
-	return func(o *promptOpts) { o.machineStatus = block }
-}
-
-// WithComposerDeltaMode threads the turn-prompt mode computed once per prompt
-// build through to the prompt builder. Every prompt build — the initial build,
-// the clock-check rebuild, and the fresh-session retry — computes the mode
-// from its own task state and threads that value, so a task mutation between
-// two evaluations can never desync the daemon and prompt-builder decisions.
-func WithComposerDeltaMode(delta bool) PromptOption {
-	return func(o *promptOpts) { o.composerDelta, o.composerDeltaSet = delta, true }
 }
 
 // WithWorktreeReplayConflicts names the files whose merge this turn has to
@@ -832,35 +653,6 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 	// mechanics (MUL-6984, MUL-5372); this line only hands over the two
 	// commands that carry this issue's real id (MUL-10559).
 	fmt.Fprintf(&b, "Read the issue with `multica issue get %s --compact --output json` and scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json` in the same turn (workflow step 2), then complete the task.\n", task.IssueID, task.IssueID)
-	return b.String()
-}
-
-// buildAskPlanResumePrompt renders the resumed run's prompt for an answer or
-// plan verdict (S1-A1). The handoff note carries the human's reply; it is
-// presented as the answer to the agent's own parked question/plan, and the
-// run continues the same issue and session.
-func buildAskPlanResumePrompt(task Task) string {
-	var b strings.Builder
-	b.WriteString("You are running as a local coding agent for a Multica workspace.\n\n")
-	fmt.Fprintf(&b, "Your assigned issue ID is: %s\n\n", task.IssueID)
-	if task.TriggerEvidenceKind == "plan_verdict" {
-		b.WriteString("[PLAN VERDICT]\n")
-	} else {
-		b.WriteString("[ANSWER]\n")
-	}
-	if task.HandoffNote != "" {
-		b.WriteString(strings.TrimSpace(task.HandoffNote))
-		b.WriteString("\n\n")
-	}
-	b.WriteString("This run resumes the session that asked the question or proposed the plan; continue the task with the human's reply above. Start by running `multica issue get " + task.IssueID + " --output json` to confirm the current state, then proceed.\n")
-	// M-327 threading survives the M-500 reorder: the inherited trigger
-	// comment is only the reply routing, never a new instruction — the parked
-	// run already read its body. Say so, so the run posts into the asking
-	// thread without re-executing the old trigger.
-	if task.TriggerCommentID != "" {
-		b.WriteString(execenv.BuildWakeupReplyInstructions(task.IssueID, task.TriggerCommentID))
-		b.WriteString("The comment that triggered the parked run was already addressed before it asked the question.\n")
-	}
 	return b.String()
 }
 
