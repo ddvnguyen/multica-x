@@ -40,6 +40,19 @@ const (
 // task's MCP config. A bare TOML key, same constraint as `moct` and `multica`.
 const powerContextMCPServerName = "powercontext"
 
+// moctMemoryInjectEnv is the environment variable propagated to DSH execution
+// when the workspace switches moct_memory_inject off (M-1348). Absent when ON
+// so default behavior stays byte-identical.
+const moctMemoryInjectEnv = "MOCT_MEMORY_INJECT"
+
+// moctMemoryInjectEnabled reports whether the workspace allows memory
+// injection, memory MCP tools, shadow reads, and handoff writes for this task.
+// Nil means a server that predates the switch (or a failed workspace read),
+// which defaults ON.
+func moctMemoryInjectEnabled(task Task) bool {
+	return task.MoctMemoryInject == nil || *task.MoctMemoryInject
+}
+
 // memoryBackendFor picks the backend for this host.
 //
 // The switch only ever subtracts: with neither URL set the claim path is
@@ -132,7 +145,7 @@ func powerContextInjectPrompt(ctx context.Context, baseURL, token string, task T
 	}
 	// The switch only ever subtracts, exactly as on the moct path: nil means a
 	// server that predates it, and the run then gets memory.
-	if task.MoctMemoryInject != nil && !*task.MoctMemoryInject {
+	if !moctMemoryInjectEnabled(task) {
 		return off("the workspace switched the pre-run memory block off (S2-C, M-123)")
 	}
 	scope, ok := powercontext.ScopeForTask(task.ProjectID, task.WorkspaceID)
@@ -283,6 +296,9 @@ func renderPowerContextBlock(content string) string {
 // remote HTTP endpoint itself, and the run's scope is bound by the server's own
 // Access rules rather than by env-encoded refs.
 func powerContextMCPConfig(baseURL, token string, task Task) (json.RawMessage, bool) {
+	if !moctMemoryInjectEnabled(task) {
+		return nil, false
+	}
 	if strings.TrimSpace(baseURL) == "" {
 		return nil, false
 	}
@@ -330,6 +346,9 @@ const powerContextHandoffCommentMax = 1800
 // scope that does not exist or a rejected write logs a warning and the run's
 // own result is unaffected.
 func powerContextRecordHandoff(ctx context.Context, cfg Config, task Task, result TaskResult, logger *slog.Logger) {
+	if !moctMemoryInjectEnabled(task) {
+		return
+	}
 	kind, baseURL, token := memoryBackendFor(cfg)
 	if kind != memoryBackendPowerContext {
 		return

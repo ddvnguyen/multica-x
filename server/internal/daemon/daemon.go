@@ -9815,6 +9815,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		DocsEnabled:                   task.DocsEnabled,
 		AgentQuestionsEnabled:         task.AgentQuestionsEnabled,
 		ReplyActionsEnabled:           task.ReplyActionsEnabled,
+		MoctMemoryInjectDisabled:      !moctMemoryInjectEnabled(task),
 		AutopilotRunID:                task.AutopilotRunID,
 		AutopilotID:                   task.AutopilotID,
 		AutopilotSessionKey:           task.AutopilotSessionKey,
@@ -11235,7 +11236,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["REASONIX_STATE_HOME"] = reasonixStateHome
 	}
 	if provider == "dsh" {
-		d.applyDshSessionEnvMMX(agentEnv, dshStoreRoot)
+		d.applyDshSessionEnvMMX(agentEnv, dshStoreRoot, task)
 	}
 	taskWarmPool := selectTaskWarmPool(d.warmPool, provider, usesCustomProfileCommand, env.LocalWorktree != nil)
 	if mmxOtelForcesColdStartMMX(provider) {

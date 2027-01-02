@@ -1780,7 +1780,7 @@ func writeMemoryNudge(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) 
 // tool list, so the line would tell the agent to call a tool it does not
 // have. Matches the ask/plan fallback above.
 func writeMemoryNudgeForProvider(b *strings.Builder, kind taskKind, ctx TaskContextForEnv, provider string) {
-	if kind == kindQuickCreate || ctx.IsFreebuffDesktop {
+	if kind == kindQuickCreate || ctx.IsFreebuffDesktop || ctx.MoctMemoryInjectDisabled {
 		return
 	}
 	if provider != "" && !agent.SupportsTaskMCP(provider, "", false) {
