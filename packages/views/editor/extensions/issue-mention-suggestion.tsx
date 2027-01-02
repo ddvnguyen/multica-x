@@ -52,7 +52,7 @@ import {
   useScopedSelectionKey,
 } from "./suggestion-popup";
 import { isTriggerArmedAt } from "./suggestion-trigger-arming";
-import { isTierPickTriggerAt } from "./mention-suggestion";
+import { isTierPickTriggerAt } from "./mmx/tier-pick-suggestion";
 
 export interface IssueHashItem {
   id: string;
