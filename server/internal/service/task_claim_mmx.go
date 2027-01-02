@@ -75,46 +75,75 @@ func enforceClaimTierCapacityInTx(ctx context.Context, qtx *db.Queries, task db.
 			return true, "tier_no_capacity", nil
 		}
 	}
-	// M-1331: claim-time single-slot hour_quota collision guard across ALL
-	// agents and tiers bound to task.RuntimeID. Runs under the caller's
-	// LockRuntimeClaimCapacity advisory lock after ClaimAgentTask has already
-	// moved this row to 'dispatched', so active > 1 means another task already
-	// occupies the shared 1-slot runtime (e.g. Freebuff 0ca44a4e).
-	if task.TierID.Valid && task.RuntimeID.Valid {
-		tier, tErr := qtx.GetModelTierByID(ctx, task.TierID)
-		if tErr != nil && !errors.Is(tErr, pgx.ErrNoRows) {
-			return false, "error_tier_capacity", fmt.Errorf("load tier for hour_quota guard: %w", tErr)
+	// M-1331: claim-time single-slot hour_quota collision guard keyed on the
+	// runtime across ALL agents, tiers, and untiered claims bound to
+	// task.RuntimeID. Runs under the caller's LockRuntimeClaimCapacity advisory
+	// lock after ClaimAgentTask has already moved this row to 'dispatched', so
+	// active > 1 means another task already occupies the shared 1-slot runtime
+	// (e.g. Freebuff 0ca44a4e).
+	if task.RuntimeID.Valid {
+		active, aErr := qtx.CountActiveTasksByRuntime(ctx, task.RuntimeID)
+		if aErr != nil {
+			return false, "error_tier_capacity", fmt.Errorf("check hour_quota runtime occupancy: %w", aErr)
 		}
-		if tErr == nil {
-			slots := tier.ProviderSlots
-			if task.TierMemberID.Valid {
-				m, mErr := qtx.GetModelTierMember(ctx, task.TierMemberID)
-				if mErr != nil && !errors.Is(mErr, pgx.ErrNoRows) {
-					return false, "error_tier_capacity", fmt.Errorf("load tier member for hour_quota guard: %w", mErr)
-				}
-				if mErr == nil {
-					slots = m.ProviderSlots
-				}
+		if active > 1 {
+			singleSlot, sErr := runtimeBoundToSingleSlotHourQuota(ctx, qtx, task.RuntimeID)
+			if sErr != nil {
+				return false, "error_tier_capacity", fmt.Errorf("check hour_quota runtime binding: %w", sErr)
 			}
-			if isSingleSlotHourQuota(tier.CostModel, slots) {
-				active, aErr := qtx.CountActiveTasksByRuntime(ctx, task.RuntimeID)
-				if aErr != nil {
-					return false, "error_tier_capacity", fmt.Errorf("check hour_quota runtime occupancy: %w", aErr)
+			if singleSlot {
+				if _, rqErr := qtx.RequeueAgentTaskAfterClaimFailure(ctx, db.RequeueAgentTaskAfterClaimFailureParams{
+					TaskID:       task.ID,
+					RuntimeID:    task.RuntimeID,
+					DispatchedAt: task.DispatchedAt,
+				}); rqErr != nil {
+					return false, "error_tier_requeue", fmt.Errorf("requeue collided hour_quota task: %w", rqErr)
 				}
-				if active > 1 {
-					if _, rqErr := qtx.RequeueAgentTaskAfterClaimFailure(ctx, db.RequeueAgentTaskAfterClaimFailureParams{
-						TaskID:       task.ID,
-						RuntimeID:    task.RuntimeID,
-						DispatchedAt: task.DispatchedAt,
-					}); rqErr != nil {
-						return false, "error_tier_requeue", fmt.Errorf("requeue collided hour_quota task: %w", rqErr)
-					}
-					return true, "tier_no_capacity", nil
-				}
+				return true, "tier_no_capacity", nil
 			}
 		}
 	}
 	return false, "", nil
+}
+
+// runtimeBoundToSingleSlotHourQuota reports whether runtimeID is referenced by
+// any enabled single-slot hour_quota tier member (or legacy memberless tier)
+// in the runtime's workspace (M-1331). Checking by runtime prevents untiered
+// claims from bypassing the guard while a tiered task occupies the shared slot,
+// and vice versa.
+func runtimeBoundToSingleSlotHourQuota(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID) (bool, error) {
+	rt, err := qtx.GetAgentRuntime(ctx, runtimeID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	tiers, err := qtx.ListModelTiers(ctx, rt.WorkspaceID)
+	if err != nil {
+		return false, err
+	}
+	for _, t := range tiers {
+		if !t.Enabled || CostModelFromTier(t.CostModel) != CostModelHourQuota {
+			continue
+		}
+		members, mErr := qtx.ListModelTierMembers(ctx, t.ID)
+		if mErr != nil {
+			return false, mErr
+		}
+		if len(members) > 0 {
+			for _, m := range members {
+				if m.Enabled && m.RuntimeID == runtimeID && isSingleSlotHourQuota(t.CostModel, m.ProviderSlots) {
+					return true, nil
+				}
+			}
+			continue
+		}
+		if t.RuntimeID == runtimeID && isSingleSlotHourQuota(t.CostModel, t.ProviderSlots) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // recordTierCompletionInTx resets consecutive idle/quota strikes (M-887/M-914)

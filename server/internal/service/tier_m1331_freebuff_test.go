@@ -285,3 +285,130 @@ func TestM1331SingleSlotHourQuotaTwoTiersOneRuntimeDB(t *testing.T) {
 		t.Fatalf("resolved runtime = %s, want overflow runtime %s", got, rtB)
 	}
 }
+
+// TestM1331SingleSlotHourQuotaTieredUntieredCollisionDB verifies that the
+// claim-time collision guard is keyed on the runtime itself:
+//  1. tiered task running -> untiered claim on the same runtime requeues;
+//  2. untiered task running -> tiered claim on the same runtime requeues;
+//  3. disabling the binding allows an untiered claim to proceed.
+func TestM1331SingleSlotHourQuotaTieredUntieredCollisionDB(t *testing.T) {
+	ctx := context.Background()
+	pool := sharedTestPool(t)
+	qq, agent, rtA, _, tierA, _ := tierTestSetup(t, 1)
+
+	if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET max_concurrent_tasks = NULL WHERE id = $1`, util.MustParseUUID(rtA)); err != nil {
+		t.Fatalf("clear runtime cap: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE model_tier SET cost_model = 'hour_quota', provider_slots = 1, cost_config = '{"session_window_minutes":60,"credit_cost_usd":1.0}'::jsonb WHERE id = $1`,
+		util.MustParseUUID(tierA),
+	); err != nil {
+		t.Fatalf("update tier %s: %v", tierA, err)
+	}
+	_ = qq.DeleteModelTierMembersByTier(ctx, util.MustParseUUID(tierA))
+	mA := seedTierMember(t, qq, tierA, rtA, "freebuff", "deepseek-efficient", 0, 1)
+
+	// Subcase 1: tiered task running, untiered claim arrives -> must requeue.
+	var tieredRunID, untieredClaimID pgtype.UUID
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, tier_member_id, status, priority, dispatched_at)
+		 VALUES ($1, $2, $3, $4, 'running', 1, now()) RETURNING id`,
+		agent.ID, util.MustParseUUID(rtA), util.MustParseUUID(tierA), mA.ID,
+	).Scan(&tieredRunID); err != nil {
+		t.Fatalf("insert running tiered task: %v", err)
+	}
+	t.Cleanup(func() { _, _ = qq.CancelAgentTask(context.Background(), tieredRunID) })
+
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, tier_member_id, status, priority, dispatched_at)
+		 VALUES ($1, $2, NULL, NULL, 'dispatched', 1, now()) RETURNING id`,
+		agent.ID, util.MustParseUUID(rtA),
+	).Scan(&untieredClaimID); err != nil {
+		t.Fatalf("insert untiered claim task: %v", err)
+	}
+	t.Cleanup(func() { _, _ = qq.CancelAgentTask(context.Background(), untieredClaimID) })
+
+	untieredClaim, err := qq.GetAgentTask(ctx, untieredClaimID)
+	if err != nil {
+		t.Fatalf("load untiered claim: %v", err)
+	}
+	requeued, outcome, err := enforceClaimTierCapacityInTx(ctx, qq, untieredClaim)
+	if err != nil {
+		t.Fatalf("enforceClaimTierCapacityInTx (tiered->untiered): %v", err)
+	}
+	if !requeued || outcome != "tier_no_capacity" {
+		t.Fatalf("tiered->untiered got requeued=%v outcome=%q, want true/tier_no_capacity", requeued, outcome)
+	}
+	if after, err := qq.GetAgentTask(ctx, untieredClaimID); err != nil {
+		t.Fatalf("reload untiered claim: %v", err)
+	} else if after.Status != "queued" {
+		t.Fatalf("untiered claim status = %q, want queued", after.Status)
+	}
+
+	// Cancel running tiered task before reverse subcase.
+	if _, err := qq.CancelAgentTask(ctx, tieredRunID); err != nil {
+		t.Fatalf("cancel running tiered task: %v", err)
+	}
+
+	// Subcase 2: untiered task running, tiered claim arrives -> must requeue.
+	var untieredRunID, tieredClaimID pgtype.UUID
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, tier_member_id, status, priority, dispatched_at)
+		 VALUES ($1, $2, NULL, NULL, 'running', 1, now()) RETURNING id`,
+		agent.ID, util.MustParseUUID(rtA),
+	).Scan(&untieredRunID); err != nil {
+		t.Fatalf("insert running untiered task: %v", err)
+	}
+	t.Cleanup(func() { _, _ = qq.CancelAgentTask(context.Background(), untieredRunID) })
+
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, tier_member_id, status, priority, dispatched_at)
+		 VALUES ($1, $2, $3, $4, 'dispatched', 1, now()) RETURNING id`,
+		agent.ID, util.MustParseUUID(rtA), util.MustParseUUID(tierA), mA.ID,
+	).Scan(&tieredClaimID); err != nil {
+		t.Fatalf("insert tiered claim task: %v", err)
+	}
+	t.Cleanup(func() { _, _ = qq.CancelAgentTask(context.Background(), tieredClaimID) })
+
+	tieredClaim, err := qq.GetAgentTask(ctx, tieredClaimID)
+	if err != nil {
+		t.Fatalf("load tiered claim: %v", err)
+	}
+	requeued, outcome, err = enforceClaimTierCapacityInTx(ctx, qq, tieredClaim)
+	if err != nil {
+		t.Fatalf("enforceClaimTierCapacityInTx (untiered->tiered): %v", err)
+	}
+	if !requeued || outcome != "tier_no_capacity" {
+		t.Fatalf("untiered->tiered got requeued=%v outcome=%q, want true/tier_no_capacity", requeued, outcome)
+	}
+	if after, err := qq.GetAgentTask(ctx, tieredClaimID); err != nil {
+		t.Fatalf("reload tiered claim: %v", err)
+	} else if after.Status != "queued" {
+		t.Fatalf("tiered claim status = %q, want queued", after.Status)
+	}
+
+	// Subcase 3: disabling the 1-slot hour_quota member removes the runtime guard.
+	if _, err := pool.Exec(ctx, `UPDATE model_tier_member SET enabled = FALSE WHERE id = $1`, mA.ID); err != nil {
+		t.Fatalf("disable member: %v", err)
+	}
+	var secondUntieredID pgtype.UUID
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, tier_member_id, status, priority, dispatched_at)
+		 VALUES ($1, $2, NULL, NULL, 'dispatched', 1, now()) RETURNING id`,
+		agent.ID, util.MustParseUUID(rtA),
+	).Scan(&secondUntieredID); err != nil {
+		t.Fatalf("insert second untiered task: %v", err)
+	}
+	t.Cleanup(func() { _, _ = qq.CancelAgentTask(context.Background(), secondUntieredID) })
+	secondUntiered, err := qq.GetAgentTask(ctx, secondUntieredID)
+	if err != nil {
+		t.Fatalf("load second untiered task: %v", err)
+	}
+	requeued, outcome, err = enforceClaimTierCapacityInTx(ctx, qq, secondUntiered)
+	if err != nil {
+		t.Fatalf("enforceClaimTierCapacityInTx (disabled member): %v", err)
+	}
+	if requeued || outcome != "" {
+		t.Fatalf("disabled member got requeued=%v outcome=%q, want false/\"\"", requeued, outcome)
+	}
+}
