@@ -178,3 +178,58 @@ func tierAutoFloorFunc(empirical map[string]TierEmpiricalQuality) func(db.ModelT
 		return TierSuggestedMinDifficulty(t, empirical[util.UUIDToString(t.ID)])
 	}
 }
+
+// gateTiersByMinDifficulty splits candidates by the difficulty gate (M-888,
+// M-1330). An explicit 1..5 min_difficulty is a hard gate: tiers above this
+// task's difficulty are dropped. Auto (0) is never a hard gate: a tier whose
+// auto floor is above this task is deferred to the eligible pool, so the
+// resolver tries it after the primary qualifying set instead of failing the
+// resolve (e.g. an all-frontier list on a routine task).
+func gateTiersByMinDifficulty(tiers []db.ModelTier, difficulty int, minDiffOf func(db.ModelTier) int, autoFloorOf func(db.ModelTier) int) (eligible, deferred []db.ModelTier) {
+	eligible = make([]db.ModelTier, 0, len(tiers))
+	deferred = make([]db.ModelTier, 0, len(tiers))
+	for _, t := range tiers {
+		min := minDiffOf(t)
+		if min > 0 {
+			if difficulty < min {
+				continue
+			}
+			eligible = append(eligible, t)
+			continue
+		}
+		if autoFloorOf != nil && difficulty < autoFloorOf(t) {
+			deferred = append(deferred, t)
+			continue
+		}
+		eligible = append(eligible, t)
+	}
+	return eligible, deferred
+}
+
+// concatTiers returns eligible followed by deferred as one slice without
+// aliasing the inputs.
+func concatTiers(eligible, deferred []db.ModelTier) []db.ModelTier {
+	out := make([]db.ModelTier, 0, len(eligible)+len(deferred))
+	out = append(out, eligible...)
+	out = append(out, deferred...)
+	return out
+}
+
+// keepTiersInSet filters tiers to those present in allowed.
+func keepTiersInSet(tiers []db.ModelTier, allowed map[string]struct{}) []db.ModelTier {
+	out := make([]db.ModelTier, 0, len(tiers))
+	for _, t := range tiers {
+		if _, ok := allowed[util.UUIDToString(t.ID)]; ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func tierSet(tiers []db.ModelTier) map[string]struct{} {
+	out := make(map[string]struct{}, len(tiers))
+	for _, t := range tiers {
+		out[util.UUIDToString(t.ID)] = struct{}{}
+	}
+	return out
+}
