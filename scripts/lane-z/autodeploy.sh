@@ -545,6 +545,7 @@ resolve_card() { # $1 = sha; prints the issue identifier of the merged PR's card
 # disk and turns the tick red.
 
 CARD=""
+REPORT_KEY_SUFFIX=""
 
 write_report() { # $1 = body file; sets CARD
   local body="$1" out="$AUTODEPLOY_REPORT_DIR/latest.md" tmp
@@ -577,7 +578,7 @@ notify_reporter() { # no args; uses CARD. Non-zero means the evidence was not de
   url="$(tr -d '\r\n' < "$AUTODEPLOY_WEBHOOK_FILE")"
   while :; do
     if curl -fsS --max-time 15 -X POST -H 'Content-Type: application/json' \
-         -H "Idempotency-Key: autodeploy-${SHA:0:9}-$RUN_ID" \
+         -H "Idempotency-Key: autodeploy-${SHA:0:9}-$RUN_ID$REPORT_KEY_SUFFIX" \
          -d "{\"card\":\"$CARD\",\"sha\":\"$SHA\"}" "$url" >/dev/null; then
       log "reporter autopilot notified for $CARD"
       return 0
@@ -642,6 +643,10 @@ report() { # $1 = green|red
   fi
   write_report "$body"
   rm -f "$body"
+  # M-1381: the webhook drops a repeated key. plugin-red needs its own, so
+  # per-tick retries post once and the later green is still delivered.
+  REPORT_KEY_SUFFIX=""
+  [ "$kind" != plugin-red ] || REPORT_KEY_SUFFIX="-plugin-red"
   # A failed notification never fails the deploy: report() must not hand a
   # healthy lane to the ERR trap and roll it back. It only marks the tick red.
   notify_reporter || REPORT_FAILED=1

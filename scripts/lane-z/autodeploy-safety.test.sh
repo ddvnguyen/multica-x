@@ -244,6 +244,9 @@ MOCKEOF
 cat > "$SANDBOX/mock-full/curl" <<'MOCKEOF'
 #!/usr/bin/env bash
 set -euo pipefail
+for a in "$@"; do
+  case "$a" in "Idempotency-Key: "*) printf '%s\n' "$a" >> "$TEST_LANE_ROOT/webhook.log"; exit 0 ;; esac
+done
 url="${*: -1}"
 case "$url" in
   *"/multica/healthz"*) printf '{"status":"ok"}\n' ;;
@@ -521,6 +524,9 @@ MOCKEOF
 cat > "$SANDBOX/mock-m1381/curl" <<'MOCKEOF'
 #!/usr/bin/env bash
 set -euo pipefail
+for a in "$@"; do
+  case "$a" in "Idempotency-Key: "*) printf '%s\n' "$a" >> "$TEST_LANE_ROOT/webhook.log"; exit 0 ;; esac
+done
 url="${*: -1}"
 case "$url" in
   *"/plugins/??@multica/dsh-plugin/client.js&rev="*)
@@ -652,6 +658,9 @@ export M1381_REMOTE_HASH=oldhash M1381_REMOTE_ENABLED=enabled M1381_REMOTE_STATE
 "$SANDBOX/bin/autodeploy.sh" > "$SANDBOX/m1381-retry.log" 2>&1
 test ! -e "$TEST_LANE_ROOT/data/autodeploy-plugin.pending"
 grep -q "lane z is on \`${TARGET_SHA:0:9}\`" "$TEST_LANE_ROOT/reports/latest.md"
+# The webhook dedupes on the key: recovery must not reuse the plugin-red one.
+grep -q -- '-plugin-red$' "$TEST_LANE_ROOT/webhook.log"
+test "$(sort -u "$TEST_LANE_ROOT/webhook.log" | wc -l)" -eq 2
 
 export PATH="$SANDBOX/mock-bin:$PATH"
 
