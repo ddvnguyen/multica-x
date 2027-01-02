@@ -1675,6 +1675,12 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 		// arrive immediately after the enqueue's daemon wakeup.
 		ExtraContext: extraContext,
 	}
+	// M-1376: repeated zero-output idle_watchdog stops on non-tiered or
+	// fallback-less runs defer automatic re-enqueue with exponential backoff
+	// and stop after cardIdleWatchdogThreshold consecutive silent stops.
+	if err := applyCardIdleWatchdogBackoffMMX(issue, agent.ID, &fireAt, time.Now()); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
 	// A channel-media deferral owns the fire_at on this path; the quota wall
 	// applies to ordinary enqueues only.
 	if !fireAt.Valid {

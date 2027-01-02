@@ -516,6 +516,8 @@ func (s *TaskService) ClearCardTierFailuresForAgent(ctx context.Context, issue d
 		cardTierFailuresKey(agentID),
 		cardTierFailuresAtKey(agentID),
 		cardTierEscalationKey(agentID),
+		cardIdleWatchdogStrikesKey(agentID),
+		cardIdleWatchdogRetryAfterKey(agentID),
 	} {
 		if _, err := s.Queries.DeleteIssueMetadataKey(ctx, db.DeleteIssueMetadataKeyParams{
 			ID:          issue.ID,
@@ -533,13 +535,27 @@ func (s *TaskService) ClearCardTierFailuresForAgent(ctx context.Context, issue d
 // not undo the exclusion of a tier that keeps failing. Best-effort: errors are
 // logged, never returned, so the completion is not failed.
 func clearCardTierFailuresInTx(ctx context.Context, qtx *db.Queries, t db.AgentTaskQueue) {
-	if !t.IssueID.Valid || !t.AgentID.Valid || !t.TierID.Valid {
+	if !t.IssueID.Valid || !t.AgentID.Valid {
 		return
 	}
 	issue, err := qtx.GetIssue(ctx, t.IssueID)
 	if err != nil {
 		slog.Warn("tier pin: load card for recovery failed",
 			"issue_id", util.UUIDToString(t.IssueID), "error", err)
+		return
+	}
+	clearCardIdleWatchdogBackoffInTx(ctx, qtx, issue, t.AgentID)
+	if !t.TierID.Valid {
+		if cardTierEscalated(issue, t.AgentID) {
+			if _, err := qtx.DeleteIssueMetadataKey(ctx, db.DeleteIssueMetadataKeyParams{
+				ID:          issue.ID,
+				WorkspaceID: issue.WorkspaceID,
+				Key:         cardTierEscalationKey(t.AgentID),
+			}); err != nil {
+				slog.Warn("idle watchdog breaker: clear escalation marker failed",
+					"issue_id", util.UUIDToString(issue.ID), "error", err)
+			}
+		}
 		return
 	}
 	counts := cardTierFailureCountsAt(issue, t.AgentID, time.Now())

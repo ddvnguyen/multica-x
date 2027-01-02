@@ -204,6 +204,10 @@ func recordTierFailureInTx(
 				}); err != nil {
 					return false, policyRetryPending, zeroOutput, fmt.Errorf("arm tier cooldown: %w", err)
 				}
+			} else {
+				// Non-tiered run: no tier/member cooldown row exists; card-level
+				// idle_watchdog backoff handles retries post-commit (M-1376).
+				return false, policyRetryPending, zeroOutput, nil
 			}
 			return true, policyRetryPending, zeroOutput, nil
 		}
@@ -267,6 +271,14 @@ func (s *TaskService) runTierFailoverOnFailure(
 	// to Claude Arc when resolution with exclusions finds no healthy tier.
 	if !failedOver && retried == nil && task.IssueID.Valid && task.TierID.Valid && task.AgentID.Valid && !tierRuntimeDownReasons[failureReason] {
 		s.maybeEscalateCardTierFailure(ctx, task.IssueID, task.AgentID, task.TierID, failureReason)
+	}
+	// M-1376: repeated zero-output idle_watchdog stops on non-tiered or
+	// fallback-less runs (including single-member local tiers when no healthy
+	// alternate tier took over) get card-level exponential backoff + 2-strike
+	// escalation instead of immediate ~2m45s retry storms. When failedOver is
+	// true, M-1079 local-member failover semantics remain completely untouched.
+	if idleWatchdogWasted && !failedOver && retried == nil && task.IssueID.Valid && task.AgentID.Valid {
+		s.handleFallbacklessIdleWatchdogStop(ctx, *task, failureReason)
 	}
 	// M-1244: a terminal prompt-policy refusal on a Freebuff runtime must not
 	// leave the card runnable on the same Freebuff runtime. When no
@@ -466,6 +478,16 @@ func (s *TaskService) createFailTaskRetryIfAllowedMMX(
 			return db.AgentTaskQueue{}, pgx.ErrNoRows
 		}
 	}
+	if t.IssueID.Valid && t.AgentID.Valid && failureReason == taskfailure.ReasonIdleWatchdog.String() {
+		if cardIdleWatchdogWouldExceedBreaker(ctx, qtx, t.IssueID, t.AgentID) {
+			slog.Info("fail task auto-retry skipped: idle_watchdog hit 2-failure circuit breaker",
+				"task_id", util.UUIDToString(taskID),
+				"issue_id", util.UUIDToString(t.IssueID),
+				"agent_id", util.UUIDToString(t.AgentID),
+			)
+			return db.AgentTaskQueue{}, pgx.ErrNoRows
+		}
+	}
 	if _, err := qtx.LockAgentForTaskEnqueue(ctx, t.AgentID); err != nil {
 		return db.AgentTaskQueue{}, err
 	}
@@ -497,6 +519,16 @@ func (s *TaskService) createAutoRetryTaskIfAllowedMMX(
 				"issue_id", util.UUIDToString(parent.IssueID),
 				"agent_id", util.UUIDToString(parent.AgentID),
 				"tier_id", util.UUIDToString(parent.TierID),
+			)
+			return db.AgentTaskQueue{}, pgx.ErrNoRows
+		}
+	}
+	if parent.IssueID.Valid && parent.AgentID.Valid && reason == taskfailure.ReasonIdleWatchdog.String() {
+		if cardIdleWatchdogWouldExceedBreaker(ctx, qtx, parent.IssueID, parent.AgentID) {
+			slog.Info("task auto-retry skipped: idle_watchdog hit 2-failure circuit breaker",
+				"parent_task_id", util.UUIDToString(parent.ID),
+				"issue_id", util.UUIDToString(parent.IssueID),
+				"agent_id", util.UUIDToString(parent.AgentID),
 			)
 			return db.AgentTaskQueue{}, pgx.ErrNoRows
 		}
