@@ -33,6 +33,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
@@ -98,6 +99,10 @@ func (s *TaskService) resolveFallbackTierForWorkspace(ctx context.Context, works
 // with excluded tier IDs skipped so park-timeout fallback cannot restamp a
 // parked card back onto a tier excluded by the 2-failure circuit breaker.
 func (s *TaskService) resolveFallbackTierForWorkspaceExcluding(ctx context.Context, workspaceID pgtype.UUID, excluded map[string]bool) (tierResolution, bool) {
+	return s.resolveFallbackTierForWorkspaceWithDifficulty(ctx, workspaceID, excluded, HourQuotaColdStartMinDifficulty)
+}
+
+func (s *TaskService) resolveFallbackTierForWorkspaceWithDifficulty(ctx context.Context, workspaceID pgtype.UUID, excluded map[string]bool, difficulty int) (tierResolution, bool) {
 	var none tierResolution
 	tiers, err := s.Queries.ListFallbackModelTiers(ctx, workspaceID)
 	if err != nil || len(tiers) == 0 {
@@ -120,6 +125,11 @@ func (s *TaskService) resolveFallbackTierForWorkspaceExcluding(ctx context.Conte
 		}
 	}
 	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, tiers)
+	// M-1331: avoid cold-starting a paid hour_quota window during park
+	// fallback on routine/trivial tasks when another fallback tier exists.
+	leases := s.hourQuotaLeaseMap(ctx, tiers, membersByTier)
+	leaseOf := func(t db.ModelTier) *LeaseStats { return leases[util.UUIDToString(t.ID)] }
+	tiers = filterColdHourQuotaForDifficulty(tiers, leaseOf, difficulty)
 	now := time.Now()
 	av, ok := firstTierMemberWithCapacity(ctx, s.FeatureFlags, s.Queries, tiers, membersByTier, runtimes, now)
 	if !ok {
@@ -150,7 +160,12 @@ func (s *TaskService) parkOverrun(ctx context.Context, task db.AgentTaskQueue, a
 			}
 		}
 	}
-	if res, ok := s.resolveFallbackTierForWorkspaceExcluding(ctx, agent.WorkspaceID, excluded); ok {
+	difficulty := HourQuotaColdStartMinDifficulty
+	if task.IssueID.Valid {
+		important, complex := s.difficultyFromIssue(ctx, agent.WorkspaceID, task.IssueID, nil)
+		difficulty = taskDifficulty(important, complex)
+	}
+	if res, ok := s.resolveFallbackTierForWorkspaceWithDifficulty(ctx, agent.WorkspaceID, excluded, difficulty); ok {
 		stamped, err := s.Queries.RestampQueuedTierTask(ctx, db.RestampQueuedTierTaskParams{
 			ID:                    task.ID,
 			RuntimeID:             res.runtimeID,

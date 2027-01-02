@@ -155,6 +155,7 @@ func LegacyTierFreeSlotsExcluding(ctx context.Context, flags *featureflag.Servic
 	if !excludeID.Valid {
 		return LegacyTierFreeSlots(ctx, flags, q, tier, rt)
 	}
+	rt = hourQuotaAdjustedRuntime(tier.CostModel, tier.ProviderSlots, rt)
 	committed, err := committedLegacyTierCountExcluding(ctx, q, tier.ID, excludeID)
 	if err != nil {
 		return 0, err
@@ -169,6 +170,7 @@ func LegacyTierFreeSlotsExcluding(ctx context.Context, flags *featureflag.Servic
 // LegacyTierFreeSlots is MemberFreeSlots for a pre-M481 tier with no member
 // rows: those tasks carry only tier_id, so capacity counts on the tier stamp.
 func LegacyTierFreeSlots(ctx context.Context, flags *featureflag.Service, q *db.Queries, tier db.ModelTier, rt db.AgentRuntime) (int64, error) {
+	rt = hourQuotaAdjustedRuntime(tier.CostModel, tier.ProviderSlots, rt)
 	committed, err := committedLegacyTierCount(ctx, q, tier.ID)
 	if err != nil {
 		return 0, err
