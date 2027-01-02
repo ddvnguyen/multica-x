@@ -524,7 +524,10 @@ set -euo pipefail
 url="${*: -1}"
 case "$url" in
   *"/plugins/??@multica/dsh-plugin/client.js&rev="*)
-    printf '0.17.4-%s-27JAN02-0000\n' "${M1381_SERVED_SHA}" | cut -c1-30
+    # Multi-MB response to catch SIGPIPE under `set -o pipefail` (M-1381 review).
+    printf '0.17.4-%s-27JAN02-0000\n' "${M1381_SERVED_SHA}"
+    head -c 3145728 /dev/zero | tr '\0' 'x'
+    printf '\n'
     ;;
   *"/")
     printf '<script src="plugins/??@multica/dsh-plugin/client.js&amp;rev=abc123"></script>\n'
@@ -601,6 +604,54 @@ apply_plugin_bundle "$TARGET_SHA" > "$SANDBOX/m1381-unchanged.log" 2>&1
 ! grep -q 'TAR-COPIED' "$TEST_LANE_ROOT/ssh.log"
 ! grep -q 'RESTART-REMOTE' "$TEST_LANE_ROOT/ssh.log"
 grep -q '^unchanged' "$TEST_LANE_ROOT/data/autodeploy-plugin.note"
+
+# (e) Locale-independent bundle hash: C and en_US.UTF-8 must match on mixed case.
+LOCALE_DIR="$SANDBOX/locale-bundle"
+mkdir -p "$LOCALE_DIR"
+printf 'A' > "$LOCALE_DIR/A.js"
+printf 'a' > "$LOCALE_DIR/a.js"
+printf 'b1' > "$LOCALE_DIR/b-1.js"
+printf 'b2' > "$LOCALE_DIR/b_1.js"
+HASH_C="$(LC_ALL=C bundle_hash "$LOCALE_DIR")"
+HASH_UTF8="$(LC_ALL=en_US.UTF-8 bundle_hash "$LOCALE_DIR")"
+test "$HASH_C" = "$HASH_UTF8"
+
+# (f) Unreachable server-01 during full deploy MUST NOT roll back the backend
+# or write autodeploy.failed; it keeps autodeploy-plugin.pending and reports
+# plugin-red. Then when server-01 comes back, the retry tick reports green.
+new_lane m1381-unreachable
+mkdir -p "$SANDBOX/mock-m1381-down" "$TEST_LANE_ROOT/data"
+cat > "$SANDBOX/mock-m1381-down/ssh" <<'MOCKEOF'
+#!/usr/bin/env bash
+echo "ssh: connect to host cachyos-server-01: Connection timed out" >&2
+exit 255
+MOCKEOF
+chmod +x "$SANDBOX/mock-m1381-down/ssh"
+export PATH="$SANDBOX/mock-m1381-down:$SANDBOX/mock-full:$SANDBOX/mock-bin:$PATH"
+export TEST_COMPARE_STATUS=ahead TEST_FAIL_DOWNLOAD=0
+export LANE_RUNTIME_ENV="$TEST_LANE_ROOT/runtime.env"
+export MULTICA_Z_DEV_CODE=123456 MULTICA_Z_DB_PASSWORD=test MULTICA_Z_PROFILE=z
+export LANE_HOME="$TEST_LANE_ROOT/home"
+export LANE_ROOT="$TEST_LANE_ROOT" MULTICA_Z_DB_CONTAINER=x MULTICA_Z_DSN_TEMPLATE='postgres://u:PASSWORD@h/db'
+export MULTICA_Z_DB_NAME=multica_z AUTODEPLOY_BIN_DIR="$SANDBOX/bin"
+export HOME="$SANDBOX/home-full"; mkdir -p "$HOME/.config/systemd/user"
+set +e
+"$SANDBOX/bin/autodeploy.sh" > "$SANDBOX/m1381-down.log" 2>&1
+rc=$?
+set -e
+test "$rc" -ne 0
+test "$(readlink -f "$TEST_LANE_ROOT/multica-be/current")" = "$TEST_LANE_ROOT/multica-be/releases/$TARGET_SHA"
+test ! -e "$TEST_LANE_ROOT/data/autodeploy.failed"
+test "$(cat "$TEST_LANE_ROOT/data/autodeploy-plugin.pending")" = "$TARGET_SHA"
+grep -q 'FAILED (not rolled back' "$TEST_LANE_ROOT/reports/latest.md"
+! grep -q 'rolled back to' "$TEST_LANE_ROOT/reports/latest.md"
+
+# Retry once server-01 recovers: clears pending marker and reports green.
+export PATH="$SANDBOX/mock-m1381:$SANDBOX/mock-full:$SANDBOX/mock-bin:$PATH"
+export M1381_REMOTE_HASH=oldhash M1381_REMOTE_ENABLED=enabled M1381_REMOTE_STATE=active M1381_SERVED_SHA="$TARGET_SHA"
+"$SANDBOX/bin/autodeploy.sh" > "$SANDBOX/m1381-retry.log" 2>&1
+test ! -e "$TEST_LANE_ROOT/data/autodeploy-plugin.pending"
+grep -q "lane z is on \`${TARGET_SHA:0:9}\`" "$TEST_LANE_ROOT/reports/latest.md"
 
 export PATH="$SANDBOX/mock-bin:$PATH"
 
