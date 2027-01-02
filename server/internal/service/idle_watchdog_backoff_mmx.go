@@ -104,6 +104,20 @@ func cardIdleWatchdogWouldExceedBreaker(ctx context.Context, q *db.Queries, issu
 	return strikes+1 >= cardIdleWatchdogThreshold
 }
 
+// applyIssueEnqueueDeferralsMMX applies the M-1376 fallback-less idle_watchdog
+// backoff/cap and the existing quota-wall deferral before creating an issue
+// task. Kept in this fork-owned seam so upstream task.go shrinks instead of
+// growing the fork diff ratchet.
+func applyIssueEnqueueDeferralsMMX(issue db.Issue, agentID pgtype.UUID, fireAt *pgtype.Timestamptz, quotaDefer quotaDeferral, createParams *db.CreateAgentTaskParams) error {
+	if err := applyCardIdleWatchdogBackoffMMX(issue, agentID, fireAt, time.Now()); err != nil {
+		return err
+	}
+	if !fireAt.Valid {
+		quotaDefer.apply(createParams, createParams.ExtraContext)
+	}
+	return nil
+}
+
 // applyCardIdleWatchdogBackoffMMX enforces exponential backoff on strike 1 and
 // stops automatic re-enqueue on strike >= cardIdleWatchdogThreshold while the
 // backoff window is active. Manual reruns clear the keys beforehand via
