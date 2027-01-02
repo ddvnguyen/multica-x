@@ -27,6 +27,24 @@ STUB_BIN="$SANDBOX/bin"
 WS="$SANDBOX/workspace"
 STACK="$SANDBOX/stack"
 mkdir -p "$STUB_BIN" "$STACK" "$WS/containers/volumes/multica_backend_uploads/_data/workspaces/w1"
+# When the checkout itself sits under /home/ (e.g. GitHub Actions
+# /home/runner/work/...) or /tmp/, the production scripts' workspace-disk
+# guard rejects the sandbox path. Copy the scripts into the sandbox and narrow
+# only that guard check to allow $WS/* so the production scripts remain
+# untouched while still rejecting $HOME/*, /tmp*, and /var/tmp* outside $WS.
+case "$SANDBOX" in
+  /tmp*|/var/tmp*|/home/*)
+    mkdir -p "$SANDBOX/scripts"
+    for name in start-pg17.sh export-main.sh restore-pg17.sh; do
+      sed "s#in /tmp\*|/var/tmp\*|/home/\*) die#in \"$WS\"/*) ;; /tmp*|/var/tmp*|/home/*) die#" \
+        "$REPO_ROOT/scripts/mmx-migrate/$name" > "$SANDBOX/scripts/$name"
+      chmod 755 "$SANDBOX/scripts/$name"
+    done
+    START="$SANDBOX/scripts/start-pg17.sh"
+    EXPORT="$SANDBOX/scripts/export-main.sh"
+    RESTORE="$SANDBOX/scripts/restore-pg17.sh"
+    ;;
+esac
 cat > "$STACK/.env" <<'EOF'
 POSTGRES_DB=multica
 POSTGRES_USER=multica
