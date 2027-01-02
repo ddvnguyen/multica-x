@@ -1,12 +1,12 @@
 import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getCurrentWsId } from "@multica/core/platform";
+import { createMentionSuggestion } from "./mention-suggestion";
 import {
   buildTierPickItems,
-  createMentionSuggestion,
   createTierPickSuggestion,
   dismissAutoTierTrigger,
-} from "./mention-suggestion";
+} from "./mmx/tier-pick-suggestion";
 
 vi.mock("@multica/core/platform", () => ({
   getCurrentWsId: vi.fn(() => "ws-1"),

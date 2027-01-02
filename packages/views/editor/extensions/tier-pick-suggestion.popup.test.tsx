@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enEditor from "../../locales/en/editor.json";
 import enMoct from "../../locales/en/moct.json";
-import { TierPickList, type TierPickItem } from "./mention-suggestion";
+import { TierPickList, type TierPickItem } from "./mmx/tier-pick-suggestion";
 
 // The popup never needs a runtime list: rows fall back to the provider name
 // and the raw model id, which is what these assertions describe.
