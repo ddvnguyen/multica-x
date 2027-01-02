@@ -7,9 +7,9 @@ import (
 
 func TestParseProviderFilter(t *testing.T) {
 	cases := map[string][]string{
-		"":         nil,
-		"dsh":      {"dsh"},
-		"dsh,claude": {"dsh", "claude"},
+		"":                nil,
+		"dsh":             {"dsh"},
+		"dsh,claude":      {"dsh", "claude"},
 		" dsh , claude ,": {"dsh", "claude"},
 	}
 	for raw, want := range cases {
@@ -21,7 +21,7 @@ func TestParseProviderFilter(t *testing.T) {
 
 func TestFilterAgentsByProviders(t *testing.T) {
 	agents := map[string]AgentEntry{
-		"dsh":   {Path: "/bin/dsh"},
+		"dsh":    {Path: "/bin/dsh"},
 		"claude": {Path: "/bin/claude"},
 	}
 	// No filter: unchanged (same map returned).

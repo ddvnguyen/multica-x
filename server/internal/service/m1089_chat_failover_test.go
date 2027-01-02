@@ -184,4 +184,3 @@ func tierMemberIDsStr(t *testing.T, tierID string) []string {
 	}
 	return ids
 }
-

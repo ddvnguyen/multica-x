@@ -74,7 +74,7 @@ func runAgentGitHubCredential(cmd *cobra.Command, args []string) error {
 	defer cancel()
 	client := cli.NewAPIClient(serverURL, "", taskToken)
 	var resp struct {
-		Login  string                    `json:"login"`
+		Login  string                   `json:"login"`
 		Tokens []agentGitHubBrokerToken `json:"tokens"`
 	}
 	if err := client.PostJSON(ctx, "/api/agent/github/token", body, &resp); err != nil {
