@@ -256,6 +256,7 @@ func newTierTestEnv(t *testing.T) (foreignWorkspaceID, memberUserID string) {
 		t.Fatalf("add member: %v", err)
 	}
 	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM model_tier_role WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(context.Background(), `DELETE FROM model_tier WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(context.Background(), `DELETE FROM model_tier WHERE workspace_id = $1`, foreignWorkspaceID)
 	})
