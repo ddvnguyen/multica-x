@@ -159,6 +159,16 @@ func TestResolve497_CustomRole(t *testing.T) {
 	s.selectTiers(t, qa, low1, low2)
 	upsertRoleIdx(t, s, low1, "qa", 7)
 	upsertRoleIdx(t, s, low2, "qa", 3)
+	// M-1330: min_difficulty now defaults to Auto (0), whose quality/cost floor
+	// would defer these free tiers on difficulty 1. An explicit 1 keeps the
+	// custom-role no-floor contract this test pins.
+	for _, tr := range []db.ModelTier{low1, low2} {
+		if err := s.qq.SetModelTierRoleMinDifficulty(context.Background(), db.SetModelTierRoleMinDifficultyParams{
+			TierID: tr.ID, Role: "qa", MinDifficulty: 1,
+		}); err != nil {
+			t.Fatalf("set qa min_difficulty: %v", err)
+		}
+	}
 	if got := resolveName497(t, s, qa); got != "rqa-2" {
 		t.Fatalf("custom role resolve = %s, want rqa-2 (qa idx order, no floor)", got)
 	}

@@ -450,31 +450,41 @@ func (s *TaskService) resolveAgentTierUnpinned(ctx context.Context, agent db.Age
 		if setting, ok := roleConfig[util.UUIDToString(t.ID)]; ok {
 			return setting.minDifficulty
 		}
-		return 1
+		return 0
 	}
-	// M-888: a min_difficulty gate removes tiers that only want hard work,
-	// then cost ASC (idx tie-break) orders what remains. Both steps run
-	// before the quality floor so the fallback set cannot re-admit a tier
-	// the operator explicitly gated out.
-	eligible := gateTiersByMinDifficulty(enabled, difficulty, minDiffOf)
+	// M-888/M-1330: explicit 1..5 min_difficulty is a hard gate; Auto (0)
+	// tiers failing their quality-derived floor are deferred, never dropped.
+	// Cost ASC (idx tie-break) orders both sets; both steps run before the
+	// quality floor so the fallback set cannot re-admit a hard-gated tier.
+	empirical := s.tierEmpiricalLookup(ctx, agent.WorkspaceID)
+	autoFloorOf := tierAutoFloorFunc(empirical)
+	eligible, deferred := gateTiersByMinDifficulty(enabled, difficulty, minDiffOf, autoFloorOf)
 	sortTiersByCostThenIdx(eligible, idxOf)
-	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
+	sortTiersByCostThenIdx(deferred, idxOf)
+	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, concatTiers(eligible, deferred))
 	// M-1079: failover exclusions remove failed members/tiers from every
 	// path below (warm list, bound identity, fresh ladder, fallback).
-	enabled, _ = filterExcludedTierMembers(override, enabled, membersByTier)
-	eligible, membersByTier = filterExcludedTierMembers(override, eligible, membersByTier)
+	enabled, membersByTier = filterExcludedTierMembers(override, enabled, membersByTier)
+	allowedTiers := tierSet(enabled)
+	eligible = keepTiersInSet(eligible, allowedTiers)
+	deferred = keepTiersInSet(deferred, allowedTiers)
+	all := concatTiers(eligible, deferred)
 	// M-959: re-rank by effective routing cost now that members (and their
 	// open hour leases) are known; the pre-load sort above remains the
 	// order members were batched in and the tie-break baseline.
 	// M-1331: block cold-starting paid hour_quota windows on routine/trivial
 	// tasks (difficulty < 3), and prioritize packing hard/important cards into
 	// active warm windows with >10m remaining.
-	leases := s.hourQuotaLeaseMap(ctx, eligible, membersByTier)
+	leases := s.hourQuotaLeaseMap(ctx, all, membersByTier)
 	leaseOf := func(t db.ModelTier) *LeaseStats { return leases[util.UUIDToString(t.ID)] }
 	costOf := s.effectiveCostOfWithLeases(leases)
 	sortTiersByEffectiveCost(eligible, idxOf, costOf)
+	sortTiersByEffectiveCost(deferred, idxOf, costOf)
 	eligible = prioritizePackableHourQuota(eligible, leaseOf, difficulty)
+	deferred = prioritizePackableHourQuota(deferred, leaseOf, difficulty)
 	eligible = filterColdHourQuotaForDifficulty(eligible, leaseOf, difficulty)
+	deferred = filterColdHourQuotaForDifficulty(deferred, leaseOf, difficulty)
+	all = concatTiers(eligible, deferred)
 	now := time.Now()
 	// M-1066: an open warm session is the conversation. It wins before the
 	// cold bound identity and before the fresh cost ladder, and is not
@@ -499,14 +509,19 @@ func (s *TaskService) resolveAgentTierUnpinned(ctx context.Context, agent db.Age
 	if res, ok := s.preferFreeDaemon(ctx, runtimes, func(pool map[string]db.AgentRuntime, openOnly bool) (tierResolution, bool) {
 		// The bound step may add its own runtime to the map it is given, so it
 		// gets a copy and, in the free-daemon pass, its pick is checked.
-		if res, ok := s.boundTierResolution(ctx, agent, issueID, override, eligible, membersByTier, maps.Clone(pool), required, now, difficulty, minDiffOf, memberOf); ok &&
+		if res, ok := s.boundTierResolution(ctx, agent, issueID, override, all, membersByTier, maps.Clone(pool), required, now, difficulty, minDiffOf, memberOf); ok &&
 			(!openOnly || res.isWarmResume || !s.runtimeDaemonFull(ctx, res.runtimeID)) {
 			return res, true
 		}
 		if av, ok := firstTierMemberWithCapacity(ctx, s.FeatureFlags, s.Queries, qualifyingTiers(eligible, required), membersByTier, pool, now); ok {
 			return tierResolutionForMember(av, false, !av.tier.Quality.Valid), true
 		}
-		if av, ok := fallbackTierMember(ctx, s.FeatureFlags, s.Queries, eligible, membersByTier, pool, required, now, idxOf, costOf); ok {
+		// M-1330: deferred Auto tiers that meet the quality floor run before
+		// the below-floor fallback.
+		if av, ok := firstTierMemberWithCapacity(ctx, s.FeatureFlags, s.Queries, qualifyingTiers(deferred, required), membersByTier, pool, now); ok {
+			return tierResolutionForMember(av, false, !av.tier.Quality.Valid), true
+		}
+		if av, ok := fallbackTierMember(ctx, s.FeatureFlags, s.Queries, all, membersByTier, pool, required, now, idxOf, costOf); ok {
 			return tierResolutionForMember(av, true, !av.tier.Quality.Valid), true
 		}
 		return none, false
@@ -557,24 +572,6 @@ func effectiveTierIdx(t db.ModelTier, roleConfig map[string]tierRoleConfig) int3
 		return setting.idx
 	}
 	return t.Idx
-}
-
-// gateTiersByMinDifficulty drops tiers whose role row demands a higher task
-// difficulty than this task carries (M-888). min_difficulty defaults to 1, so
-// a tier nobody edited keeps the old behaviour.
-func gateTiersByMinDifficulty(tiers []db.ModelTier, difficulty int, minDiffOf func(db.ModelTier) int) []db.ModelTier {
-	out := make([]db.ModelTier, 0, len(tiers))
-	for _, t := range tiers {
-		min := minDiffOf(t)
-		if min < 1 {
-			min = 1
-		}
-		if difficulty < min {
-			continue
-		}
-		out = append(out, t)
-	}
-	return out
 }
 
 // sortTiersByCostThenIdx orders qualifying candidates by cost ascending,

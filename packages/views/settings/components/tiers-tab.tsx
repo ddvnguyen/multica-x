@@ -76,6 +76,13 @@ import type {
   TierRole,
 } from "@multica/core/types";
 import { useT } from "../../i18n";
+
+// M-1330: fork-owned Auto-suggestion fields on the tiers API response.
+type MmxModelTier = ModelTier & {
+  suggested_min_difficulty?: number;
+  empirical_quality?: number | null;
+  empirical_runs?: number;
+};
 import { InheritanceTab } from "./inheritance-tab";
 import { RuntimePicker } from "../../agents/components/inspector/runtime-picker";
 import { ModelPicker } from "../../agents/components/inspector/model-picker";
@@ -174,11 +181,13 @@ function TierRow({
   onEdit,
   onDelete,
   onClearCooldown,
+  onApplySuggestion,
   onMove,
   movePending,
   clearPending,
+  applyPending,
 }: {
-  tier: ModelTier;
+  tier: MmxModelTier;
   role: string;
   members: ModelTierMember[];
   membersLoading: boolean;
@@ -188,12 +197,24 @@ function TierRow({
   onEdit: () => void;
   onDelete: () => void;
   onClearCooldown: () => void;
+  onApplySuggestion: () => void;
   onMove: (direction: -1 | 1) => void;
   movePending: boolean;
   clearPending: boolean;
+  applyPending?: boolean;
 }) {
   const { t } = useT("moct");
   const coolingUntil = cooldownClock(tier.cooldown_until);
+  const roleSetting = tier.role_settings?.find((setting) => setting.role === role);
+  // M-1330: 0 = Auto; older backends omit the field, which is also Auto.
+  const minDifficulty = roleSetting?.min_difficulty ?? 0;
+  const suggestedMinDifficulty = tier.suggested_min_difficulty;
+  const costModelLabel =
+    tier.cost_model === "hour_quota"
+      ? t(($) => $.settings.tiers.cost_model_hour)
+      : tier.cost_model === "local_power"
+        ? t(($) => $.settings.tiers.cost_model_local)
+        : t(($) => $.settings.tiers.cost_model_token);
   // The tier row mirrors one member; another member of the same tier can be
   // cooling alone, so the clear action must follow the members too (M-772).
   const anyCooling =
@@ -245,6 +266,17 @@ function TierRow({
               {t(($) => $.settings.tiers.unrated_badge)}
             </Badge>
           )}
+          {suggestedMinDifficulty !== undefined && (
+            <Badge
+              variant="outline"
+              data-testid={`tier-suggested-min-difficulty-${tier.id}`}
+              title={t(($) => $.settings.tiers.recommended_badge_hint)}
+            >
+              {t(($) => $.settings.tiers.recommended_badge, {
+                level: suggestedMinDifficulty,
+              })}
+            </Badge>
+          )}
           {(tier.roles ?? []).length === 0 && (
             <Badge variant="secondary">
               {t(($) => $.settings.tiers.unconfigured_badge)}
@@ -262,9 +294,16 @@ function TierRow({
         </div>
         <span className="truncate text-caption text-muted-foreground">
           {typeof tier.quality === "number" ? `Q${tier.quality}` : ""}
+          {typeof tier.empirical_quality === "number"
+            ? ` · ${t(($) => $.settings.tiers.empirical_quality_readout, {
+                quality: tier.empirical_quality,
+                runs: tier.empirical_runs ?? 0,
+              })}`
+            : ""}
           {(tier.roles ?? []).length > 0
             ? ` · ${(tier.roles ?? []).join(", ")}`
             : ""}
+          {` · ${costModelLabel}`}
           {tier.quota_kinds.length > 0
             ? ` · ${tier.quota_kinds.length}× quota`
             : ""}
@@ -326,6 +365,18 @@ function TierRow({
               {t(($) => $.settings.tiers.clear_cooldown_action)}
             </Button>
           )}
+          {suggestedMinDifficulty !== undefined &&
+            minDifficulty !== suggestedMinDifficulty && (
+              <Button
+                variant="outline"
+                size="sm"
+                data-testid={`tier-apply-suggestion-${tier.id}`}
+                disabled={applyPending}
+                onClick={onApplySuggestion}
+              >
+                {t(($) => $.settings.tiers.apply_suggestion_action)}
+              </Button>
+            )}
           <Button variant="ghost" size="sm" onClick={onEdit}>
             {t(($) => $.settings.tiers.edit_action)}
           </Button>
@@ -663,6 +714,7 @@ export function TiersTab() {
   // The tab "Add tier" was pressed on: the new tier starts in that role.
   const [editorRole, setEditorRole] = useState<string>(roles[0]!);
   const [deletingTier, setDeletingTier] = useState<ModelTier | null>(null);
+  const [resetAutoOpen, setResetAutoOpen] = useState(false);
 
   const openEditor = (tier: ModelTier | null) => {
     setEditingTier(tier);
@@ -678,6 +730,77 @@ export function TiersTab() {
       onSuccess: () => toast.success(t(($) => $.settings.tiers.cleared_toast)),
       onError: () => toast.error(t(($) => $.settings.tiers.clear_failed_toast)),
     });
+  };
+
+  // M-1330: one-click apply of the recommended min_difficulty for the active
+  // role, preserving every other role's stored settings. The update endpoint
+  // rewrites the whole role_settings list, so the other rows ride along.
+  const handleApplySuggestion = async (tier: MmxModelTier) => {
+    const suggested = tier.suggested_min_difficulty;
+    if (suggested === undefined) return;
+    const existing = tier.role_settings ?? [];
+    const roleSettings = (tier.roles ?? []).map((role, index) => {
+      const setting = existing.find((entry) => entry.role === role);
+      return {
+        role,
+        auto_pick: setting?.auto_pick ?? tier.auto_pick ?? true,
+        idx: setting?.idx ?? index,
+        min_difficulty:
+          role === activeRole
+            ? suggested
+            : (setting?.min_difficulty ?? 0),
+      };
+    });
+    if (roleSettings.length === 0) return;
+    try {
+      await updateTier.mutateAsync({
+        tierId: tier.id,
+        role_settings: roleSettings,
+      });
+      toast.success(
+        t(($) => $.settings.tiers.suggestion_applied_toast, { level: suggested }),
+      );
+    } catch {
+      toast.error(t(($) => $.settings.tiers.save_failed_toast));
+    }
+  };
+
+  // M-1330: reset every tier in this role tab to Auto (0) through the existing
+  // per-tier PUT, reporting partial failures instead of hiding them.
+  const handleResetAllToAuto = async () => {
+    setResetAutoOpen(false);
+    let failed = 0;
+    for (const tier of tiers) {
+      const existing = tier.role_settings ?? [];
+      const roleSettings = (tier.roles ?? []).map((role, index) => {
+        const setting = existing.find((entry) => entry.role === role);
+        return {
+          role,
+          auto_pick: setting?.auto_pick ?? tier.auto_pick ?? true,
+          idx: setting?.idx ?? index,
+          min_difficulty: 0,
+        };
+      });
+      if (roleSettings.length === 0) continue;
+      try {
+        await updateTier.mutateAsync({
+          tierId: tier.id,
+          role_settings: roleSettings,
+        });
+      } catch {
+        failed += 1;
+      }
+    }
+    if (failed > 0) {
+      toast.error(
+        t(($) => $.settings.tiers.reset_all_auto_partial_toast, {
+          failed,
+          total: tiers.length,
+        }),
+      );
+    } else {
+      toast.success(t(($) => $.settings.tiers.reset_all_auto_done_toast));
+    }
   };
 
   // The arrows reorder inside the active tab only, so a tier's position in
@@ -730,6 +853,14 @@ export function TiersTab() {
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
+                    data-testid="tier-reset-all-auto"
+                    disabled={tiers.length === 0 || updateTier.isPending}
+                    onClick={() => setResetAutoOpen(true)}
+                  >
+                    {t(($) => $.settings.tiers.reset_all_auto_action)}
+                  </Button>
+                  <Button
+                    variant="outline"
                     data-testid="tier-manage-roles"
                     onClick={() => setRolesOpen(true)}
                   >
@@ -774,9 +905,11 @@ export function TiersTab() {
                         onEdit={() => openEditor(tier)}
                         onDelete={() => setDeletingTier(tier)}
                         onClearCooldown={() => handleClearCooldown(tier)}
+                        onApplySuggestion={() => void handleApplySuggestion(tier)}
                         onMove={(direction) => void handleMove(tier, direction)}
                         movePending={reorderTiers.isPending}
                         clearPending={clearCooldown.isPending}
+                        applyPending={updateTier.isPending}
                       />
                     );
                   })}
@@ -818,6 +951,33 @@ export function TiersTab() {
           deleteMember={deleteMember}
         />
       )}
+
+      <AlertDialog
+        open={resetAutoOpen}
+        onOpenChange={(open) => setResetAutoOpen(open)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t(($) => $.settings.tiers.reset_all_auto_title)}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(($) => $.settings.tiers.reset_all_auto_description)}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>
+              {t(($) => $.settings.tiers.cancel)}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="tier-reset-all-auto-confirm"
+              onClick={() => void handleResetAllToAuto()}
+            >
+              {t(($) => $.settings.tiers.reset_all_auto_confirm)}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog
         open={deletingTier !== null}
@@ -962,7 +1122,7 @@ function TierEditorDialog({
   deleteMember,
 }: {
   wsId: string;
-  tier: ModelTier | null;
+  tier: MmxModelTier | null;
   /** The tab "Add tier" was pressed on; a new tier starts in that role. */
   defaultRole: string;
   /** The workspace registry, so a custom role is assignable too (M-498). */
@@ -1004,13 +1164,13 @@ function TierEditorDialog({
   const rolePositions = Object.fromEntries(
     (tier?.role_settings ?? []).map((setting) => [setting.role, setting.idx]),
   );
-  // M-888: per-role min_difficulty (1..5). 1 keeps the tier eligible for
-  // every task; 4-5 reserves a strong/paid tier for hard or critical work.
+  // M-888/M-1330: per-role min_difficulty. 0 = Auto (derived from quality and
+  // cost band); 1..5 is an explicit manual floor.
   const [roleMinDifficulty, setRoleMinDifficulty] = useState<Record<string, number>>(
     () => Object.fromEntries(
       (tier?.roles ?? (defaultRole ? [defaultRole] : [])).map((role) => [
         role,
-        tier?.role_settings?.find((setting) => setting.role === role)?.min_difficulty ?? 1,
+        tier?.role_settings?.find((setting) => setting.role === role)?.min_difficulty ?? 0,
       ]),
     ),
   );
@@ -1306,7 +1466,7 @@ function TierEditorDialog({
         role,
         auto_pick: roleAutoPick[role] ?? tier?.auto_pick ?? true,
         idx: positionForRole(role),
-        min_difficulty: roleMinDifficulty[role] ?? 1,
+        min_difficulty: roleMinDifficulty[role] ?? 0,
       })),
       // Compatibility for older servers and clients: aggregate enabled roles.
       auto_pick: roles.some((role) => roleAutoPick[role] ?? tier?.auto_pick ?? true),
@@ -1676,7 +1836,7 @@ function TierEditorDialog({
                                   ...prev,
                                   [entry]:
                                     tier?.role_settings?.find((setting) => setting.role === entry)
-                                      ?.min_difficulty ?? 1,
+                                      ?.min_difficulty ?? 0,
                                 }));
                               } else {
                                 setRoles((prev) => prev.filter((r) => r !== entry));
@@ -1740,12 +1900,13 @@ function TierEditorDialog({
                             ? t(($) => $.settings.tiers.auto_pick_badge)
                             : t(($) => $.settings.tiers.auto_pick_badge_manual)}
                         </span>
-                        {/* M-888: only auto-pick on tasks at least this hard. */}
+                        {/* M-888/M-1330: Auto (0) or an explicit 1..5 floor. */}
                         <select
                           data-testid={`tier-role-min-difficulty-${role}`}
                           aria-labelledby={`${settingId}-label`}
-                          className="h-8 rounded-md border bg-background px-2 text-body"
-                          value={roleMinDifficulty[role] ?? 1}
+                          title={t(($) => $.settings.tiers.min_difficulty_hint)}
+                          className="h-8 max-w-64 rounded-md border bg-background px-2 text-body"
+                          value={roleMinDifficulty[role] ?? 0}
                           onChange={(event) =>
                             setRoleMinDifficulty((prev) => ({
                               ...prev,
@@ -1753,12 +1914,44 @@ function TierEditorDialog({
                             }))
                           }
                         >
-                          {[1, 2, 3, 4, 5].map((level) => (
-                            <option key={level} value={level}>
-                              ≥{level}
-                            </option>
-                          ))}
+                          <option value={0}>
+                            {t(($) => $.settings.tiers.min_difficulty_option_auto)}
+                          </option>
+                          <option value={1}>
+                            {t(($) => $.settings.tiers.min_difficulty_option_1)}
+                          </option>
+                          <option value={2}>
+                            {t(($) => $.settings.tiers.min_difficulty_option_2)}
+                          </option>
+                          <option value={3}>
+                            {t(($) => $.settings.tiers.min_difficulty_option_3)}
+                          </option>
+                          <option value={4}>
+                            {t(($) => $.settings.tiers.min_difficulty_option_4)}
+                          </option>
+                          <option value={5}>
+                            {t(($) => $.settings.tiers.min_difficulty_option_5)}
+                          </option>
                         </select>
+                        {tier?.suggested_min_difficulty !== undefined &&
+                          (roleMinDifficulty[role] ?? 0) !==
+                            tier.suggested_min_difficulty && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              data-testid={`tier-role-apply-suggestion-${role}`}
+                              title={t(($) => $.settings.tiers.recommended_badge_hint)}
+                              onClick={() =>
+                                setRoleMinDifficulty((prev) => ({
+                                  ...prev,
+                                  [role]: tier.suggested_min_difficulty!,
+                                }))
+                              }
+                            >
+                              {t(($) => $.settings.tiers.apply_suggestion_action)}
+                            </Button>
+                          )}
                       </div>
                     );
                   })}
@@ -1766,6 +1959,12 @@ function TierEditorDialog({
               )}
               <p className="text-caption text-muted-foreground">
                 {t(($) => $.settings.tiers.auto_pick_hint)}
+              </p>
+              <p
+                data-testid="tier-min-difficulty-hint"
+                className="text-caption text-muted-foreground"
+              >
+                {t(($) => $.settings.tiers.min_difficulty_hint)}
               </p>
             </div>
           </div>

@@ -408,3 +408,15 @@ SELECT quality FROM model_tier
 WHERE workspace_id = $1 AND model = $2 AND enabled AND quality IS NOT NULL
 ORDER BY quality DESC
 LIMIT 1;
+
+-- name: ListTierEmpiricalQuality :many
+SELECT tier_id,
+       AVG(model_adj_score)::double precision AS avg_model_adj_score,
+       COUNT(*)::bigint AS runs
+FROM mmx_run_score
+WHERE workspace_id = $1
+  AND tier_id IS NOT NULL
+  AND created_at >= $2
+  AND COALESCE(infra_failure, false) = false
+  AND model_adj_score IS NOT NULL
+GROUP BY tier_id;
