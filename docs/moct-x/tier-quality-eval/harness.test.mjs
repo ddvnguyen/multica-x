@@ -6,7 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-import { aggregateRecords, computeABSummary } from './compute.mjs';
+import { aggregateRecords, computeABSummary, WEIGHT } from './compute.mjs';
 import { rubricKeyFor } from './grade_rubric.mjs';
 import {
   archiveTranscript,
@@ -178,11 +178,27 @@ test('computeABSummary reports pass-rate lift, harm-rate, and tool-call delta', 
   assert.equal(ab.tool_call_delta_pct, -25);
 });
 
-test('buildOmpArgs keeps --no-skills/--no-rules only for non-treatment runs', () => {
+test('buildOmpArgs isolates both arms identically', () => {
   const ctrl = buildOmpArgs({ model: 'm', dir: '/d', prompt: 'p', arm: 'control' });
   const trt = buildOmpArgs({ model: 'm', dir: '/d', prompt: 'p', arm: 'treatment' });
+  assert.deepEqual(trt, ctrl);
   assert.ok(ctrl.includes('--no-skills') && ctrl.includes('--no-rules'));
-  assert.ok(!trt.includes('--no-skills') && !trt.includes('--no-rules'));
+});
+
+test('held-out tasks do not inflate raw_score', () => {
+  const rubric = Object.fromEntries(Object.keys(WEIGHT).map((task) => [task, { score: 1 }]));
+  const agg = aggregateRecords(Object.keys(WEIGHT).map((task) => ({ task, pass: true })), rubric);
+  assert.equal(agg.raw_score, 100);
+  assert.equal(agg.heldout_score, 100);
+});
+
+test('ungraded rubric tasks are excluded from A/B pairs', () => {
+  const control = aggregateRecords([{ task: 'V1', pass: false }], { V1: { score: 1 } });
+  const treatment = aggregateRecords([{ task: 'V1', pass: false }], { V1: { score: null } });
+  const ab = computeABSummary(control, treatment);
+  assert.deepEqual(ab.ungraded_tasks, ['V1']);
+  assert.equal(ab.paired_tasks, 0);
+  assert.equal(ab.harm_rate, 0);
 });
 
 test('held-out suite prompts exist and run_eval --dry-run succeeds for both arms', () => {
@@ -197,7 +213,7 @@ test('held-out suite prompts exist and run_eval --dry-run succeeds for both arms
   for (const arm of ['control', 'treatment']) {
     const r = spawnSync(
       process.execPath,
-      [path.join(here, 'run_eval.mjs'), '--model', 'test/m', '--tag', 'smoke', '--arm', arm, '--suite', 'heldout', '--repeat', '2', '--dry-run'],
+      [path.join(here, 'run_eval.mjs'), '--model', 'test/m', '--tag', 'smoke', '--arm', arm, '--context', path.join(here, 'README.md'), '--suite', 'heldout', '--repeat', '2', '--dry-run'],
       { encoding: 'utf8' }
     );
     assert.equal(r.status, 0, r.stderr);
@@ -206,6 +222,16 @@ test('held-out suite prompts exist and run_eval --dry-run succeeds for both arms
     assert.equal(parsed.count, 8);
     assert.equal(parsed.plan[0].transcript_path, `transcripts/smoke/H1-${arm}.log.jsonl.gz`);
   }
+});
+
+test('run_eval rejects a treatment arm without --context', () => {
+  const r = spawnSync(
+    process.execPath,
+    [path.join(here, 'run_eval.mjs'), '--model', 'test/m', '--tag', 'smoke', '--arm', 'treatment', '--dry-run'],
+    { encoding: 'utf8' }
+  );
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--context/);
 });
 
 test('run_eval rejects invalid --arm values', () => {

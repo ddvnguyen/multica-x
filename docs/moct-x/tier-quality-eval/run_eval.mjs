@@ -37,13 +37,10 @@ export function resolveTasks(suite = 'v1', tasksArg = null) {
   return SUITES[suite] || SUITES.v1;
 }
 
-export function buildOmpArgs({ model, dir, prompt, arm = null }) {
-  const cmdArgs = ['-p', '--no-session', '--mode', 'json', '--auto-approve'];
-  if (arm !== 'treatment') {
-    cmdArgs.push('--no-skills', '--no-rules');
-  }
-  cmdArgs.push('--model', model, '--cwd', dir, prompt);
-  return cmdArgs;
+// Both arms run with identical isolation: the injected --context text is the only
+// A/B variable, so lift and harm can be attributed to it.
+export function buildOmpArgs({ model, dir, prompt }) {
+  return ['-p', '--no-session', '--mode', 'json', '--auto-approve', '--no-skills', '--no-rules', '--model', model, '--cwd', dir, prompt];
 }
 
 export function archiveTranscript(stdout, tag, runKey, baseDir = here) {
@@ -281,7 +278,7 @@ function runTask({ task, attempt, model, tag, arm, contextText, runsRoot, result
   const started = Date.now();
   const env = { ...process.env };
   if (arm) env.MOCT_EVAL_ARM = arm;
-  const ompArgs = buildOmpArgs({ model, dir, prompt, arm });
+  const ompArgs = buildOmpArgs({ model, dir, prompt });
 
   return new Promise((resolve) => {
     const child = spawn('omp', ompArgs, {
@@ -353,6 +350,10 @@ if (isMain) {
   let contextText = '';
   if (contextPath) {
     contextText = fs.readFileSync(path.resolve(contextPath), 'utf8');
+  }
+  if (arm === 'treatment' && !contextText.trim()) {
+    console.error('--arm treatment needs a non-empty --context file');
+    process.exit(2);
   }
 
   if (dryRun) {

@@ -71,8 +71,9 @@ if (isMain) {
   for (const rec of recs) {
     if (!rubrics[rec.task]) continue;
     const key = rubricKeyFor(rec);
-    const legacyHit = !rec.arm && (rec.attempt || 1) === 1 && prev[rec.task];
-    if (prev[key] || legacyHit) continue;
+    const legacy = !rec.arm && (rec.attempt || 1) === 1 ? prev[rec.task] : null;
+    // A failed grade (score: null) is retried on the next run.
+    if (typeof (prev[key] || legacy)?.score === 'number') continue;
     let answer = (rec.answer || '').trim();
     // The harness records only the final chat text; collect every assistant text
     // block from the run log (or gzipped archive) so a plan written mid-session is graded too.

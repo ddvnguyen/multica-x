@@ -55,7 +55,10 @@ Environment used for the pilot: Node v24.15.0, Go 1.23.6 (downloaded into `../..
 
 Runs are resumable by `(task, attempt, arm)`: a run already present in `results/<tag>.jsonl` is
 skipped, so slow models and paired A/B arms can be run in chunks. Repeat runs aggregate by per-task
-mean score so `raw_score` stays bounded in `[0, 100]`. Each run archives a gzip-compressed raw
+mean score so `raw_score` (v1 suite) stays bounded in `[0, 100]`; held-out tasks report separately as
+`heldout_score` (also 0-100). The two A/B arms differ only in the `--context` text, which
+`--arm treatment` requires. Rubric tasks without a grade are listed in `ungraded_tasks` and left out of
+the A/B pairs. Each run archives a gzip-compressed raw
 transcript to `transcripts/<tag>/<runKey>.log.jsonl.gz` (allowed by `.gitignore` while scratch
 `runs/` and uncompressed files remain ignored) and records `part_report` telemetry plus SHA-256
 provenance in `results/<tag>.jsonl`.

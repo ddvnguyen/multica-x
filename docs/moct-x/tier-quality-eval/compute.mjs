@@ -17,6 +17,8 @@ export const WEIGHT = {
   P1: 6.25, P2: 6.25, P3: 6.25, P4: 6.25,
   H1: 7.5, H2: 7.5, H3: 5, H4: 5,
 };
+const HELDOUT = (t) => t[0] === 'H';
+const RUBRIC_GRADED = (t) => /^([VP]\d|H[34]$)/.test(t);
 const CAT = (t) => (
   t[0] === 'G' ? 'go' :
   t[0] === 'R' ? 'react' :
@@ -46,6 +48,7 @@ export function aggregateRecords(recs, rubric = {}, tag = 'eval') {
       ...r,
       attempt: r.attempt || 1,
       score,
+      ungraded: RUBRIC_GRADED(r.task) && typeof rb?.score !== 'number',
       graded_by: rb ? (rb.grader || 'rubric') : 'executable check',
     };
   });
@@ -60,6 +63,9 @@ export function aggregateRecords(recs, rubric = {}, tag = 'eval') {
   const perTask = [];
   const byCat = {};
   let raw = 0;
+  let v1Tasks = 0;
+  let heldoutRaw = 0;
+  let heldoutWeight = 0;
   let totalTokens = 0;
   let totalCost = 0;
   let totalToolCalls = 0;
@@ -70,7 +76,14 @@ export function aggregateRecords(recs, rubric = {}, tag = 'eval') {
     const meanMs = mean(taskRows.map((r) => r.duration_ms || 0));
     const meanTools = mean(taskRows.map((r) => r.tool_calls || 0));
     const w = WEIGHT[task] || 0;
-    raw += w * meanScore;
+    // Held-out tasks score separately so raw_score stays on the v1 0-100 scale.
+    if (HELDOUT(task)) {
+      heldoutRaw += w * meanScore;
+      heldoutWeight += w;
+    } else {
+      raw += w * meanScore;
+      v1Tasks += 1;
+    }
 
     const cat = CAT(task);
     byCat[cat] = byCat[cat] || { n: 0, weigh: 0, score: 0 };
@@ -90,6 +103,7 @@ export function aggregateRecords(recs, rubric = {}, tag = 'eval') {
       attempts: taskRows.length,
       attempt_scores: taskRows.map((r) => r.score),
       graded_by: taskRows[0].graded_by,
+      ungraded: taskRows.some((r) => r.ungraded),
       tokens: Math.round(meanTokens),
       tool_calls: round(meanTools, 2),
       ms: Math.round(meanMs),
@@ -105,7 +119,8 @@ export function aggregateRecords(recs, rubric = {}, tag = 'eval') {
     tasks: perTask.length,
     runs: rows.length,
     repeat_count: maxAttempts,
-    raw_score: round(raw, 2),
+    raw_score: v1Tasks ? round(raw, 2) : null,
+    heldout_score: heldoutWeight ? round((heldoutRaw / heldoutWeight) * 100, 2) : null,
     by_category: Object.fromEntries(
       Object.entries(byCat).map(([k, v]) => [k, { tasks: v.n, weighted: round(v.weigh, 2), mean: round(v.score / v.n, 2) }])
     ),
@@ -123,7 +138,10 @@ export function aggregateRecords(recs, rubric = {}, tag = 'eval') {
 export function computeABSummary(controlAgg, treatmentAgg) {
   const controlMap = new Map(controlAgg.per_task.map((t) => [t.task, t]));
   const treatmentMap = new Map(treatmentAgg.per_task.map((t) => [t.task, t]));
-  const paired = [...controlMap.keys()].filter((t) => treatmentMap.has(t)).sort();
+  const shared = [...controlMap.keys()].filter((t) => treatmentMap.has(t)).sort();
+  // A missing rubric grade is not a failure; leave the pair out instead of reporting harm or lift.
+  const ungraded = shared.filter((t) => controlMap.get(t).ungraded || treatmentMap.get(t).ungraded);
+  const paired = shared.filter((t) => !ungraded.includes(t));
 
   const improved = [];
   const harmed = [];
@@ -159,6 +177,7 @@ export function computeABSummary(controlAgg, treatmentAgg) {
 
   return {
     paired_tasks: paired.length,
+    ungraded_tasks: ungraded,
     control_pass_rate: round(ctrlPassRate, 4),
     treatment_pass_rate: round(trtPassRate, 4),
     pass_rate_lift: round(trtPassRate - ctrlPassRate, 4),
@@ -185,7 +204,7 @@ function loadTag(tag) {
 }
 
 function printSummary(out) {
-  console.log(`${out.tag} (${out.model}): raw=${out.raw_score} tasks=${out.tasks} runs=${out.runs} tools/run=${out.mean_tool_calls} tokens/task=${out.tokens_per_task} cost=$${out.cost_usd}`);
+  console.log(`${out.tag} (${out.model}): raw=${out.raw_score} heldout=${out.heldout_score} tasks=${out.tasks} runs=${out.runs} tools/run=${out.mean_tool_calls} tokens/task=${out.tokens_per_task} cost=$${out.cost_usd}`);
   for (const [k, v] of Object.entries(out.by_category)) {
     console.log(`  ${k}: mean=${v.mean} weighted=${v.weighted}`);
   }
