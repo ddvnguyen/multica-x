@@ -1936,7 +1936,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("description must be %d characters or fewer", maxAgentDescriptionLength))
 		return
 	}
-	if req.RuntimeID == "" && subtype != "role" {
+	if req.RuntimeID == "" && subtype == "agent" {
 		writeError(w, http.StatusBadRequest, "runtime_id is required")
 		return
 	}
@@ -1954,7 +1954,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var runtimeUUID pgtype.UUID
-	if subtype != "role" {
+	if subtype == "agent" {
 		runtimeUUID, ok = parseUUIDOrBadRequest(w, req.RuntimeID, "runtime_id")
 		if !ok {
 			return
