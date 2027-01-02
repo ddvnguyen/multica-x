@@ -1675,10 +1675,8 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 		// arrive immediately after the enqueue's daemon wakeup.
 		ExtraContext: extraContext,
 	}
-	// A channel-media deferral owns the fire_at on this path; the quota wall
-	// applies to ordinary enqueues only.
-	if !fireAt.Valid {
-		quotaDefer.apply(&createParams, createParams.ExtraContext)
+	if err := applyIssueEnqueueDeferralsMMX(issue, agent.ID, attr.HumanAction, &fireAt, quotaDefer, &createParams); err != nil {
+		return db.AgentTaskQueue{}, err
 	}
 	if workflowHandoff {
 		task, reused, err := s.createDirectWorkflowHandoffTask(ctx, issue, createParams)
@@ -1983,8 +1981,8 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 		// from a later request against a new HEAD (TEN-356).
 		HeadSha: headSha,
 	}
-	if !workflowHandoff {
-		quotaDefer.apply(&params, nil)
+	if err := applyMentionEnqueueDeferralsMMX(issue, agentID, attr.HumanAction, workflowHandoff, quotaDefer, &params); err != nil {
+		return db.AgentTaskQueue{}, err
 	}
 	var task db.AgentTaskQueue
 	if acceptedComment != nil {

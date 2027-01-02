@@ -140,6 +140,9 @@ func (s *TaskService) createPRReviewWakeupInTx(ctx context.Context, q *db.Querie
 	if !target.ID.Valid {
 		return "suppressed:" + availability, "", nil
 	}
+	if _, block, _ := cardIdleWatchdogDecision(issue, target.ID, time.Now()); block {
+		return "suppressed:idle_watchdog_breaker", "", nil
+	}
 	exists, err := q.HasTurnEndRouterPRWakeup(ctx, db.HasTurnEndRouterPRWakeupParams{IssueID: issue.ID, AgentID: target.ID})
 	if err != nil {
 		return "", "", fmt.Errorf("check existing PR review wakeup: %w", err)
@@ -196,6 +199,9 @@ func (s *TaskService) routeAgentInTx(ctx context.Context, q *db.Queries, issue d
 	}
 	if !target.ID.Valid {
 		return "suppressed:" + availability, "", nil
+	}
+	if _, block, _ := cardIdleWatchdogDecision(issue, target.ID, time.Now()); block {
+		return "suppressed:idle_watchdog_breaker", "", nil
 	}
 	if recent, err := q.CountRecentTurnEndRouterRuns(ctx, db.CountRecentTurnEndRouterRunsParams{IssueID: issue.ID, SourceTaskID: source.ID}); err != nil {
 		return "", "", fmt.Errorf("recent derived-run guard: %w", err)
