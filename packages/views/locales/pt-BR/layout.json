@@ -1,6 +1,5 @@
 {
   "nav": {
-    "decisions": "Decisões",
     "inbox": "Caixa de entrada",
     "chat": "Chat",
     "my_issues": "Minhas tarefas",
@@ -16,9 +15,7 @@
     "apps": "Apps",
     "settings": "Configurações",
     "views": "Visualizações",
-    "reports": "Relatórios",
-    "docs": "Documentos",
-    "threads": "Threads"
+    "docs": "Documentos"
   },
   "tab": {
     "issue": "Tarefa",
@@ -176,12 +173,8 @@
     "work": "Tarefas",
     "team": "Equipe",
     "chat": "Chat",
-    "decisions": "Decidir",
     "autopilots": "Auto",
     "switch_workspace": "Trocar espaço de trabalho",
-    "owner_online": "Proprietário online",
-    "owner_offline": "Proprietário offline",
-    "owner_presence_unknown": "Status do proprietário desconhecido",
     "pin_workspace": "Fixar espaço de trabalho",
     "unpin_workspace": "Desafixar espaço de trabalho",
     "open_in_new_window": "Abrir em nova janela",
@@ -198,8 +191,7 @@
     "copy_workspace_link": "Copiar link do espaço de trabalho",
     "workspace_meta_one": "{{slug}} · {{count}} membro",
     "workspace_meta_other": "{{slug}} · {{count}} membros",
-    "docs": "Docs",
-    "report_issue": "Report an issue"
+    "docs": "Docs"
   },
   "bottom_bar": {
     "label": "Barra de status",

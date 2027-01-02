@@ -1,1 +1,5 @@
 runs/
+transcripts/*
+!transcripts/*/
+transcripts/*/*
+!transcripts/*/*.log.jsonl.gz

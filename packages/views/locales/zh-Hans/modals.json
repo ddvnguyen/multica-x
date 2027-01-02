@@ -44,20 +44,11 @@
     "toast_uploading": "请等待上传完成...",
     "toast_too_long": "内容过长",
     "toast_sent": "感谢反馈！",
-    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "发送反馈失败",
     "send": "发送反馈",
     "sending": "发送中...",
     "github_hint_prefix": "也可在以下平台提交反馈：",
-    "github_hint_link": "GitHub",
-    "report_type": "Type",
-    "report_type_aria": "Report type",
-    "report_severity": "Severity",
-    "report_severity_aria": "Severity (optional)",
-    "report_include_screenshot": "Include screenshot",
-    "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
-    "report_include_logs": "Include recent errors and API calls",
-    "report_screenshot_attached": "Screenshot attached"
+    "github_hint_link": "GitHub"
   },
   "issue_picker": {
     "search_placeholder": "搜索任务...",
@@ -207,7 +198,17 @@
     "lead_agent_offline_hint": "{{name}} 当前离线，创建后不会先开口，可以先留言。"
   },
   "create_issue": {
-    "property_required": "必填",
+    "sr_dialog": "新建任务",
+    "dialog_breadcrumb": "新建任务",
+    "title_placeholder_auto": "标题（留空自动总结）",
+    "title_placeholder_auto_fallback": "标题（留空截取首句）",
+    "source_context_description_placeholder": "描述要基于这段上下文做什么...",
+    "content_required": "请输入标题或描述后再创建",
+    "assign_to": "指派给",
+    "frequent_assignees_aria": "常用负责人",
+    "all_assignees_tooltip": "全部成员、智能体和小队",
+    "clear_assignee_aria": "清除负责人",
+    "pick_assignee": "选择负责人...",
     "sr_manual": "新建任务",
     "sr_agent": "通过智能体创建任务",
     "manual_breadcrumb": "手动创建",
@@ -288,25 +289,10 @@
       "error_unknown": "提交失败，请重试。",
       "sub_issue_of": "作为 {{identifier}} 的子任务"
     },
-    "tier": {
-      "tier_auto_trigger": "自动层级",
-      "tier_auto": "自动（由解析器选择）"
-    },
     "submit_parked": "创建并暂存",
     "toast_created_parked": "已创建任务（暂存于{{status}}）",
     "toast_move_todo_and_start": "移至待办并开始",
-    "toast_created_suppressed": "已创建任务（未启动执行）",
-    "sr_dialog": "新建任务",
-    "dialog_breadcrumb": "新建任务",
-    "title_placeholder_auto": "标题（留空自动总结）",
-    "title_placeholder_auto_fallback": "标题（留空截取首句）",
-    "source_context_description_placeholder": "描述要基于这段上下文做什么...",
-    "content_required": "请输入标题或描述后再创建",
-    "assign_to": "指派给",
-    "frequent_assignees_aria": "常用负责人",
-    "all_assignees_tooltip": "全部成员、智能体和小队",
-    "clear_assignee_aria": "清除负责人",
-    "pick_assignee": "选择负责人..."
+    "toast_created_suppressed": "已创建任务（未启动执行）"
   },
   "mark_duplicate": {
     "title": "标记为重复",

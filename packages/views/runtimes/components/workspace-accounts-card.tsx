@@ -38,7 +38,7 @@ export function WorkspaceAccountsCard({
   runtime: AgentRuntime;
   canManage: boolean;
 }) {
-  const { t } = useT("runtimes");
+  const { t } = useT("moct");
   const wsId = useWorkspaceId();
   const { data: profiles = [] } = useQuery(runtimeProfileListOptions(wsId));
   const profile = runtime.profile_id
@@ -79,7 +79,7 @@ export function WorkspaceAccountsCard({
   if (!isFreebuffDesktop) return null;
 
   const fail = (error: unknown) =>
-    toast.error(error instanceof Error ? error.message : t(($) => $.accounts.toast_failed));
+    toast.error(error instanceof Error ? error.message : t(($) => $.runtimes.accounts.toast_failed));
 
   const handleAddManaged = async () => {
     try {
@@ -119,13 +119,13 @@ export function WorkspaceAccountsCard({
   return (
     <div className="rounded-lg border">
       <div className="border-b px-4 py-2">
-        <span className="text-caption font-semibold">{t(($) => $.accounts.title)}</span>
+        <span className="text-caption font-semibold">{t(($) => $.runtimes.accounts.title)}</span>
         <p className="mt-0.5 text-caption text-muted-foreground">
-          {t(($) => $.accounts.description)}
+          {t(($) => $.runtimes.accounts.description)}
         </p>
         <p className="mt-1 text-caption" data-testid="runtime-default-account">
           <span className="text-muted-foreground">
-            {t(($) => $.freebuff.default_badge)}
+            {t(($) => $.runtimes.freebuff.default_badge)}
           </span>{" "}
           <span className="font-medium">
             {defaultAccount
@@ -138,7 +138,7 @@ export function WorkspaceAccountsCard({
       <div className="divide-y">
         {accounts.length === 0 ? (
           <p className="px-4 py-3 text-caption text-muted-foreground">
-            {t(($) => $.accounts.empty)}
+            {t(($) => $.runtimes.accounts.empty)}
           </p>
         ) : (
           accounts.map((account) => {
@@ -153,12 +153,12 @@ export function WorkspaceAccountsCard({
                       </span>
                       {isRuntimeDefault ? (
                         <span className="shrink-0 rounded-xs bg-muted px-1.5 py-0.5 text-caption text-muted-foreground">
-                          {t(($) => $.freebuff.default_badge)}
+                          {t(($) => $.runtimes.freebuff.default_badge)}
                         </span>
                       ) : null}
                     </div>
                     <div className="truncate text-caption text-muted-foreground">
-                      {account.endpoint || t(($) => $.accounts.no_endpoint)}
+                      {account.endpoint || t(($) => $.runtimes.accounts.no_endpoint)}
                       {account.credentialRef ? ` · ${account.credentialRef}` : ""}
                       {account.runtimeId && account.state ? ` · ${account.state}` : ""}
                     </div>
@@ -173,7 +173,7 @@ export function WorkspaceAccountsCard({
                         disabled={update.isPending}
                         onClick={() => update.mutate({ accountId: account.id, patch: { retry: true } }, { onError: fail })}
                       >
-                        {t(($) => $.accounts.retry)}
+                        {t(($) => $.runtimes.accounts.retry)}
                       </Button>
                     ) : null}
                   </div>
@@ -181,7 +181,7 @@ export function WorkspaceAccountsCard({
                     <select
                       value={account.engineVersion ?? ""}
                       disabled={!canManage || update.isPending}
-                      aria-label={t(($) => $.accounts.engine_version_aria, { label: account.label })}
+                      aria-label={t(($) => $.runtimes.accounts.engine_version_aria, { label: account.label })}
                       onChange={(event) =>
                         update.mutate(
                           {
@@ -193,7 +193,7 @@ export function WorkspaceAccountsCard({
                       }
                       className="max-w-36 rounded-md border bg-muted px-2 py-1 text-caption"
                     >
-                      <option value="">{t(($) => $.accounts.engine_default)}</option>
+                      <option value="">{t(($) => $.runtimes.accounts.engine_default)}</option>
                       {account.installedVersions?.map((version) => (
                         <option key={version.version} value={version.version}>
                           {version.version}
@@ -204,7 +204,7 @@ export function WorkspaceAccountsCard({
                   <Switch
                     checked={account.enabled}
                     disabled={!canManage || update.isPending}
-                    aria-label={t(($) => $.accounts.enabled_aria, { label: account.label })}
+                    aria-label={t(($) => $.runtimes.accounts.enabled_aria, { label: account.label })}
                     onCheckedChange={(enabled) =>
                       update.mutate({ accountId: account.id, patch: { enabled } }, { onError: fail })
                     }
@@ -221,7 +221,7 @@ export function WorkspaceAccountsCard({
                         )
                       }
                     >
-                      {t(($) => $.freebuff.make_default)}
+                      {t(($) => $.runtimes.freebuff.make_default)}
                     </Button>
                   ) : null}
                   {canManage && (
@@ -229,7 +229,7 @@ export function WorkspaceAccountsCard({
                       size="icon-sm"
                       variant="ghost"
                       disabled={remove.isPending}
-                      aria-label={t(($) => $.accounts.delete_aria, { label: account.label })}
+                      aria-label={t(($) => $.runtimes.accounts.delete_aria, { label: account.label })}
                       onClick={() => remove.mutate(account.id, { onError: fail })}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -238,7 +238,7 @@ export function WorkspaceAccountsCard({
                 </div>
                 {hasEngineVersionOptions(account) ? (
                   <p className="text-caption text-muted-foreground">
-                    {t(($) => $.accounts.engine_version_note)}
+                    {t(($) => $.runtimes.accounts.engine_version_note)}
                   </p>
                 ) : null}
                 {account.state === "awaiting_login" && account.loginUrl ? (
@@ -248,10 +248,10 @@ export function WorkspaceAccountsCard({
                       value={account.loginUrl}
                       className="min-w-0 flex-1 rounded-md border bg-muted px-3 py-1.5 text-caption"
                     />
-                    <Button size="sm" variant="outline" aria-label={t(($) => $.accounts.copy_login_url_aria)} onClick={() => handleCopy(account.id, account.loginUrl!)}>
+                    <Button size="sm" variant="outline" aria-label={t(($) => $.runtimes.accounts.copy_login_url_aria)} onClick={() => handleCopy(account.id, account.loginUrl!)}>
                       {copied === account.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                     </Button>
-                    <Button size="sm" variant="outline" aria-label={t(($) => $.accounts.open_login_url_aria)} onClick={() => openExternal(account.loginUrl!, { webTarget: "new-tab" })}>
+                    <Button size="sm" variant="outline" aria-label={t(($) => $.runtimes.accounts.open_login_url_aria)} onClick={() => openExternal(account.loginUrl!, { webTarget: "new-tab" })}>
                       <ExternalLink className="h-3.5 w-3.5" />
                     </Button>
                   </div>
@@ -268,8 +268,8 @@ export function WorkspaceAccountsCard({
             <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder={t(($) => $.accounts.label_placeholder)}
-              aria-label={t(($) => $.accounts.label_placeholder)}
+              placeholder={t(($) => $.runtimes.accounts.label_placeholder)}
+              aria-label={t(($) => $.runtimes.accounts.label_placeholder)}
               className="max-w-xs"
             />
             <Button
@@ -278,10 +278,10 @@ export function WorkspaceAccountsCard({
               onClick={handleAddManaged}
               disabled={create.isPending}
             >
-              {t(($) => $.accounts.add)}
+              {t(($) => $.runtimes.accounts.add)}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setAdvanced((v) => !v)}>
-              {t(($) => $.accounts.advanced)}
+              {t(($) => $.runtimes.accounts.advanced)}
             </Button>
           </div>
           {advanced && (
@@ -289,14 +289,14 @@ export function WorkspaceAccountsCard({
               <Input
                 value={endpoint}
                 onChange={(e) => setEndpoint(e.target.value)}
-                placeholder={t(($) => $.accounts.endpoint_placeholder)}
-                aria-label={t(($) => $.accounts.endpoint_placeholder)}
+                placeholder={t(($) => $.runtimes.accounts.endpoint_placeholder)}
+                aria-label={t(($) => $.runtimes.accounts.endpoint_placeholder)}
               />
               <Input
                 value={credentialRef}
                 onChange={(e) => setCredentialRef(e.target.value)}
-                placeholder={t(($) => $.accounts.credential_placeholder)}
-                aria-label={t(($) => $.accounts.credential_placeholder)}
+                placeholder={t(($) => $.runtimes.accounts.credential_placeholder)}
+                aria-label={t(($) => $.runtimes.accounts.credential_placeholder)}
               />
               <Button
                 size="sm"
@@ -304,7 +304,7 @@ export function WorkspaceAccountsCard({
                 onClick={handleAddManual}
                 disabled={!label.trim() || create.isPending}
               >
-                {t(($) => $.accounts.add)}
+                {t(($) => $.runtimes.accounts.add)}
               </Button>
             </div>
           )}

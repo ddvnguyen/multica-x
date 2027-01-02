@@ -223,7 +223,7 @@ func toolDescriptors() []map[string]any {
 		},
 		{
 			"name":        "memory_update",
-			"description": "Edit an existing MOCT memory record's title, body, attrs, pinned, or priority (baseVersion required). Provide exactly one of text, pinned, or priority per call. Orchestrator/human may edit any; workers only their own. Type, home/scope and status are not editable here. dry_run previews (fetched via memory_get, which may bump use_count).",
+			"description": "Edit an existing MOCT memory record's title, body, attrs, pinned, priority, or conflictsWith (baseVersion required). Provide exactly one of text, pinned, priority, or conflictsWith per call. conflictsWith is orchestrator/human only. Orchestrator/human may edit any; workers only their own. Type, home/scope and status are not editable here. dry_run previews (fetched via memory_get, which may bump use_count).",
 			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
 			"inputSchema": map[string]any{
 				"type":     "object",
@@ -257,6 +257,11 @@ func toolDescriptors() []map[string]any {
 						"type":        "integer",
 						"description": "New priority.",
 					},
+					"conflictsWith": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Record ids this record conflicts with (replaces); [] clears.",
+					},
 					"reason": map[string]any{
 						"type":        "string",
 						"description": "Optional reason recorded in version history.",
@@ -273,7 +278,7 @@ func toolDescriptors() []map[string]any {
 			"description": "Read-only preview of the MOCT memory injection for this run: which records (L0-L6 layers) would be injected, their token counts, omitted/duplicate/conflict counts, and layer token budget. Uses this run's workspace/agent/issue refs.",
 			"annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
 			"inputSchema": map[string]any{
-				"type":       "object",
+				"type": "object",
 				"properties": map[string]any{
 					"layerTokens": map[string]any{
 						"type":        "integer",
@@ -287,7 +292,7 @@ func toolDescriptors() []map[string]any {
 			"description": "Read-only counts and total token budgets of MOCT memory records visible to this run, grouped by status, type, and home kind. Aggregates search results (status=all).",
 			"annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
 			"inputSchema": map[string]any{
-				"type":       "object",
+				"type": "object",
 				"properties": map[string]any{
 					"limit": map[string]any{
 						"type":        "integer",

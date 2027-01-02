@@ -356,11 +356,15 @@ type PatchParams struct {
 	Attrs       map[string]any
 	Pinned      *bool
 	Priority    *int
-	HasTitle    bool
-	HasBody     bool
-	HasAttrs    bool
-	HasPinned   bool
-	HasPriority bool
+	// ConflictsWith replaces the record's conflict edges; empty clears them.
+	ConflictsWith []string
+	HasTitle      bool
+	HasBody       bool
+	HasAttrs      bool
+	HasPinned     bool
+	HasPriority   bool
+
+	HasConflictsWith bool
 }
 
 // Patch edits one record and returns the updated record.
@@ -389,6 +393,10 @@ func (c *Client) Patch(ctx context.Context, p PatchParams) (*Record, error) {
 	}
 	if p.HasPriority && p.Priority != nil {
 		body["priority"] = *p.Priority
+	}
+	if p.HasConflictsWith {
+		// Never send null: moct-be takes a list, and [] clears.
+		body["conflictsWith"] = append([]string{}, p.ConflictsWith...)
 	}
 	if p.Reason != "" {
 		body["reason"] = p.Reason

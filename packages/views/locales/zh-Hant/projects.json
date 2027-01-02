@@ -96,13 +96,7 @@
     "no_archived": "沒有已歸檔的專案",
     "search": "搜尋專案",
     "group_none": "不分組",
-    "board_column_empty": "暫無專案",
-    "view_cards": "卡片",
-    "empty": "還沒有專案",
-    "create_first": "建立第一個專案",
-    "search_placeholder": "搜尋專案...",
-    "selected_other": "已選 {{count}} 項",
-    "clear_selection": "清除選擇"
+    "board_column_empty": "暫無專案"
   },
   "table": {
     "name": "名稱",
@@ -298,16 +292,7 @@
     "section_status": "狀態",
     "section_priority": "優先順序",
     "section_lead": "負責人",
-    "view": "檢視",
-    "result_count_title": "當前結果 / 全部專案",
-    "filter_label": "篩選",
-    "filter_active_count_other": "{{count}} 項篩選",
-    "clear_filters": "清除篩選",
-    "display": "顯示",
-    "sort_by": "排序",
-    "direction_asc": "升序",
-    "direction_desc": "降序",
-    "section_columns": "列"
+    "view": "檢視"
   },
   "intro": {
     "title": "把一件大事拆成專案來推進",
@@ -361,8 +346,7 @@
     "publish_title": "讓整個工作區都能看到專案？",
     "publish_description": "工作區所有成員都將能查看這個專案及其中的任務、評論和附件。",
     "done": "完成",
-    "retry": "重試",
-    "admin_notice": "工作區 owner 和 admin 一律可以存取。"
+    "retry": "重試"
   },
   "archive": {
     "badge": "已歸檔",

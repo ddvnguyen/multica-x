@@ -3,6 +3,15 @@ import type { TFunction } from "i18next";
 import { createI18n } from "@multica/core/i18n/react";
 import type { SupportedLocale } from "@multica/core/i18n";
 import { describe, expect, it } from "vitest";
+import enMoct from "../../../locales/en/moct.json";
+import frMoct from "../../../locales/fr/moct.json";
+import esMoct from "../../../locales/es/moct.json";
+import jaMoct from "../../../locales/ja/moct.json";
+import koMoct from "../../../locales/ko/moct.json";
+import zhHansMoct from "../../../locales/zh-Hans/moct.json";
+import ruMoct from "../../../locales/ru/moct.json";
+import zhHantMoct from "../../../locales/zh-Hant/moct.json";
+import ptBRMoct from "../../../locales/pt-BR/moct.json";
 import enAgents from "../../../locales/en/agents.json";
 import frAgents from "../../../locales/fr/agents.json";
 import esAgents from "../../../locales/es/agents.json";
@@ -38,6 +47,18 @@ const AGENT_RESOURCES = {
   "pt-BR": ptBRAgents,
 } as const;
 
+const MOCT_RESOURCES = {
+  en: enMoct,
+  "zh-Hans": zhHansMoct,
+  "zh-Hant": zhHantMoct,
+  ja: jaMoct,
+  ko: koMoct,
+  fr: frMoct,
+  es: esMoct,
+  ru: ruMoct,
+  "pt-BR": ptBRMoct,
+} as const;
+
 function fixedT(locale: SupportedLocale): TFunction<"agents"> {
   const resources =
     locale === "en"
@@ -48,6 +69,18 @@ function fixedT(locale: SupportedLocale): TFunction<"agents"> {
         };
   const i18n = createI18n(locale, resources);
   return i18n.getFixedT(locale, "agents") as TFunction<"agents">;
+}
+
+function fixedMoctT(locale: SupportedLocale): TFunction<"moct"> {
+  const resources =
+    locale === "en"
+      ? { en: { moct: enMoct } }
+      : {
+          en: { moct: enMoct },
+          [locale]: { moct: MOCT_RESOURCES[locale] },
+        };
+  const i18n = createI18n(locale, resources);
+  return i18n.getFixedT(locale, "moct") as TFunction<"moct">;
 }
 
 const enT = fixedT("en");
@@ -185,8 +218,9 @@ describe("failureReasonLabel", () => {
   it("renders every known reason through i18n in every supported locale", () => {
     for (const locale of Object.keys(AGENT_RESOURCES) as SupportedLocale[]) {
       const t = fixedT(locale);
+      const tMoct = fixedMoctT(locale);
       for (const reason of Object.keys(FAILURE_REASON_I18N_KEYS)) {
-        const label = failureReasonLabel(reason, t);
+        const label = failureReasonLabel(reason, t, tMoct);
         expect(label, `${locale}: ${reason}`).not.toBe(reason);
         expect(label, `${locale}: ${reason}`).not.toContain("task_failure.");
         expect(label, `${locale}: ${reason}`).not.toBe("");

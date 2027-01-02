@@ -324,13 +324,9 @@ type terminalTaskReport struct {
 	failureReason  string
 	// noToolCallsStarted accompanies a verified Trae prompt failure.
 	noToolCallsStarted bool
-	// unfinishedToolCalls names tool calls left without a result by an
-	// interrupted turn (M-1100), carried through the outbox like the
-	// other terminal-report facts.
+	// unfinishedToolCalls: tool calls left without results (M-1100).
 	unfinishedToolCalls []string
-	// outputBytes is the assistant output the run produced before failing.
-	// Carried to the server so a zero-tool, zero-output watchdog stop can be
-	// cooled and failed over (M-887).
+	// outputBytes: assistant output produced before failing (M-887).
 	outputBytes int64
 	// processCleanupCheck: this daemon keeps checking the run's leftover
 	// processes after a cleanup_unconfirmed failure.
@@ -344,9 +340,7 @@ type terminalTaskReport struct {
 	// run on the issue or chat can select it again, however many clean rows
 	// still reference it.
 	retiredSessionID string
-	// initContext is the run's per-part price of its first request (M-140),
-	// already marshalled. Carried through the outbox so a replayed callback
-	// reports the same context facts as the original attempt.
+	// initContext: marshalled first-request context cost (M-140).
 	initContext json.RawMessage
 	// sessionStart is how a dsh run opened its session (S3-B2/M-138). Carried
 	// through the outbox for the same reason as initContext: a replayed
@@ -860,7 +854,7 @@ type Daemon struct {
 
 	cancelFunc           context.CancelFunc // set by Run(); called by triggerRestart
 	instanceID           string
-	peerInstanceID       string
+	peerInstanceIDs      []string
 	skipDeregister       atomic.Bool
 	retireStopHeartbeats atomic.Bool
 	rootCtx              context.Context // set by Run(); used by long-running recoveries that must survive per-runtime ctx cancellation
@@ -2416,11 +2410,12 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	}
 	defer healthLn.Close()
 	defer func() {
-		if d.warmPool != nil && !d.warmPool.Close() {
+		if !d.closeWarmPoolAndWaitMMX() {
 			d.cleanupUnconfirmed.Store(true)
 		}
 		d.closeSessionMCPProxy()
 		d.closeLarkProxy()
+		d.shutdownOtelMMX()
 	}()
 
 	agentNames := make([]string, 0, len(d.agents()))
@@ -6473,7 +6468,7 @@ func (d *Daemon) pollLoop(ctx context.Context, taskWakeups <-chan taskWakeup) er
 			// taskWG.Wait at a zero counter.
 			<-pollerDone
 			d.waitForTaskCleanup(&taskWG, 30*time.Second)
-			if d.warmPool != nil && !d.warmPool.Close() {
+			if !d.closeWarmPoolAndWaitMMX() {
 				d.cleanupUnconfirmed.Store(true)
 			}
 			d.closeSessionMCPProxy()
@@ -7221,7 +7216,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		// classifier so the failure_reason column reflects the actual
 		// shape of the failure (provider 5xx, network, process crash,
 		// …) rather than the coarse legacy "agent_error" bucket.
-		if failErr := d.reportTerminalTask(ctx, terminalTaskReport{
+		if failErr := d.reportTerminalTask(ctx, withRunMetadataMMX(terminalTaskReport{
 			kind:             terminalTaskReportFail,
 			taskID:           task.ID,
 			errorMessage:     err.Error(),
@@ -7230,7 +7225,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 			durableWorkDir:   result.DurableWorkDir,
 			failureReason:    taskRunFailureReason(err),
 			retiredSessionID: result.RetiredSessionID,
-		}); failErr != nil {
+		}, result)); failErr != nil {
 			taskLog.Error("fail task callback failed", "error", failErr)
 		}
 		return
@@ -8513,7 +8508,7 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] != "workdir" {
 		return "", false
 	}
-	if task.AgentID == "" || (task.IssueID == "" && task.ChatSessionID == "" && task.DocID == "") {
+	if task.AgentID == "" || (task.IssueID == "" && task.ChatSessionID == "" && task.DocID == "" && task.AutopilotSessionKey == "" && task.AutopilotID == "") {
 		return "", false
 	}
 	// Managed-env provenance is written only for non-local resumable envs, so
@@ -8555,6 +8550,12 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 			return "", false
 		}
 		return workdir, true
+	}
+	if task.ChatSessionID == "" {
+		if shouldReuseAutopilotWorkdir(task, prov, data) {
+			return workdir, true
+		}
+		return "", false
 	}
 	if prov.ChatSessionID != task.ChatSessionID || marker.ChatSessionID != task.ChatSessionID {
 		return "", false
@@ -9814,8 +9815,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		DocsEnabled:                   task.DocsEnabled,
 		AgentQuestionsEnabled:         task.AgentQuestionsEnabled,
 		ReplyActionsEnabled:           task.ReplyActionsEnabled,
+		MoctMemoryInjectDisabled:      !moctMemoryInjectEnabled(task),
 		AutopilotRunID:                task.AutopilotRunID,
 		AutopilotID:                   task.AutopilotID,
+		AutopilotSessionKey:           task.AutopilotSessionKey,
 		AutopilotTitle:                task.AutopilotTitle,
 		AutopilotDescription:          task.AutopilotDescription,
 		AutopilotSource:               task.AutopilotSource,
@@ -11233,9 +11236,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["REASONIX_STATE_HOME"] = reasonixStateHome
 	}
 	if provider == "dsh" {
-		d.applyDshSessionEnvMMX(agentEnv, dshStoreRoot)
+		d.applyDshSessionEnvMMX(agentEnv, dshStoreRoot, task)
 	}
 	taskWarmPool := selectTaskWarmPool(d.warmPool, provider, usesCustomProfileCommand, env.LocalWorktree != nil)
+	if mmxOtelForcesColdStartMMX(provider) {
+		// M-1257: pooled processes strip volatile env, so a native-child
+		// runtime (claude) would never see the telemetry env. Run it cold.
+		taskWarmPool = nil
+	}
+	otelFinish := d.startOtelTaskMMX(ctx, task, provider, taskWarmPool != nil, agentEnv)
+	defer otelFinish(&taskResult, &returnErr)
 	if taskWarmPool == nil && agentEnv[agent.ManagedGHProxyEnv] != "1" && (agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
 		if err := agent.PrepareColdManagedGHEnv(taskTempDir, agentEnv); err != nil {
 			return TaskResult{}, fmt.Errorf("prepare managed gh environment: %w", err)
@@ -12965,6 +12975,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				if isTaskToolUse(msg) {
 					phaseRecorder.Mark(taskPhaseFirstToolUse)
 				}
+				d.observeOtelMessageMMX(taskID, msg)
 				// Stamp activity as soon as a message lands. The idle
 				// watchdog reads this to decide whether the backend has
 				// gone silent — stamping before processing makes sure a

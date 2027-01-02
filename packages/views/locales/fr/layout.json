@@ -15,10 +15,7 @@
     "apps": "Apps",
     "settings": "Paramètres",
     "views": "Vues",
-    "reports": "Rapports",
-    "docs": "Documents",
-    "decisions": "Décisions",
-    "threads": "Threads"
+    "docs": "Documents"
   },
   "tab": {
     "issue": "Tâche",
@@ -164,18 +161,7 @@
     "new_issue": "Nouvelle tâche",
     "pinned_label": "Épinglés",
     "show_more_pins": "Afficher {{count}} de plus…",
-    "show_fewer_pins": "Afficher moins",
-    "invitation_workspace_fallback": "Espace de travail",
-    "invitation_join": "Rejoindre",
-    "invitation_decline": "Refuser",
-    "new_issue_shortcut": "C",
-    "work_group": "Travail",
-    "ai_team_group": "Équipe IA",
-    "unread_overflow": "99+",
-    "discord_card": {
-      "title": "Rejoignez notre Discord",
-      "dismiss": "Ignorer"
-    }
+    "show_fewer_pins": "Afficher moins"
   },
   "spaces": {
     "work": "Travail",
@@ -189,9 +175,6 @@
     "chat": "Chat",
     "autopilots": "Auto",
     "switch_workspace": "Changer d'espace de travail",
-    "owner_online": "Propriétaire en ligne",
-    "owner_offline": "Propriétaire hors ligne",
-    "owner_presence_unknown": "Statut du propriétaire inconnu",
     "pin_workspace": "Épingler l’espace de travail",
     "unpin_workspace": "Désépingler l’espace de travail",
     "open_in_new_window": "Ouvrir dans une nouvelle fenêtre",
@@ -208,11 +191,7 @@
     "copy_workspace_link": "Copier le lien de l’espace de travail",
     "workspace_meta_one": "{{slug}} · {{count}} membre",
     "workspace_meta_other": "{{slug}} · {{count}} membres",
-    "docs": "Docs",
-    "inbox": "Boîte",
-    "decisions": "Décider",
-    "invitation_from": "{{name}} vous a invité",
-    "report_issue": "Report an issue"
+    "docs": "Docs"
   },
   "bottom_bar": {
     "label": "Barre d'état",
@@ -287,12 +266,7 @@
       "guest_badge": "Invité",
       "guest_badge_hint": "Vous pouvez consulter et commenter les projets partagés avec vous.",
       "involved": "Mes tâches",
-      "shared_projects": "Partagés avec vous",
-      "inbox_view_snoozed": "Voir les reportés",
-      "inbox_view_archived": "Voir les archivées",
-      "my_agents": "Travail de mes agents",
-      "all_issues": "Toutes les tâches",
-      "unread": "Non lues"
+      "shared_projects": "Partagés avec vous"
     },
     "team": {
       "new_agent": "Nouvel agent",

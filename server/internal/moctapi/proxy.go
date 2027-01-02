@@ -245,9 +245,11 @@ func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, identity Identity,
 			return
 		}
 		query.Set("expertId", expert)
-		body, _ = json.Marshal(input)
-		method = http.MethodPost
-		target = "/team/v1/memory/get?" + query.Encode()
+		// Route human UI detail reads through MOCT's read-only GET /memory/:id
+		// endpoint so browsing never increments use_count or resets last_used_at,
+		// while preserving the {records, missing} response shape expected by the UI.
+		p.lookupRecords(w, r.Context(), input.IDs, query)
+		return
 	case "create":
 		if !identity.Admin {
 			writeError(w, http.StatusForbidden, "adding a memory note needs a workspace owner or admin")
@@ -597,10 +599,52 @@ func (p *Proxy) expert(ctx context.Context, identity Identity, requested string,
 	return "multica:agent:" + requested, true
 }
 
+func (p *Proxy) lookupRecords(w http.ResponseWriter, ctx context.Context, ids []string, query url.Values) {
+	seen := make(map[string]struct{}, len(ids))
+	records := make([]json.RawMessage, 0, len(ids))
+	missing := make([]string, 0)
+	encoded := query.Encode()
+	for _, id := range ids {
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		resp, err := p.request(ctx, http.MethodGet, "/team/v1/memory/"+url.PathEscape(id)+"?"+encoded, nil, "")
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "moct backend is unreachable")
+			return
+		}
+		raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		resp.Body.Close()
+		if rerr != nil {
+			writeError(w, http.StatusBadGateway, "failed to read moct response")
+			return
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			missing = append(missing, id)
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(resp.StatusCode)
+			_, _ = w.Write(raw)
+			return
+		}
+		var out struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(raw, &out) != nil || out.ID != id {
+			missing = append(missing, id)
+			continue
+		}
+		records = append(records, json.RawMessage(raw))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"records": records, "missing": missing})
+}
+
 func (p *Proxy) lookup(ctx context.Context, identity Identity, id string) (bool, string, error) {
 	q := url.Values{"workspaceId": {"multica:ws:" + identity.WorkspaceID}, "expertId": {"multica:user:" + identity.ActorID}, "all": {"1"}}
-	body, _ := json.Marshal(map[string][]string{"ids": {id}})
-	resp, err := p.request(ctx, http.MethodPost, "/team/v1/memory/get?"+q.Encode(), body, "")
+	resp, err := p.request(ctx, http.MethodGet, "/team/v1/memory/"+url.PathEscape(id)+"?"+q.Encode(), nil, "")
 	if err != nil {
 		return false, "", err
 	}
@@ -609,21 +653,19 @@ func (p *Proxy) lookup(ctx context.Context, identity Identity, id string) (bool,
 		return false, "", nil
 	}
 	var out struct {
-		Records []struct {
-			ID          string  `json:"id"`
-			WorkspaceID *string `json:"workspaceId"`
-			Home        struct {
-				Kind string `json:"kind"`
-				Ref  string `json:"ref"`
-			} `json:"home"`
-		} `json:"records"`
+		ID          string  `json:"id"`
+		WorkspaceID *string `json:"workspaceId"`
+		Home        struct {
+			Kind string `json:"kind"`
+			Ref  string `json:"ref"`
+		} `json:"home"`
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&out) != nil || len(out.Records) == 0 || out.Records[0].ID != id {
+	if json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&out) != nil || out.ID != id {
 		return false, "", nil
 	}
 	ws := ""
-	if out.Records[0].WorkspaceID != nil {
-		ws = *out.Records[0].WorkspaceID
+	if out.WorkspaceID != nil {
+		ws = *out.WorkspaceID
 	}
 	// M-542 Role-knowledge containment. A null-workspace record homed on an
 	// expert follows that expert across workspaces on moct-be's side, so the
@@ -632,8 +674,8 @@ func (p *Proxy) lookup(ctx context.Context, identity Identity, id string) (bool,
 	// this server can see — a Role from another workspace — stays hidden.
 	// Every other shape keeps the legacy allowance, so existing same-workspace
 	// Agent notes (versions, approve, retract) work exactly as before.
-	if ws == "" && out.Records[0].Home.Kind == "expert" {
-		if expertID, ok := strings.CutPrefix(out.Records[0].Home.Ref, "multica:agent:"); ok && uuid.MatchString(expertID) {
+	if ws == "" && out.Home.Kind == "expert" {
+		if expertID, ok := strings.CutPrefix(out.Home.Ref, "multica:agent:"); ok && uuid.MatchString(expertID) {
 			if identity.RoleInWorkspace != nil {
 				isRole, rerr := identity.RoleInWorkspace(ctx, expertID)
 				if rerr != nil {

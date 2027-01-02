@@ -1,12 +1,15 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
+	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -164,58 +167,132 @@ func classifyMmxRun(status, errText, reason string, messageCount int64) (outcome
 
 // mmxIdentity derives the identity checks the server can source (design §2.6).
 // turn_end_legal is stored as null: ask, plan, wakeup and PR actions are not all
-// visible here. The score uses the design weights of the known checks only
-// (handoff 20, comment 10). A run that never started has nothing to judge.
-func mmxIdentity(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandidatesRow) ([]byte, pgtype.Int4, error) {
+// visible here. Polling <60m is also unchecked. comment_budget_ok and
+// handoff_discipline_ok require an issue_id; without one they stay null.
+// handoff_discipline_ok is false on any assignment to the deprecated lead role,
+// true/false against intake.expected_handoffs when present, and null otherwise.
+// The score uses the design weights of the known checks only (handoff 20,
+// comment 10). A run that never started has nothing to judge.
+func mmxIdentity(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandidatesRow, expectedHandoffs pgtype.Int4) ([]byte, pgtype.Int4, error) {
 	var score pgtype.Int4
 	if !c.StartedAt.Valid || !c.CompletedAt.Valid {
 		return nil, score, nil
 	}
-	var comments, maxLines, leadHandoffs int64
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*),
-			COALESCE(MAX(array_length(string_to_array(rtrim(content, E'\n'), E'\n'), 1)), 0)
-		FROM comment WHERE source_task_id = $1 AND author_type = 'agent' AND type = 'comment'`,
-		c.TaskID).Scan(&comments, &maxLines); err != nil {
-		return nil, score, fmt.Errorf("identity comment budget: %w", err)
+	var commentOK, handoffOK *bool
+	if c.IssueID.Valid {
+		var comments, maxLines int64
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*),
+				COALESCE(MAX(array_length(string_to_array(rtrim(content, E'\n'), E'\n'), 1)), 0)
+			FROM comment WHERE issue_id = $1 AND source_task_id = $2 AND author_type = 'agent' AND type = 'comment'`,
+			c.IssueID, c.TaskID).Scan(&comments, &maxLines); err != nil {
+			return nil, score, fmt.Errorf("identity comment budget: %w", err)
+		}
+		ok := comments <= 1 && maxLines <= 15
+		commentOK = &ok
+
+		var handoffs, leadHandoffs int64
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*),
+				COUNT(*) FILTER (WHERE COALESCE(NULLIF(target.role, ''), target.tier_role) = 'lead')
+			FROM activity_log al
+			LEFT JOIN agent target ON target.id = CASE WHEN al.details->>'to_id' ~ '^[0-9a-fA-F-]{36}$'
+				THEN (al.details->>'to_id')::uuid END
+			WHERE al.issue_id = $1 AND al.action = 'assignee_changed'
+			  AND al.actor_type = 'agent' AND al.actor_id = $2
+			  AND al.created_at >= $3 AND al.created_at <= $4`,
+			c.IssueID, c.AgentID, c.StartedAt, c.CompletedAt).Scan(&handoffs, &leadHandoffs); err != nil {
+			return nil, score, fmt.Errorf("identity handoff discipline: %w", err)
+		}
+		switch {
+		case leadHandoffs > 0:
+			f := false
+			handoffOK = &f
+		case expectedHandoffs.Valid:
+			within := handoffs <= int64(expectedHandoffs.Int32)
+			handoffOK = &within
+		}
 	}
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM activity_log al
-		JOIN agent target ON target.id = CASE WHEN al.details->>'to_id' ~ '^[0-9a-fA-F-]{36}$'
-			THEN (al.details->>'to_id')::uuid END
-		WHERE al.issue_id = $1 AND al.action = 'assignee_changed'
-		  AND al.actor_type = 'agent' AND al.actor_id = $2
-		  AND al.created_at >= $3 AND al.created_at <= $4
-		  AND COALESCE(NULLIF(target.role, ''), target.tier_role) = 'lead'`,
-		c.IssueID, c.AgentID, c.StartedAt, c.CompletedAt).Scan(&leadHandoffs); err != nil {
-		return nil, score, fmt.Errorf("identity handoff discipline: %w", err)
+	var totalWeight, points int32
+	if handoffOK != nil {
+		totalWeight += 20
+		if *handoffOK {
+			points += 20
+		}
 	}
-	commentOK := comments <= 1 && maxLines <= 15
-	handoffOK := leadHandoffs == 0
-	var points int32
-	if handoffOK {
-		points += 20
+	if commentOK != nil {
+		totalWeight += 10
+		if *commentOK {
+			points += 10
+		}
 	}
-	if commentOK {
-		points += 10
+	if totalWeight > 0 {
+		score = pgtype.Int4{Int32: points * 100 / totalWeight, Valid: true}
 	}
 	behavior, err := json.Marshal(map[string]*bool{
-		"comment_budget_ok":     &commentOK,
-		"handoff_discipline_ok": &handoffOK,
+		"comment_budget_ok":     commentOK,
+		"handoff_discipline_ok": handoffOK,
 		"turn_end_legal":        nil,
 	})
 	if err != nil {
 		return nil, score, fmt.Errorf("identity behavior: %w", err)
 	}
-	return behavior, pgtype.Int4{Int32: points * 100 / 30, Valid: true}, nil
+	return behavior, score, nil
+}
+
+// resolveAgentRole prefers the agent's explicit role and falls back to the
+// Role-subtype tier_role. Role-subtype agents leave role NULL, so without the
+// fallback their run scores collapse to an empty agent_role.
+func resolveAgentRole(role, tierRole pgtype.Text) pgtype.Text {
+	if role.Valid && role.String != "" {
+		return role
+	}
+	if tierRole.Valid && tierRole.String != "" {
+		return tierRole
+	}
+	return pgtype.Text{}
+}
+
+type mmxInitContext struct {
+	PrefixSHA   string `json:"prefix_sha256"`
+	TotalTokens *int64 `json:"total_tokens"`
+	InBand      *bool  `json:"in_band"`
+}
+
+func parseMmxInitContext(result []byte) (initHash pgtype.Text, initTokens pgtype.Int8, initBudgetOk pgtype.Bool) {
+	if len(result) == 0 {
+		return initHash, initTokens, initBudgetOk
+	}
+	var wrapper struct {
+		InitContext json.RawMessage `json:"init_context"`
+	}
+	if err := json.Unmarshal(result, &wrapper); err != nil || len(wrapper.InitContext) == 0 {
+		return initHash, initTokens, initBudgetOk
+	}
+	var ic mmxInitContext
+	if err := json.Unmarshal(wrapper.InitContext, &ic); err != nil {
+		return initHash, initTokens, initBudgetOk
+	}
+	if ic.PrefixSHA != "" {
+		initHash = pgtype.Text{String: ic.PrefixSHA, Valid: true}
+	}
+	if ic.TotalTokens != nil {
+		initTokens = pgtype.Int8{Int64: *ic.TotalTokens, Valid: true}
+	}
+	if ic.InBand != nil {
+		initBudgetOk = pgtype.Bool{Bool: *ic.InBand, Valid: true}
+	}
+	return initHash, initTokens, initBudgetOk
 }
 
 func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandidatesRow, now time.Time) error {
 	q := db.New(tx)
 	tier := ""
 	var expectedEffTokens *int64
+	var expectedHandoffs pgtype.Int4
 	intake, err := q.GetMmxTaskIntakeByIssue(ctx, c.IssueID)
 	switch {
 	case err == nil:
 		tier = textOf(intake.ComplexityTier)
+		expectedHandoffs = intake.ExpectedHandoffs
 		if intake.ExpectedEffTokens.Valid && intake.ExpectedEffTokens.Int64 > 0 {
 			v := intake.ExpectedEffTokens.Int64
 			expectedEffTokens = &v
@@ -250,12 +327,26 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		return err
 	}
 
+	// Runtime provider determines whether skill loads are observable in
+	// task_message tool-use rows (M-1337).
+	provider := ""
+	if c.RuntimeID.Valid {
+		rt, err := q.GetAgentRuntime(ctx, c.RuntimeID)
+		switch {
+		case err == nil:
+			provider = strings.ToLower(strings.TrimSpace(rt.Provider))
+		case errors.Is(err, pgx.ErrNoRows):
+		default:
+			return fmt.Errorf("runtime: %w", err)
+		}
+	}
+
 	role := pgtype.Text{}
 	if c.AgentID.Valid {
 		agent, err := q.GetAgent(ctx, c.AgentID)
 		switch {
 		case err == nil:
-			role = agent.Role
+			role = resolveAgentRole(agent.Role, agent.TierRole)
 		case errors.Is(err, pgx.ErrNoRows):
 		default:
 			return fmt.Errorf("agent: %w", err)
@@ -264,12 +355,15 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 
 	// Timing from agent_task_queue. Active worktime is the run wall clock
 	// (no pause tracking exists yet).
-	var queueSec, wallSec, ttfoSec pgtype.Float8
+	var queueSec, wallSec, ttfoSec, worktimeRatio pgtype.Float8
 	if c.DispatchedAt.Valid && c.CreatedAt.Valid {
 		queueSec = secondsF8(c.DispatchedAt.Time.Sub(c.CreatedAt.Time))
 	}
 	if c.StartedAt.Valid && c.CompletedAt.Valid {
 		wallSec = secondsF8(c.CompletedAt.Time.Sub(c.StartedAt.Time))
+	}
+	if !infra && wallSec.Valid && wallSec.Float64 > 0 && hasBudget && budget.WorktimeMin > 0 {
+		worktimeRatio = pgtype.Float8{Float64: (wallSec.Float64 / 60.0) / budget.WorktimeMin, Valid: true}
 	}
 	if c.StartedAt.Valid && msgs.FirstOutputAt.Valid {
 		ttfoSec = secondsF8(msgs.FirstOutputAt.Time.Sub(c.StartedAt.Time))
@@ -294,7 +388,7 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 	if err != nil {
 		return err
 	}
-	if cost.Valid && hasBudget && budget.Weight > 0 {
+	if !infra && cost.Valid && hasBudget && budget.Weight > 0 {
 		costPerCx = pgtype.Float8{Float64: cost.Float64 / budget.Weight, Valid: true}
 	}
 
@@ -325,12 +419,14 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		turnsCount = pgtype.Int4{Int32: int32(steps.Turns), Valid: true}
 		stepsCount = pgtype.Int4{Int32: int32(steps.StepRows), Valid: true}
 		compactions = pgtype.Int4{Int32: int32(steps.Compactions), Valid: true}
-		if hasBudget && steps.Turns > 0 {
+		if !infra && hasBudget && steps.Turns > 0 {
 			turnsRatio = pgtype.Float8{Float64: float64(budget.Turns) / float64(steps.Turns), Valid: true}
 		}
 	}
 
-	// Tools and MCP servers come from task_message tool-use rows.
+	// Tools and MCP servers come from task_message tool-use rows only.
+	// Attached MCP servers remain in context_manifest_json (the receipt).
+	// Unobservable providers (freebuff, opencode, unknown) store NULL.
 	toolCounts := map[string]int64{}
 	mcpSet := map[string]struct{}{}
 	for _, t := range toolRows {
@@ -339,16 +435,24 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 			mcpSet[s] = struct{}{}
 		}
 	}
-	for _, s := range receipt.MCPServers {
-		if s != "" {
+	var mcpServers []string
+	if msgs.TotalMessages > 0 && mmxProviderHasObservableMCPCalls(provider) {
+		mcpInputs, err := listMmxTaskCallMCPToolInputs(ctx, tx, c.TaskID)
+		if err != nil {
+			return fmt.Errorf("call_mcp_tool inputs: %w", err)
+		}
+		callMCPServers, mcpMissing := extractMCPServersFromCallMCPToolInputs(mcpInputs)
+		for _, s := range callMCPServers {
 			mcpSet[s] = struct{}{}
 		}
+		if !mcpMissing || len(mcpSet) > 0 {
+			mcpServers = make([]string, 0, len(mcpSet))
+			for s := range mcpSet {
+				mcpServers = append(mcpServers, s)
+			}
+			sort.Strings(mcpServers)
+		}
 	}
-	mcpServers := make([]string, 0, len(mcpSet))
-	for s := range mcpSet {
-		mcpServers = append(mcpServers, s)
-	}
-	sort.Strings(mcpServers)
 	toolsJSON, err := json.Marshal(toolCounts)
 	if err != nil {
 		return fmt.Errorf("tools json: %w", err)
@@ -377,17 +481,30 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 	var skillsLoaded pgtype.Int4
 	var skillsLoadedNames []string
 	var skillUtilRatio pgtype.Float8
-	if msgs.TotalMessages > 0 {
-		skillInputs, err := q.ListMmxTaskSkillToolInputs(ctx, c.TaskID)
+	if msgs.TotalMessages > 0 && mmxProviderHasObservableSkillLoads(provider) {
+		toolCalls, err := listMmxTaskSkillToolCalls(ctx, tx, c.TaskID)
 		if err != nil {
-			return fmt.Errorf("skill tool inputs: %w", err)
+			return fmt.Errorf("skill tool calls: %w", err)
 		}
-		skillsLoadedNames = extractSkillNamesFromInputs(skillInputs)
-		skillsLoaded = pgtype.Int4{Int32: int32(len(skillsLoadedNames)), Valid: true}
-		if skillsInjected.Valid && skillsInjected.Int32 > 0 {
-			ratio := clampFloat(float64(len(skillsLoadedNames))/float64(skillsInjected.Int32), 0, 1)
-			skillUtilRatio = pgtype.Float8{Float64: ratio, Valid: true}
+		names, missingInput := extractSkillNamesFromToolCallsWithMissing(toolCalls)
+		if !missingInput || len(names) > 0 {
+			skillsLoadedNames = names
+			skillsLoaded = pgtype.Int4{Int32: int32(len(skillsLoadedNames)), Valid: true}
+			if skillsInjected.Valid && skillsInjected.Int32 > 0 {
+				ratio := clampFloat(float64(len(skillsLoadedNames))/float64(skillsInjected.Int32), 0, 1)
+				skillUtilRatio = pgtype.Float8{Float64: ratio, Valid: true}
+			}
 		}
+	}
+
+	identityBehavior, identityScore, err := mmxIdentity(ctx, tx, c, expectedHandoffs)
+	if err != nil {
+		return err
+	}
+	var identityVal *float64
+	if identityScore.Valid {
+		v := float64(identityScore.Int32)
+		identityVal = &v
 	}
 
 	// Scoring. Components not sourced above stay nil and drop out.
@@ -399,6 +516,7 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		TurnsCount:        turnsPtr,
 		ExpectedEffTokens: expectedEffTokens,
 		EffectiveTokens:   effective,
+		Identity:          identityVal,
 		ModelQuality:      modelQ,
 	}
 	if hasBudget {
@@ -406,11 +524,6 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		in.ExpectedTurns = budget.Turns
 	}
 	out := ScoreRun(in)
-
-	identityBehavior, identityScore, err := mmxIdentity(ctx, tx, c)
-	if err != nil {
-		return err
-	}
 
 	outcomeClass := pgtype.Text{}
 	switch {
@@ -421,6 +534,8 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 	case outcome != "":
 		outcomeClass = pgtype.Text{String: outcome, Valid: true}
 	}
+
+	initHash, initContextTokens, initBudgetOk := parseMmxInitContext(c.Result)
 
 	params := db.UpsertMmxRunScoreParams{
 		TaskID:                c.TaskID,
@@ -433,10 +548,12 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		ModelQuality:          modelQText,
 		WarmSession:           warm,
 		ComplexityTier:        textOrNull(tier),
+		InitHash:              initHash,
 		ContextManifestJson:   manifest,
 		QueueWaitSec:          queueSec,
 		WallClockSec:          wallSec,
 		ActiveWorktimeSec:     wallSec,
+		WorktimeRatio:         worktimeRatio,
 		TimeToFirstOutputSec:  ttfoSec,
 		InputTokens:           inputTok,
 		OutputTokens:          outputTok,
@@ -447,6 +564,8 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		CostUsdEst:            cost,
 		CostModel:             costModel,
 		CostPerComplexity:     costPerCx,
+		InitContextTokens:     initContextTokens,
+		InitBudgetOk:          initBudgetOk,
 		TurnsCount:            turnsCount,
 		StepsCount:            stepsCount,
 		TurnsRatio:            turnsRatio,
@@ -548,17 +667,202 @@ func loadMmxReceipt(ctx context.Context, q *db.Queries, taskID pgtype.UUID) (mmx
 	return v, true, nil
 }
 
-// extractSkillNamesFromInputs returns sorted, deduplicated skill names from
-// Skill tool-use JSONB inputs using the same key priority as wecom.skillFragment.
-func extractSkillNamesFromInputs(inputs [][]byte) []string {
+// mmxProviderHasObservableSkillLoads reports whether task_message tool-use
+// rows for the given runtime provider can observe skill loads (M-1337).
+// Verified providers:
+//   - claude:      Skill tool, Bash (`multica skill catalog load`), Read (`.../SKILL.md`)
+//   - codebuddy:   Skill tool, Bash (`multica skill catalog load`), Read (`.../SKILL.md`)
+//   - dsh:         skill tool, bash (`multica skill catalog load`), read/read_file (`.../SKILL.md`)
+//   - antigravity: run_command (`multica skill catalog load`), read_file (`.../SKILL.md`)
+//   - opencode:    bash (`multica skill catalog load`), read (`.../SKILL.md`)
+//   - codebuddy:   also emits `run_terminal_command` (`command`) and `read_files` (`paths[].path`)
+//
+// Unobservable / excluded:
+//   - freebuff:    native freebuff only emits MessageText/MessageThinking (no MessageToolUse)
+//   - "":          unknown runtime provider
+func mmxProviderHasObservableSkillLoads(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "claude", "codebuddy", "dsh", "antigravity", "opencode":
+		return true
+	default:
+		return false
+	}
+}
+
+// mmxProviderHasObservableMCPCalls reports whether task_message tool-use rows
+// for the given runtime provider have verified MCP server attribution (M-1337).
+//   - claude, codebuddy, dsh: `mcp__<server>__<tool>` / `mcp:<server>:<tool>`
+//   - antigravity:            `call_mcp_tool` input `ServerName`
+//
+// Unobservable / unverified (store NULL):
+//   - freebuff: native freebuff emits no MessageToolUse
+//   - opencode: MCP tool naming not yet verified on live runs
+//   - "":       unknown runtime provider
+func mmxProviderHasObservableMCPCalls(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "claude", "codebuddy", "dsh", "antigravity":
+		return true
+	default:
+		return false
+	}
+}
+
+type mmxSkillToolCall struct {
+	Tool  string
+	Input []byte
+}
+
+func listMmxTaskSkillToolCalls(ctx context.Context, tx pgx.Tx, taskID pgtype.UUID) ([]mmxSkillToolCall, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT COALESCE(tool, '')::text, input
+		FROM task_message
+		WHERE task_id = $1
+		  AND type = 'tool_use'
+		  AND tool IN ('Skill', 'skill', 'Bash', 'bash', 'run_command', 'shell', 'run_terminal_command', 'Read', 'read', 'read_file', 'read_files', 'view_file', 'ReadFile', 'View')
+		ORDER BY seq ASC`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []mmxSkillToolCall
+	for rows.Next() {
+		var tc mmxSkillToolCall
+		if err := rows.Scan(&tc.Tool, &tc.Input); err != nil {
+			return nil, err
+		}
+		out = append(out, tc)
+	}
+	return out, rows.Err()
+}
+
+func listMmxTaskCallMCPToolInputs(ctx context.Context, tx pgx.Tx, taskID pgtype.UUID) ([][]byte, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT input
+		FROM task_message
+		WHERE task_id = $1
+		  AND type = 'tool_use'
+		  AND tool = 'call_mcp_tool'
+		ORDER BY seq ASC`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out [][]byte
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		out = append(out, raw)
+	}
+	return out, rows.Err()
+}
+
+func isEmptyJSONInput(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}"))
+}
+
+// extractMCPServersFromCallMCPToolInputs returns sorted, deduplicated server
+// names from Antigravity `call_mcp_tool` inputs and reports whether any row
+// had an empty/missing input.
+func extractMCPServersFromCallMCPToolInputs(inputs [][]byte) ([]string, bool) {
 	seen := make(map[string]struct{}, len(inputs))
+	missing := false
 	for _, raw := range inputs {
-		var m map[string]any
-		if err := json.Unmarshal(raw, &m); err != nil {
+		if isEmptyJSONInput(raw) {
+			missing = true
 			continue
 		}
-		if name := skillNameFromInput(m); name != "" {
-			seen[name] = struct{}{}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil || len(m) == 0 {
+			missing = true
+			continue
+		}
+		for _, key := range []string{"ServerName", "server_name", "server"} {
+			if v, ok := m[key].(string); ok {
+				if s := strings.TrimSpace(v); s != "" {
+					seen[s] = struct{}{}
+					break
+				}
+			}
+		}
+	}
+	servers := make([]string, 0, len(seen))
+	for s := range seen {
+		servers = append(servers, s)
+	}
+	sort.Strings(servers)
+	return servers, missing
+}
+
+var skillCatalogLoadRe = regexp.MustCompile(`\bskill\s+catalog\s+load\s+(?:--[a-z-]+\s+)*['"]?([A-Za-z0-9._-]+)['"]?`)
+
+// extractSkillNamesFromToolCalls returns sorted, deduplicated skill names from
+// Skill/skill tool calls, shell `skill catalog load <name>` commands, and
+// direct reads of `<skill-name>/SKILL.md` files. Always returns a non-nil slice.
+func extractSkillNamesFromToolCalls(calls []mmxSkillToolCall) []string {
+	names, _ := extractSkillNamesFromToolCallsWithMissing(calls)
+	return names
+}
+
+// extractSkillNamesFromToolCallsWithMissing also reports whether any candidate
+// tool-use row had an empty or missing input payload (e.g. antigravity rows
+// with `{}` or NULL input), so callers can store NULL instead of 0 when no
+// load was found.
+func extractSkillNamesFromToolCallsWithMissing(calls []mmxSkillToolCall) ([]string, bool) {
+	seen := make(map[string]struct{}, len(calls))
+	missing := false
+	for _, tc := range calls {
+		if isEmptyJSONInput(tc.Input) {
+			missing = true
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal(tc.Input, &m); err != nil || len(m) == 0 {
+			missing = true
+			continue
+		}
+		switch tc.Tool {
+		case "Skill", "skill":
+			if name := skillNameFromInput(m); name != "" {
+				seen[name] = struct{}{}
+			}
+		case "Bash", "bash", "run_command", "shell", "run_terminal_command":
+			for _, key := range []string{"command", "CommandLine", "cmd"} {
+				if cmd, ok := m[key].(string); ok && cmd != "" {
+					for _, match := range skillCatalogLoadRe.FindAllStringSubmatch(cmd, -1) {
+						if name := strings.TrimSpace(match[1]); name != "" && !strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "<") {
+							seen[name] = struct{}{}
+						}
+					}
+				}
+			}
+		case "Read", "read", "read_file", "view_file", "ReadFile", "View":
+			for _, key := range []string{"file_path", "path", "Path", "filePath"} {
+				if p, ok := m[key].(string); ok && p != "" {
+					if name := skillNameFromPath(p); name != "" {
+						seen[name] = struct{}{}
+					}
+				}
+			}
+		case "read_files":
+			if items, ok := m["paths"].([]any); ok {
+				for _, item := range items {
+					switch v := item.(type) {
+					case string:
+						if name := skillNameFromPath(v); name != "" {
+							seen[name] = struct{}{}
+						}
+					case map[string]any:
+						if p, ok := v["path"].(string); ok && p != "" {
+							if name := skillNameFromPath(p); name != "" {
+								seen[name] = struct{}{}
+							}
+						}
+					}
+				}
+			}
 		}
 	}
 	names := make([]string, 0, len(seen))
@@ -566,7 +870,29 @@ func extractSkillNamesFromInputs(inputs [][]byte) []string {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	return names
+	return names, missing
+}
+
+func skillNameFromPath(p string) string {
+	clean := path.Clean(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"))
+	if path.Base(clean) != "SKILL.md" {
+		return ""
+	}
+	dir := path.Base(path.Dir(clean))
+	if dir == "." || dir == "/" || dir == "" {
+		return ""
+	}
+	return dir
+}
+
+// extractSkillNamesFromInputs returns sorted, deduplicated skill names from
+// Skill tool-use JSONB inputs using the same key priority as wecom.skillFragment.
+func extractSkillNamesFromInputs(inputs [][]byte) []string {
+	calls := make([]mmxSkillToolCall, len(inputs))
+	for i, raw := range inputs {
+		calls[i] = mmxSkillToolCall{Tool: "Skill", Input: raw}
+	}
+	return extractSkillNamesFromToolCalls(calls)
 }
 
 func skillNameFromInput(input map[string]any) string {

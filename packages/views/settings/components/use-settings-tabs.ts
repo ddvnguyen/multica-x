@@ -214,6 +214,10 @@ export function useVisibleSettingsTabs({
                 adminOnly: true,
                 wide: true,
               }),
+              entry("features-releases", tMoct(($) => $.settings.page.tabs.features_releases), SlidersHorizontal, {
+                wide: true,
+                adminOnly: true,
+              }),
               ...(secretScanning
                 ? [
                     entry(

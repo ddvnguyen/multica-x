@@ -83,8 +83,8 @@ type Client struct {
 	httpClient *http.Client
 	now        func() time.Time
 
-	mu            sync.Mutex
-	installations map[string]installationEntry
+	mu               sync.Mutex
+	installations    map[string]installationEntry
 	botUserIDByLogin map[string]int64
 }
 

@@ -50,7 +50,8 @@ import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 import type { AgentSkillRef } from "@multica/core/types";
 import { shouldAutoLink } from "@multica/ui/markdown/linkify";
 import { BaseMentionExtension } from "./mention-extension";
-import { createMentionSuggestion, createTierPickExtension, type MentionItem } from "./mention-suggestion";
+import { createMentionSuggestion, type MentionItem } from "./mention-suggestion";
+import { createTierPickExtension } from "./mmx/tier-pick-suggestion";
 import {
   createIssueIdentifierAutolinkExtension,
   type IssueIdentifierResolver,

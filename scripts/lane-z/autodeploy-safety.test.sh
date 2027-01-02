@@ -132,6 +132,11 @@ case "$1 $2" in
 esac
 EOF
 chmod +x "$SANDBOX/mock-bin/gh"
+cat > "$SANDBOX/mock-bin/df" <<'EOF'
+#!/usr/bin/env bash
+printf 'Avail\n100G\n'
+EOF
+chmod +x "$SANDBOX/mock-bin/df"
 
 CURRENT_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 TARGET_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -206,8 +211,8 @@ test "$rc" -ne 0
 test "$(cat "$TEST_LANE_ROOT/data/autodeploy.failed")" = "$TARGET_SHA"
 # Full deploy path under mocks: staged installs, migration (mocked), switch,
 # health (mocked), report. Only podman (DB), systemctl (units) and curl (HTTP)
-# are mocked — jq, df, gh and the rest are real so date math, release.json
-# reads and sha comparisons exercise the production code paths.
+# are mocked (plus df in mock-bin so autodeploy.sh does not require
+# /mnt/workspace on ubuntu-latest) — jq, gh and the rest exercise production paths.
 new_lane full
 export TEST_COMPARE_STATUS=ahead TEST_FAIL_DOWNLOAD=0
 mkdir -p "$SANDBOX/mock-full"

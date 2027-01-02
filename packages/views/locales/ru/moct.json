@@ -725,5 +725,121 @@
     "skills": "Skills",
     "agents": "Agents",
     "needs_setup": "needs setup"
+  },
+  "agents": {
+    "profile_card": {
+      "tier_label": "Уровень"
+    },
+    "task_failure": {
+      "reasons": {
+        "tier_exhausted": "Не было свободного уровня модели",
+        "prompt_policy_refused": "Провайдер отклонил ход по правилам использования",
+        "lease_expired_no_extension": "Run stopped after its 30-minute lease expired without an extension",
+        "agent_error_turn_interrupted": "Ход агента прерван"
+      }
+    }
+  },
+  "chat": {
+    "window": {
+      "tier": {
+        "tier_for_next_turn": "Тир для следующего хода"
+      }
+    }
+  },
+  "editor": {
+    "mention": {
+      "tier_disabled": "Отключён",
+      "tier_owner_only": "Только владелец",
+      "tier_list_label": "Тиры",
+      "tier_auto": "Авто (выбирает резолвер)"
+    }
+  },
+  "layout": {
+    "nav": {
+      "decisions": "Решения",
+      "threads": "Threads"
+    },
+    "rail": {
+      "decisions": "Решить",
+      "owner_online": "Владелец в сети",
+      "owner_offline": "Владелец не в сети",
+      "owner_presence_unknown": "Статус владельца неизвестен",
+      "report_issue": "Report an issue"
+    }
+  },
+  "modals": {
+    "feedback": {
+      "toast_open_issue": "Open {{identifier}}",
+      "report_type": "Type",
+      "report_type_aria": "Report type",
+      "report_severity": "Severity",
+      "report_severity_aria": "Severity (optional)",
+      "report_include_screenshot": "Include screenshot",
+      "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
+      "report_include_logs": "Include recent errors and API calls"
+    }
+  },
+  "runtimes": {
+    "session_policy": {
+      "title": "Управление сессиями",
+      "runtime_hint": "Значения, которые наследует каждый агент этого рантайма. Агент может переопределить любое поле.",
+      "agent_hint": "Пустые поля наследуют значение рантайма. Очистите поле, чтобы снова наследовать его.",
+      "capability": {
+        "resume": "Возобновление",
+        "cache_write": "Запись кэша",
+        "auto_compact": "Автосжатие",
+        "fork": "Тёплое ветвление"
+      },
+      "capability_wired": "Подключено для этого harness",
+      "capability_not_wired": "Хранится в политике; этот harness пока это не подключает",
+      "field": {
+        "policy": "Политика сессии",
+        "policy_hint": "Как новый запуск использует предыдущую сессию.",
+        "scope": "Область сессии",
+        "scope_hint": "Принадлежит ли сессия задаче или ветке.",
+        "resume_max_idle_minutes": "Окно простоя для возобновления",
+        "resume_hint": "Сколько времени простаивающую сессию можно возобновить. 0 — никогда.",
+        "cache_write_policy": "TTL записи кэша",
+        "cache_write_hint": "TTL записи кэша, который запрашивает harness. Только Claude.",
+        "fork_when_warm": "Ветвить при прогреве",
+        "fork_hint": "Начинать новую ветку из тёплой сессии. По умолчанию включено только для ветвления в новой ветке.",
+        "fork_max_idle_minutes": "Предел прогрева для ветвления",
+        "fork_max_idle_hint": "Более старая сессия не ветвится. Пусто — следует TTL кэша.",
+        "context_ceiling_tokens": "Потолок контекста",
+        "ceiling_hint": "Сессия выше этого числа токенов не возобновляется.",
+        "auto_compact_tokens": "Автосжатие при",
+        "auto_compact_hint": "Claude и Codex сжимаются при этом числе токенов. Ограничивается потолком."
+      },
+      "modes": {
+        "always_new": "Всегда новая",
+        "resume_within_window": "Возобновлять в окне",
+        "fork_on_new_thread": "Ветвить в новой ветке",
+        "always_resume": "Всегда возобновлять"
+      },
+      "binding": {
+        "issue": "Задача",
+        "thread": "Ветка"
+      },
+      "cache": {
+        "provider_default": "По умолчанию провайдера",
+        "5m": "5 минут",
+        "1h": "1 час",
+        "off": "Выкл."
+      },
+      "unit": {
+        "minutes": "мин",
+        "tokens": "токенов"
+      },
+      "inherit_option": "Наследовать ({{value}})",
+      "inherit_short": "Наследовать",
+      "use_inherited": "Использовать наследуемое",
+      "overrides_set": "Переопределено полей: {{count}}",
+      "inheriting_all": "Всё наследуется",
+      "reset_agent": "Сбросить к наследуемому",
+      "reset_runtime": "Очистить значения рантайма",
+      "on": "Вкл.",
+      "off": "Выкл.",
+      "save_failed": "Не удалось обновить политику сессии"
+    }
   }
 }

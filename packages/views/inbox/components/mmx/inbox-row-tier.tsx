@@ -9,10 +9,10 @@ import { useT } from "../../../i18n";
  * decision); a two-line row has room for the badge.
  */
 export function InboxRowTier({ stamp, compact }: { stamp?: IssueLatestRunStamp | null; compact: boolean }) {
-  const { t } = useT("agents");
+  const { t } = useT("moct");
   if (!stamp || (!stamp.tier_id && !stamp.tier_name)) return null;
   if (!compact) return <LatestRunTierBadge stamp={stamp} />;
-  const label = `${t(($) => $.profile_card.tier_label)}: ${stamp.tier_name || stamp.tier_id?.slice(0, 8)}`;
+  const label = `${t(($) => $.agents.profile_card.tier_label)}: ${stamp.tier_name || stamp.tier_id?.slice(0, 8)}`;
   return (
     <span title={label} className="flex shrink-0 items-center text-muted-foreground">
       <Info aria-hidden className="size-3.5" />

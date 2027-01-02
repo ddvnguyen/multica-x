@@ -683,3 +683,23 @@ func TestMemoryNoteUnauthorizedIsActionableToolError(t *testing.T) {
 		t.Fatalf("server stopped serving after 401: %+v", frames[1].Error)
 	}
 }
+
+func TestMemoryUpdateForwardsConflictsWith(t *testing.T) {
+	for args, want := range map[string]string{
+		`"conflictsWith":["mem_2"]`: `["mem_2"]`,
+		`"conflictsWith":[]`:        `[]`,
+		`"priority":5`:              ``,
+	} {
+		var got map[string]json.RawMessage
+		client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewDecoder(r.Body).Decode(&got)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "mem_1"})
+		})
+		drive(t, client, testScope(),
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_update","arguments":{"id":"mem_1","baseVersion":1,`+args+`}}}`)
+		if string(got["conflictsWith"]) != want {
+			t.Errorf("%s: conflictsWith = %s, want %s", args, got["conflictsWith"], want)
+		}
+	}
+}

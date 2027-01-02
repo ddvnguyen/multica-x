@@ -22,6 +22,35 @@ import (
 // maxMmxRunScoreListLimit caps the run-scores list page size (M-1278).
 const maxMmxRunScoreListLimit = 100
 
+// maxMmxMetricsWindow caps the query window for rollup and skill-tool usage endpoints (M-1350).
+const maxMmxMetricsWindow = 90 * 24 * time.Hour
+
+func parseMmxMetricsWindow(r *http.Request, defaultLookback time.Duration) (time.Time, pgtype.Timestamptz, error) {
+	since := time.Now().Add(-defaultLookback)
+	if v := r.URL.Query().Get("since"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			since = t
+		}
+	}
+	until := pgtype.Timestamptz{}
+	if v := r.URL.Query().Get("until"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			until = pgtype.Timestamptz{Time: t, Valid: true}
+		}
+	}
+	end := time.Now()
+	if until.Valid {
+		end = until.Time
+		if until.Time.Before(since) {
+			return time.Time{}, pgtype.Timestamptz{}, errors.New("until must be after since")
+		}
+	}
+	if end.Sub(since) > maxMmxMetricsWindow {
+		return time.Time{}, pgtype.Timestamptz{}, errors.New("time window must not exceed 90 days")
+	}
+	return since, until, nil
+}
+
 // RegisterMmxRunScoringRoutes registers M-1240 routes on a workspace router.
 func (h *Handler) RegisterMmxRunScoringRoutes(r chi.Router) {
 	r.With(h.RequireMmxRunScoring).Get("/issues/{issueId}/intake", h.getMmxTaskIntake)
@@ -252,17 +281,10 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "view must be summary or cells")
 		return
 	}
-	since := time.Now().Add(-24 * time.Hour)
-	if v := r.URL.Query().Get("since"); v != "" {
-		if t, err := time.Parse(time.RFC3339, v); err == nil {
-			since = t
-		}
-	}
-	until := pgtype.Timestamptz{}
-	if v := r.URL.Query().Get("until"); v != "" {
-		if t, err := time.Parse(time.RFC3339, v); err == nil {
-			until = pgtype.Timestamptz{Time: t, Valid: true}
-		}
+	since, until, err := parseMmxMetricsWindow(r, 24*time.Hour)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	type runRow struct {
@@ -302,7 +324,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		r.complexity_tier, r.infra_failure, r.fast_path, r.outcome_class, r.raw_score, r.model_adj_score,
 		r.harness_lift, r.retro_adjustment, r.worktime_ratio, r.cost_per_complexity,
 		r.turns_ratio, r.identity_score, r.ci_first_pass, r.mcp_servers_used,
-		r.skills_loaded_names, r.context_manifest_json,
+		r.skills_loaded_names, CASE WHEN r.scoring_version >= $5 THEN r.context_manifest_json END,
 		(r.context_manifest_json IS NOT NULL AND r.context_manifest_json <> '{}'::jsonb),
 		(r.skills_loaded_names IS NOT NULL),
 		(r.mcp_servers_used IS NOT NULL),
@@ -313,7 +335,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		  AND r.created_at >= $2
 		  AND ($3::timestamptz IS NULL OR r.created_at < $3)
 		  AND ($4::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY($4::uuid[])))`
-	rrows, err := h.DB.Query(r.Context(), q, wsID, pgtype.Timestamptz{Time: since, Valid: true}, until, hidden.Param())
+	rrows, err := h.DB.Query(r.Context(), q, wsID, pgtype.Timestamptz{Time: since, Valid: true}, until, hidden.Param(), int32(service.MmxScoringVersion))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "rollup failed")
 		slog.Error("rollup query failed", "err", err)
@@ -533,20 +555,29 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			role = "unknown"
 		}
 		bucket := qualityBucket(rr.ModelQuality)
-		k := ckey{tier, role, bucket}
-		ca := getCell(k)
-		ca.TotalRuns++
 		totalRuns++
 		if rr.InfraFailure {
-			ca.InfraFailures++
 			infraFailures++
 		} else {
-			ca.AgentRuns++
 			agentRunsTotal++
 		}
 		if rr.OutcomeClass == "agent_failure" && !rr.InfraFailure {
-			ca.AgentFailures++
 			agentFailures++
+		}
+		if rr.DigestBypassOk.Valid {
+			addMetric(&digest, rr.DigestBypassOk.Bool)
+		}
+
+		k := ckey{tier, role, bucket}
+		ca := getCell(k)
+		ca.TotalRuns++
+		if rr.InfraFailure {
+			ca.InfraFailures++
+		} else {
+			ca.AgentRuns++
+		}
+		if rr.OutcomeClass == "agent_failure" && !rr.InfraFailure {
+			ca.AgentFailures++
 		}
 		if rr.FastPath {
 			ca.FastPathRuns++
@@ -558,7 +589,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		if rr.ModelAdjScore.Valid && !rr.InfraFailure {
 			addMetric(&ca.ModelAdjScore, int(rr.ModelAdjScore.Int32))
 		}
-		if rr.HarnessLift.Valid {
+		if rr.HarnessLift.Valid && !rr.InfraFailure {
 			addMetric(&ca.Lift, int(rr.HarnessLift.Int32))
 		}
 		if rr.RawScore.Valid && !rr.InfraFailure {
@@ -568,29 +599,27 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			}
 			addMetric(&ca.AdjustedScore, int(adj))
 		}
-		if rr.WorktimeRatio.Valid {
+		if rr.WorktimeRatio.Valid && !rr.InfraFailure {
 			addMetric(&ca.WorktimeRatio, rr.WorktimeRatio.Float64)
 		}
-		if rr.CostPerComplexity.Valid {
+		if rr.CostPerComplexity.Valid && !rr.InfraFailure {
 			addMetric(&ca.CostPerComplexity, rr.CostPerComplexity.Float64)
 		}
-		if rr.TurnsRatio.Valid {
+		if rr.TurnsRatio.Valid && !rr.InfraFailure {
 			addMetric(&ca.TurnsRatio, rr.TurnsRatio.Float64)
 		}
-		if rr.IdentityScore.Valid {
+		if rr.IdentityScore.Valid && !rr.InfraFailure {
 			addMetric(&ca.IdentityScore, int(rr.IdentityScore.Int32))
 		}
-		if rr.CiFirstPass.Valid {
+		if rr.CiFirstPass.Valid && !rr.InfraFailure {
 			addMetric(&ca.FirstPassClean, rr.CiFirstPass.Bool)
 		}
-		if rr.DigestBypassOk.Valid {
-			addMetric(&digest, rr.DigestBypassOk.Bool)
-		}
 
-		// Skills/MCP attribution needs a receipt (for injected/attached) and
-		// an observable run column (for loaded/used). A run missing either is
-		// left out of BOTH numbers for that dimension.
-		if rr.HasReceipt {
+		// Skills/MCP attribution needs a receipt (for injected/attached),
+		// an observable run column (for loaded/used), and the current
+		// scoring version (M-1337) so legacy v1 rows with receipt-unioned
+		// mcp_servers_used or unobservable 0 skill loads never feed prune_set.
+		if rr.HasReceipt && rr.ScoringVersion.Valid && int(rr.ScoringVersion.Int32) >= service.MmxScoringVersion {
 			if receipt, ok := parseMmxContextReceipt(rr.ContextManifest); ok {
 				if rr.SkillsObservable {
 					if skillsByRole[role] == nil {
@@ -662,7 +691,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 				Lift                                metric
 			}{ModelID: rr.ModelID, Role: role, InitBucket: initB, L5Bucket: l5B}
 		}
-		if rr.HarnessLift.Valid {
+		if rr.HarnessLift.Valid && !rr.InfraFailure {
 			addMetric(&contextCells[ck].Lift, int(rr.HarnessLift.Int32))
 		}
 
@@ -773,7 +802,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 	// non-hidden projects. Best-effort; an empty map when the query fails.
 	activeWipByRole := map[string]any{}
 	awRows, awErr := h.DB.Query(r.Context(), `
-		SELECT COALESCE(NULLIF(a.role, ''), 'unknown')::text, COUNT(*)::bigint
+		SELECT COALESCE(NULLIF(a.role, ''), NULLIF(a.tier_role, ''), 'unknown')::text, COUNT(*)::bigint
 		FROM agent_task_queue q
 		JOIN agent a ON a.id = q.agent_id
 		LEFT JOIN issue i ON i.id = q.issue_id
@@ -1157,57 +1186,92 @@ func (h *Handler) listMmxRunScores(w http.ResponseWriter, r *http.Request) {
 	if tier != nil {
 		tierText = pgtype.Text{String: *tier, Valid: true}
 	}
-	rows, err := h.Queries.ListMmxRunScores(r.Context(), db.ListMmxRunScoresParams{
-		WorkspaceID:      wsID,
-		IssueID:          issueID,
-		AgentRole:        roleText,
-		ComplexityTier:   tierText,
-		Since:            sinceTS,
-		HiddenProjectIds: hidden.Param(),
-		IssueIds:         issueIDs,
-		TaskIds:          taskIDs,
-		LimitCount:       int32(limit),
-	})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "list failed")
-		return
-	}
 	summaryOnly := r.URL.Query().Get("summary_only") != "false"
-	out := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		m := map[string]any{
-			"task_id":         uuidToString(row.TaskID),
-			"issue_id":        uuidToStringPtr(row.IssueID),
-			"workspace_id":    uuidToString(row.WorkspaceID),
-			"agent_role":      nullableText(row.AgentRole),
-			"model_quality":   nullableText(row.ModelQuality),
-			"complexity_tier": nullableText(row.ComplexityTier),
-			"raw_score":       nullableInt4(row.RawScore),
-			// base_score is the unadjusted score; retro_adjustment is the issue's
-			// cumulative retro value carried on this row (0 on other rows of the
-			// issue); adjusted_score is base + retro, NULL while unscored.
-			"base_score":       nullableInt4(row.RawScore),
-			"retro_adjustment": nullableInt4(row.RetroAdjustment),
-			"adjusted_score":   adjustedScore(row.RawScore, row.RetroAdjustment),
-			"expected_score":   nullableInt4(row.ExpectedScore),
-			"harness_lift":     nullableInt4(row.HarnessLift),
-			"model_adj_score":  nullableInt4(row.ModelAdjScore),
-			"model_fit":        nullableText(row.ModelFit),
-			"infra_failure":    row.InfraFailure,
-			"identity_score":   nullableInt4(row.IdentityScore),
-			"created_at":       row.CreatedAt.Time.Format(time.RFC3339),
+	out := make([]map[string]any, 0)
+	if summaryOnly {
+		rows, err := h.Queries.ListMmxRunScoreSummaries(r.Context(), db.ListMmxRunScoreSummariesParams{
+			WorkspaceID:      wsID,
+			IssueID:          issueID,
+			AgentRole:        roleText,
+			ComplexityTier:   tierText,
+			Since:            sinceTS,
+			HiddenProjectIds: hidden.Param(),
+			IssueIds:         issueIDs,
+			TaskIds:          taskIDs,
+			LimitCount:       int32(limit),
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "list failed")
+			return
 		}
-		if !summaryOnly {
+		out = make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, map[string]any{
+				"task_id":          uuidToString(row.TaskID),
+				"issue_id":         uuidToStringPtr(row.IssueID),
+				"workspace_id":     uuidToString(row.WorkspaceID),
+				"agent_role":       nullableText(row.AgentRole),
+				"model_quality":    nullableText(row.ModelQuality),
+				"complexity_tier":  nullableText(row.ComplexityTier),
+				"raw_score":        nullableInt4(row.RawScore),
+				"base_score":       nullableInt4(row.RawScore),
+				"retro_adjustment": nullableInt4(row.RetroAdjustment),
+				"adjusted_score":   adjustedScore(row.RawScore, row.RetroAdjustment),
+				"expected_score":   nullableInt4(row.ExpectedScore),
+				"harness_lift":     nullableInt4(row.HarnessLift),
+				"model_adj_score":  nullableInt4(row.ModelAdjScore),
+				"model_fit":        nullableText(row.ModelFit),
+				"infra_failure":    row.InfraFailure,
+				"identity_score":   nullableInt4(row.IdentityScore),
+				"created_at":       row.CreatedAt.Time.Format(time.RFC3339),
+			})
+		}
+	} else {
+		rows, err := h.Queries.ListMmxRunScoreDetails(r.Context(), db.ListMmxRunScoreDetailsParams{
+			WorkspaceID:      wsID,
+			IssueID:          issueID,
+			AgentRole:        roleText,
+			ComplexityTier:   tierText,
+			Since:            sinceTS,
+			HiddenProjectIds: hidden.Param(),
+			IssueIds:         issueIDs,
+			TaskIds:          taskIDs,
+			LimitCount:       int32(limit),
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "list failed")
+			return
+		}
+		out = make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
 			// M-1278: the columns are jsonb ([]byte); emitting them raw
 			// base64-encodes them. json.RawMessage embeds the JSON as-is.
-			m["tools_used_json"] = json.RawMessage(row.ToolsUsedJson)
-			m["identity_behavior_json"] = json.RawMessage(row.IdentityBehaviorJson)
-			m["total_tool_calls"] = nullableInt4(row.TotalToolCalls)
-			m["tool_error_rate"] = nullableFloat8(row.ToolErrorRate)
-			m["skills_injected"] = nullableInt4(row.SkillsInjected)
-			m["skills_loaded"] = nullableInt4(row.SkillsLoaded)
+			out = append(out, map[string]any{
+				"task_id":                uuidToString(row.TaskID),
+				"issue_id":               uuidToStringPtr(row.IssueID),
+				"workspace_id":           uuidToString(row.WorkspaceID),
+				"agent_role":             nullableText(row.AgentRole),
+				"model_quality":          nullableText(row.ModelQuality),
+				"complexity_tier":        nullableText(row.ComplexityTier),
+				"raw_score":              nullableInt4(row.RawScore),
+				"base_score":             nullableInt4(row.RawScore),
+				"retro_adjustment":       nullableInt4(row.RetroAdjustment),
+				"adjusted_score":         adjustedScore(row.RawScore, row.RetroAdjustment),
+				"expected_score":         nullableInt4(row.ExpectedScore),
+				"harness_lift":           nullableInt4(row.HarnessLift),
+				"model_adj_score":        nullableInt4(row.ModelAdjScore),
+				"model_fit":              nullableText(row.ModelFit),
+				"infra_failure":          row.InfraFailure,
+				"identity_score":         nullableInt4(row.IdentityScore),
+				"created_at":             row.CreatedAt.Time.Format(time.RFC3339),
+				"tools_used_json":        json.RawMessage(row.ToolsUsedJson),
+				"identity_behavior_json": json.RawMessage(row.IdentityBehaviorJson),
+				"total_tool_calls":       nullableInt4(row.TotalToolCalls),
+				"tool_error_rate":        nullableFloat8(row.ToolErrorRate),
+				"skills_injected":        nullableInt4(row.SkillsInjected),
+				"skills_loaded":          nullableInt4(row.SkillsLoaded),
+			})
 		}
-		out = append(out, m)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"run_scores": out, "count": len(out)})
 }
@@ -1221,8 +1285,15 @@ func (h *Handler) skillToolUsage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	since, until, err := parseMmxMetricsWindow(r, 30*24*time.Hour)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	rows, err := h.Queries.SkillToolUsage(r.Context(), db.SkillToolUsageParams{
 		WorkspaceID:      wsID,
+		Since:            pgtype.Timestamptz{Time: since, Valid: true},
+		Until:            until,
 		HiddenProjectIds: hidden.Param(),
 	})
 	if err != nil {

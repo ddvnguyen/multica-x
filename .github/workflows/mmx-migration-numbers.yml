@@ -1,0 +1,147 @@
+name: MMX migration numbers
+
+# Fork-owned migration-number check covering both server/migrations/ and
+# server/migrations/fork/ plus cross-directory stem uniqueness. Kept in a
+# separate workflow so upstream .github/workflows/migration-numbers.yml stays
+# untouched (zero fork-diff ratchet headroom).
+on:
+  pull_request:
+    branches: [main, multica-moct, integration]
+    paths:
+      - "server/migrations/**"
+      - "scripts/check-migration-numbers.mjs"
+      - "scripts/check-migration-numbers-mmx.mjs"
+      - ".github/workflows/mmx-migration-numbers.yml"
+  merge_group:
+  push:
+    branches: [main, multica-moct, integration]
+    paths:
+      - "server/migrations/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'merge_group' && github.run_id || github.event.pull_request.number || format('open-prs-{0}', github.ref_name) }}
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
+
+permissions:
+  contents: read
+
+jobs:
+  pull-request:
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Check migration numbers against base branch
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "merge_group" ]; then
+            base_branch="${MERGE_GROUP_BASE_REF#refs/heads/}"
+          else
+            base_branch="$PR_BASE_REF"
+          fi
+          [ -n "$base_branch" ] || base_branch="multica-moct"
+          node scripts/check-migration-numbers-mmx.mjs --base "origin/${base_branch}" --head "$HEAD_SHA"
+
+  open-prs:
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      # Runs the target branch's script only. PR heads are read as git trees,
+      # never checked out or executed, so the write token never meets PR code.
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Fetch open PR heads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.ref_name }}
+        run: |
+          gh pr list --repo "$GITHUB_REPOSITORY" --base "$BASE_BRANCH" --state open --limit 2000 \
+            --json number --jq '.[].number' > "$RUNNER_TEMP/prs.txt"
+          count=$(wc -l < "$RUNNER_TEMP/prs.txt")
+          echo "$count open PR(s) targeting $BASE_BRANCH"
+          if [ "$count" -gt 0 ]; then
+            sed 's|.*|+refs/pull/&/head:refs/remotes/pull/&|' "$RUNNER_TEMP/prs.txt" \
+              | git fetch --no-tags --filter=blob:none --stdin origin
+          fi
+
+      - name: Post migration-number status on PR heads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          base=$(git rev-parse "origin/$BASE_BRANCH")
+          context="MMX migration numbers vs latest $BASE_BRANCH"
+          passed=0
+          failed=0
+          posted=0
+          errors=0
+          while read -r number; do
+            [ -n "$number" ] || continue
+            head=$(git rev-parse "refs/remotes/pull/$number")
+            # Most PRs touch no migrations; skip them before starting node.
+            # --name-only compares tree entries; --quiet would download blobs.
+            [ -n "$(git diff --name-only --no-renames "$base...$head" -- server/migrations/)" ] || continue
+
+            code=0
+            result=$(node scripts/check-migration-numbers-mmx.mjs --base "origin/$BASE_BRANCH" --head "$head" --json) || code=$?
+            case "$code" in
+              0) state=success ;;
+              1) state=failure ;;
+              *) echo "::warning::PR #$number: migration check could not run"; continue ;;
+            esac
+            [ "$(jq '(.added | length) + (.crossDirectoryDuplicates | length)' <<<"$result")" -gt 0 ] || continue
+
+            description=$(jq -r '.summary' <<<"$result")
+            description=${description:0:140}
+            if [ "$state" = failure ]; then
+              failed=$((failed + 1))
+              detail=$(jq -r '[.collisions[] | "\(.dir)/\(.stem) to \(.suggestedNumber)"] + [.crossDirectoryDuplicates[] | "duplicate stem \(.stem)"] | join(", ")' <<<"$result")
+              echo "PR #$number: $detail"
+            else
+              passed=$((passed + 1))
+            fi
+
+            # Write only when the state or text changes, and never a first
+            # success: the pull-request job already reports that.
+            current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/status" \
+              --jq ".statuses[] | select(.context == \"$context\") | [.state, .description] | @tsv") || current=""
+            [ "$current" = "$state"$'\t'"$description" ] && continue
+            [ -z "$current" ] && [ "$state" = success ] && continue
+
+            if gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$head" \
+              -f state="$state" \
+              -f context="$context" \
+              -f description="$description" \
+              -f target_url="$RUN_URL"; then
+              posted=$((posted + 1))
+            else
+              errors=$((errors + 1))
+              echo "::warning::PR #$number: could not post the migration-number status"
+            fi
+            sleep 1
+          done < "$RUNNER_TEMP/prs.txt"
+          echo "Checked against ${BASE_BRANCH}@${base:0:9}: $passed PR(s) clear, $failed PR(s) need attention; posted $posted status change(s), $errors failed" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$errors" -eq 0 ]

@@ -159,6 +159,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"mmx_orchestrator_wake_batch":        workspaceDelete, // M-1208: workspace-scoped coalesced Orchestrator wake items.
 	"mmx_orchestrator_wake_delivery":     workspaceDelete, // M-1208: workspace-scoped Orchestrator wake delivery receipts.
 	"mmx_orchestrator_wake_state":        workspaceDelete, // M-1208: per-workspace Orchestrator wake lock/state row.
+	"mmx_feature_flag_override":          workspaceDeleteKeep, // M-1312: server-global feature flag override, not workspace-owned.
 	"mcp_call_log":                       workspaceDelete,
 	"mcp_oauth_auth_code":                workspaceDelete,
 	"mcp_oauth_client":                   workspaceDeleteKeep, // Global OAuth DCR client registrations, not workspace-owned.

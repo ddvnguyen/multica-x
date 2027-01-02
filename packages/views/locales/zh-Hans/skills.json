@@ -32,18 +32,7 @@
       "fallback": "拉取 skill 列表时出错。",
       "retry": "重试"
     },
-    "supporting_data_warning": "部分工作区数据加载失败。创建者归属、运行时名称、编辑权限可能显示不完整。",
-    "learn_more": "了解更多 →",
-    "search_placeholder": "搜索 skill...",
-    "empty": {
-      "title": "还没有 skill",
-      "description": "创建或导入一个 skill。"
-    },
-    "intro_banner": {
-      "title": "在工作区内共享。",
-      "body": "任何成员都可以创建 skill、从 URL 或本地文件夹导入、或从本地运行时复制——之后所有智能体都能用它。",
-      "highlight": "本地运行时里的 skill 在你复制过来之前是私有的。"
-    }
+    "supporting_data_warning": "部分工作区数据加载失败。创建者归属、运行时名称、编辑权限可能显示不完整。"
   },
   "table": {
     "name": "名称",
@@ -61,7 +50,6 @@
     "source_clawhub": "来自 ClawHub",
     "source_skills_sh": "来自 Skills.sh",
     "source_github": "来自 GitHub",
-    "by_creator": "由 {{name}} 创建",
     "restricted_tooltip": "仅指定成员可以查看"
   },
   "actions": {
@@ -94,27 +82,14 @@
     "cancel": "取消",
     "add_confirm": "添加（{{num}}）",
     "adding": "添加中...",
-    "added_multi_toast_other": "已添加到 {{count}} 个智能体",
-    "selected": "已选 {{count}} 项",
-    "clear_selection": "清除选择"
+    "added_multi_toast_other": "已添加到 {{count}} 个智能体"
   },
   "toolbar": {
     "section_usage": "使用状态",
     "section_labels": "标签",
     "filter_search_placeholder": "筛选...",
     "no_labels": "还没有标签",
-    "no_results": "无结果",
-    "manage_labels": "管理标签...",
-    "manage_labels_title": "Skill 标签",
-    "result_count_title": "当前结果 / 全部 skill",
-    "filter_label": "筛选",
-    "filter_active_count_other": "{{count}} 项筛选",
-    "clear_filters": "清除筛选",
-    "display": "显示",
-    "sort_by": "排序",
-    "direction_asc": "升序",
-    "direction_desc": "降序",
-    "section_columns": "显示列"
+    "no_results": "无结果"
   },
   "detail": {
     "read_only": "只读",
@@ -147,6 +122,10 @@
       "fallback": "这个 skill 可能已被删除，或你没有访问权限。",
       "back": "返回 Skills"
     },
+    "no_access": {
+      "title": "你没有访问该 skill 的权限",
+      "hint": "请联系它的创建者或工作区管理员添加你。"
+    },
     "toast_saved": "已保存 skill",
     "toast_save_failed": "保存 skill 失败",
     "toast_saved_version": "已保存为 v{{version}}",
@@ -166,9 +145,7 @@
         "cancel": "取消",
         "confirm": "更新",
         "refreshing": "更新中..."
-      },
-      "button": "更新",
-      "tooltip": "从来源重新下载这个 skill"
+      }
     },
     "delete_dialog": {
       "title": "删除这个 skill？",
@@ -194,10 +171,7 @@
       }
     },
     "header": {
-      "files_other": "{{count}} 个文件",
-      "used_by_other": "{{count}} 个智能体在用",
-      "updated": "{{when}}更新",
-      "updated_by": "{{name}} 于{{when}}更新"
+      "files_other": "{{count}} 个文件"
     },
     "overview": {
       "properties": "属性",
@@ -209,11 +183,7 @@
       "permissions_owner": "你可以编辑和删除该 skill。改动将在智能体下次运行时生效。",
       "permissions_locked_creator": "只有创建者（{{name}}）或工作区管理员可以编辑该 skill。",
       "permissions_locked": "只有创建者或工作区管理员可以编辑该 skill。",
-      "character_count_other": "{{count}} 个字符",
-      "character_count": "{{count}} 个字符",
-      "properties_hint": "这些字段与 SKILL.md 的 frontmatter 保持同步。",
-      "used_by_other": "被 {{count}} 个智能体使用",
-      "properties_help": "关于 skill 属性"
+      "character_count_other": "{{count}} 个字符"
     },
     "files": {
       "list_aria": "skill 文件",
@@ -273,18 +243,6 @@
       "version": "版本",
       "no_versions": "暂无版本"
     },
-    "all_skills": "全部 skill",
-    "delete_aria": "删除 skill",
-    "delete_tooltip": "删除 skill",
-    "tabs": {
-      "aria": "技能分区",
-      "overview": "概览",
-      "files_other": "文件 {{count}}"
-    },
-    "no_access": {
-      "title": "你没有访问该 skill 的权限",
-      "hint": "请联系它的创建者或工作区管理员添加你。"
-    },
     "access": {
       "title": "访问权限",
       "group_label": "谁可以查看该 skill",
@@ -325,10 +283,6 @@
       "runtime": {
         "title": "从运行时复制",
         "desc": "把本地运行时里已装好的 skill 提升到工作区。"
-      },
-      "chooser": {
-        "title": "新建 skill",
-        "desc": "选择添加 skill 的方式。"
       }
     },
     "manual": {
@@ -369,9 +323,7 @@
       "uncertain_manual": "导入结果尚不确定，且无法确认压缩包内的 skill 名称。再次导入此压缩包前，请前往 skill 列表人工核对。",
       "check_failed": "无法核对 skill 列表，结果不确定的导入项仍保持锁定。请重新核对，或前往列表人工查看。",
       "workspace_changed": "工作区已切换，后续导入已停止。请关闭弹窗，在目标工作区重新打开。",
-      "summary": "成功 {{success}} 个 · 失败或待核对 {{failed}} 个",
-      "folder_label": "文件夹",
-      "archive_label": "压缩包"
+      "summary": "成功 {{success}} 个 · 失败或待核对 {{failed}} 个"
     },
     "url": {
       "url_label": "Skill URL",
@@ -385,9 +337,7 @@
       "fallback_error": "导入失败",
       "cancel": "取消",
       "toast_imported": "已导入 skill"
-    },
-    "back": "返回",
-    "back_aria": "返回方式选择"
+    }
   },
   "runtime_import": {
     "runtime_label": "运行时",
@@ -441,11 +391,7 @@
     "bulk_ready_other": "已选择 {{count}} 个 skill",
     "bulk_import_button_other": "导入 {{count}} 个 skill",
     "conflict_bulk_title_other": "{{count}} 个 skill 需要处理冲突",
-    "conflict_footer_other": "还有 {{count}} 个冲突决策待处理。",
-    "bulk_ready": "已选择 {{count}} 个 skill",
-    "bulk_import_button": "导入 {{count}} 个 skill",
-    "conflict_bulk_title": "{{count}} 个 skill 需要处理冲突",
-    "conflict_footer": "还有 {{count}} 个冲突决策待处理。"
+    "conflict_footer_other": "还有 {{count}} 个冲突决策待处理。"
   },
   "file_tree": {
     "no_files": "无文件",

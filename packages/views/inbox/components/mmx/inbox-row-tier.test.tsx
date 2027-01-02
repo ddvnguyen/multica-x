@@ -2,7 +2,7 @@
 
 import { cleanup, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import enAgents from "../../../locales/en/agents.json";
+import enMoct from "../../../locales/en/moct.json";
 import { renderWithI18n } from "../../../test/i18n";
 import { InboxRowTier } from "./inbox-row-tier";
 
@@ -17,7 +17,7 @@ describe("InboxRowTier (M-1284)", () => {
 
   it("collapses to an icon naming the tier on a compact row", () => {
     renderWithI18n(<InboxRowTier stamp={stamp} compact />);
-    expect(screen.getByTitle(`${enAgents.profile_card.tier_label}: fast`)).toBeInTheDocument();
+    expect(screen.getByTitle(`${enMoct.agents.profile_card.tier_label}: fast`)).toBeInTheDocument();
     expect(screen.queryByTestId("badge")).not.toBeInTheDocument();
   });
 

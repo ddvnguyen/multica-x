@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS activity_log_agent_workspace_action_created_idx;

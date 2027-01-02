@@ -8,7 +8,9 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -226,8 +228,8 @@ func TestMmxRunScoreWorker_IdentityChecks(t *testing.T) {
 	runMmxWorkerUntilScored(t, []string{taskID})
 
 	var score int
-	var commentOK, handoffOK bool
-	var turnEnd *bool
+	var commentOK bool
+	var handoffOK, turnEnd *bool
 	if err := testPool.QueryRow(context.Background(), `
 		SELECT identity_score,
 		       (identity_behavior_json->>'comment_budget_ok')::bool,
@@ -236,8 +238,97 @@ func TestMmxRunScoreWorker_IdentityChecks(t *testing.T) {
 		FROM mmx_run_score WHERE task_id = $1`, taskID).Scan(&score, &commentOK, &handoffOK, &turnEnd); err != nil {
 		t.Fatalf("read row: %v", err)
 	}
-	if score != 66 || commentOK || !handoffOK || turnEnd != nil {
-		t.Fatalf("identity = %d comment=%v handoff=%v turnEnd=%v, want 66 false true nil", score, commentOK, handoffOK, turnEnd)
+	// No intake expected_handoffs and no lead assignment -> handoff is NULL;
+	// identity_score uses the known comment check only (0/10 = 0).
+	if score != 0 || commentOK || handoffOK != nil || turnEnd != nil {
+		t.Fatalf("identity = %d comment=%v handoff=%v turnEnd=%v, want 0 false nil nil", score, commentOK, handoffOK, turnEnd)
+	}
+}
+
+func TestMmxRunScoreWorker_IdentityHandoffAndInfraRawNull(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	ctx := context.Background()
+
+	agentID := dbfx.Agent(t, "mmx-run-score-handoff-agent", testRuntimeID)
+	peerID := dbfx.Agent(t, "mmx-run-score-handoff-peer", testRuntimeID)
+	leadID := dbfx.Agent(t, "mmx-run-score-handoff-lead", testRuntimeID)
+	if _, err := testPool.Exec(ctx, `UPDATE agent SET role = 'lead' WHERE id = $1`, leadID); err != nil {
+		t.Fatalf("set lead role: %v", err)
+	}
+
+	insertHandoff := func(issueID, toID string) {
+		t.Helper()
+		var id string
+		if err := testPool.QueryRow(ctx, `INSERT INTO activity_log (workspace_id, issue_id, actor_type, actor_id, action, details, created_at)
+			VALUES ($1, $2, 'agent', $3, 'assignee_changed', $4::jsonb, now() - interval '5 minutes') RETURNING id::text`,
+			testWorkspaceID, issueID, agentID, `{"to_id":"`+toID+`"}`).Scan(&id); err != nil {
+			t.Fatalf("insert handoff: %v", err)
+		}
+		t.Cleanup(func() {
+			testPool.Exec(context.Background(), `DELETE FROM activity_log WHERE id = $1`, id)
+		})
+	}
+
+	// Case 1: intake expected_handoffs=1 with 1 non-lead handoff -> true (identity=100).
+	issueWithin := createIssueForMmxIntake(t, "mmx handoff within budget")
+	if w := putMmxIntake(t, issueWithin, map[string]any{"complexity_tier": "C2"}); w.Code != http.StatusOK {
+		t.Fatalf("PUT intake: %d %s", w.Code, w.Body.String())
+	}
+	taskWithin := insertMmxScoreTask(t, agentID, issueWithin, "completed", "", "", true)
+	insertHandoff(issueWithin, peerID)
+
+	// Case 2: intake expected_handoffs=1 with 2 non-lead handoffs -> false (identity=33).
+	issueOver := createIssueForMmxIntake(t, "mmx handoff over budget")
+	if w := putMmxIntake(t, issueOver, map[string]any{"complexity_tier": "C2"}); w.Code != http.StatusOK {
+		t.Fatalf("PUT intake: %d %s", w.Code, w.Body.String())
+	}
+	taskOver := insertMmxScoreTask(t, agentID, issueOver, "completed", "", "", true)
+	insertHandoff(issueOver, peerID)
+	insertHandoff(issueOver, peerID)
+
+	// Case 3: no intake, assignment to deprecated lead role -> false (identity=33).
+	issueLead := createIssueForMmxIntake(t, "mmx handoff to lead")
+	taskLead := insertMmxScoreTask(t, agentID, issueLead, "completed", "", "", true)
+	insertHandoff(issueLead, leadID)
+
+	// Case 4: infra failure must keep raw_score NULL even though identity is set.
+	issueInfra := createIssueForMmxIntake(t, "mmx infra raw null")
+	taskInfra := insertMmxScoreTask(t, agentID, issueInfra, "failed", "429 quota exceeded", "", true)
+
+	runMmxWorkerUntilScored(t, []string{taskWithin, taskOver, taskLead, taskInfra})
+
+	for _, tc := range []struct {
+		name        string
+		taskID      string
+		wantScore   int
+		wantHandoff bool
+	}{
+		{"within", taskWithin, 100, true},
+		{"over", taskOver, 33, false},
+		{"lead", taskLead, 33, false},
+	} {
+		var score int
+		var handoff bool
+		if err := testPool.QueryRow(ctx, `
+			SELECT identity_score, (identity_behavior_json->>'handoff_discipline_ok')::bool
+			FROM mmx_run_score WHERE task_id = $1`, tc.taskID).Scan(&score, &handoff); err != nil {
+			t.Fatalf("%s read row: %v", tc.name, err)
+		}
+		if score != tc.wantScore || handoff != tc.wantHandoff {
+			t.Fatalf("%s: identity=%d handoff=%v, want %d %v", tc.name, score, handoff, tc.wantScore, tc.wantHandoff)
+		}
+	}
+
+	var infraRaw *int
+	var infraFlag bool
+	if err := testPool.QueryRow(ctx, `SELECT raw_score, infra_failure FROM mmx_run_score WHERE task_id = $1`, taskInfra).Scan(&infraRaw, &infraFlag); err != nil {
+		t.Fatalf("read infra row: %v", err)
+	}
+	if infraRaw != nil || !infraFlag {
+		t.Fatalf("infra: raw_score=%v infra_failure=%v; want nil true", infraRaw, infraFlag)
 	}
 }
 
@@ -280,18 +371,40 @@ func TestMmxRunScoreWorker_WiresExpectedEffTokensAndSkillsLoaded(t *testing.T) {
 		t.Fatalf("set expected_eff_tokens: %v", err)
 	}
 
-	agentID := dbfx.Agent(t, "mmx-run-score-skills-agent", testRuntimeID)
-	taskID := insertMmxScoreTask(t, agentID, issueID, "completed", "", "", true)
+	suffix := uuid.NewString()[:8]
+	obsRTID := uuid.NewString()
+	dbfx.Insert(t, "agent_runtime", testutil.Cols{
+		"id":           obsRTID,
+		"workspace_id": testWorkspaceID,
+		"name":         "mmx-obs-rt-" + suffix,
+		"runtime_mode": "local",
+		"provider":     "claude",
+		"status":       "online",
+		"device_info":  "test",
+	})
+	agentID := dbfx.Agent(t, "mmx-run-score-skills-agent", obsRTID)
+	taskID := dbfx.Task(t, agentID, testutil.Cols{
+		"issue_id":      issueID,
+		"runtime_id":    obsRTID,
+		"status":        "completed",
+		"created_at":    time.Now().Add(-10 * time.Minute),
+		"dispatched_at": time.Now().Add(-9 * time.Minute),
+		"started_at":    time.Now().Add(-8 * time.Minute),
+		"completed_at":  time.Now().Add(-1 * time.Minute),
+	})
 	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM mmx_run_score WHERE task_id = $1`, taskID)
 		testPool.Exec(context.Background(), `DELETE FROM task_usage WHERE task_id = $1`, taskID)
 		testPool.Exec(context.Background(), `DELETE FROM task_context_receipt WHERE task_id = $1`, taskID)
+		testPool.Exec(context.Background(), `DELETE FROM task_message WHERE task_id = $1`, taskID)
 	})
 
 	// 4000 effective tokens vs 1000 expected -> token efficiency = 25.
 	// C2 worktime is 20m and task ran 7m -> worktime efficiency = 100.
 	// Combined efficiency = (40*100 + 40*25)/80 = 62.5.
-	// Outcome = partial_progress (75), weights 0.40 outcome + 0.20 eff -> (30 + 12.5)/0.60 = 70.83 -> 71.
-	// Without ExpectedEffTokens wired, eff would be 100 and raw_score would be 83.
+	// Identity = 100 (0 comments, 0 handoffs <= C2 expected_handoffs 1).
+	// Weights 0.40 outcome (75) + 0.20 eff (62.5) + 0.20 identity (100)
+	//   -> (30 + 12.5 + 20)/0.80 = 78.125 -> 78.
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
 		VALUES ($1, 'test', 'test-model', 4000, 0, 0, 0)`, taskID); err != nil {
@@ -327,15 +440,18 @@ func TestMmxRunScoreWorker_WiresExpectedEffTokensAndSkillsLoaded(t *testing.T) {
 
 	var rawScore, totalTools, skillsInjected, skillsLoaded *int
 	var skillNames []string
-	var skillUtil *float64
+	var skillUtil, worktimeRatio *float64
 	if err := testPool.QueryRow(ctx, `
-		SELECT raw_score, total_tool_calls, skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio
+		SELECT raw_score, total_tool_calls, skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio, worktime_ratio
 		FROM mmx_run_score WHERE task_id = $1`, taskID).Scan(
-		&rawScore, &totalTools, &skillsInjected, &skillsLoaded, &skillNames, &skillUtil); err != nil {
+		&rawScore, &totalTools, &skillsInjected, &skillsLoaded, &skillNames, &skillUtil, &worktimeRatio); err != nil {
 		t.Fatalf("read scored row: %v", err)
 	}
-	if rawScore == nil || *rawScore != 71 {
-		t.Fatalf("raw_score = %v, want 71 (ExpectedEffTokens wired)", rawScore)
+	if rawScore == nil || *rawScore != 78 {
+		t.Fatalf("raw_score = %v, want 78 (ExpectedEffTokens and Identity wired)", rawScore)
+	}
+	if worktimeRatio == nil || math.Abs(*worktimeRatio-(7.0/20.0)) > 0.02 {
+		t.Fatalf("worktime_ratio = %v, want ~0.35 (7m / 20m C2 budget)", worktimeRatio)
 	}
 	if totalTools == nil || *totalTools != 5 {
 		t.Fatalf("total_tool_calls = %v, want 5", totalTools)
@@ -352,5 +468,239 @@ func TestMmxRunScoreWorker_WiresExpectedEffTokensAndSkillsLoaded(t *testing.T) {
 	wantRatio := 2.0 / 3.0
 	if skillUtil == nil || math.Abs(*skillUtil-wantRatio) > 1e-6 {
 		t.Fatalf("skill_utilization_ratio = %v, want %.6f", skillUtil, wantRatio)
+	}
+}
+
+func TestMmxRunScoreWorker_WorktimeRatioAndInfraFailureGuards(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	ctx := context.Background()
+
+	suffix := uuid.NewString()[:8]
+	model := "mmx-wt-model-" + suffix
+	dbfx.Insert(t, "model_tier", testutil.Cols{
+		"workspace_id": testWorkspaceID,
+		"name":         "mmx wt tier " + suffix,
+		"model":        model,
+		"cost_model":   "token_quota",
+		"cost_config":  mmxJSONB(`{"input_per_1m_usd": 3.0, "output_per_1m_usd": 15.0}`),
+	})
+
+	issueID := createIssueForMmxIntake(t, "mmx worktime ratio and infra guard")
+	if w := putMmxIntake(t, issueID, map[string]any{"complexity_tier": "C2"}); w.Code != http.StatusOK {
+		t.Fatalf("PUT intake: %d %s", w.Code, w.Body.String())
+	}
+	agentID := dbfx.Agent(t, "mmx-wt-agent-"+suffix, testRuntimeID)
+
+	goodTask := insertMmxScoreTask(t, agentID, issueID, "completed", "", "", true)
+	infraTask := insertMmxScoreTask(t, agentID, issueID, "failed", "429 rate limit exceeded", "", true)
+	t.Cleanup(func() {
+		for _, id := range []string{goodTask, infraTask} {
+			testPool.Exec(context.Background(), `DELETE FROM task_usage WHERE task_id = $1`, id)
+			testPool.Exec(context.Background(), `DELETE FROM task_step_telemetry WHERE task_id = $1`, id)
+		}
+	})
+
+	for _, id := range []string{goodTask, infraTask} {
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+			VALUES ($1, 'test', $2, 1000000, 0, 0, 0)`, id, model); err != nil {
+			t.Fatalf("insert task_usage: %v", err)
+		}
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO task_step_telemetry (task_id, seq, step_index, event_kind, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, context_tokens, duration_ms, metadata)
+			VALUES ($1, 1, 1, 'step', $2, 1000, 100, 0, 0, 1000, 100, '{}'::jsonb),
+			       ($1, 2, 2, 'step', $2, 1000, 100, 0, 0, 1000, 100, '{}'::jsonb),
+			       ($1, 3, 3, 'step', $2, 1000, 100, 0, 0, 1000, 100, '{}'::jsonb)`, id, model); err != nil {
+			t.Fatalf("insert task_step_telemetry: %v", err)
+		}
+	}
+
+	runMmxWorkerUntilScored(t, []string{goodTask, infraTask})
+
+	// Non-infra task: worktime_ratio = 7m / 20m = 0.35, cost_per_complexity = $3.0 / 1.5 = 2.0, turns_ratio = 15 / 3 = 5.0.
+	// identity_score is derived server-side, while digest_bypass_ok stays NULL.
+	var goodWT, goodCostCx, goodTurns *float64
+	var goodIdentity *int
+	var goodDigest *bool
+	var goodInfra bool
+	if err := testPool.QueryRow(ctx, `
+		SELECT infra_failure, worktime_ratio, cost_per_complexity, turns_ratio, identity_score, digest_bypass_ok
+		FROM mmx_run_score WHERE task_id = $1`, goodTask).Scan(
+		&goodInfra, &goodWT, &goodCostCx, &goodTurns, &goodIdentity, &goodDigest); err != nil {
+		t.Fatalf("read good row: %v", err)
+	}
+	if goodInfra {
+		t.Fatalf("good task infra_failure = true, want false")
+	}
+	if goodWT == nil || math.Abs(*goodWT-(7.0/20.0)) > 0.02 {
+		t.Fatalf("good task worktime_ratio = %v, want ~0.35", goodWT)
+	}
+	if goodCostCx == nil || math.Abs(*goodCostCx-2.0) > 1e-6 {
+		t.Fatalf("good task cost_per_complexity = %v, want 2.0", goodCostCx)
+	}
+	if goodTurns == nil || math.Abs(*goodTurns-5.0) > 1e-6 {
+		t.Fatalf("good task turns_ratio = %v, want 5.0", goodTurns)
+	}
+	if goodIdentity == nil {
+		t.Fatalf("good task identity_score = nil, want derived non-NULL score")
+	}
+	if goodDigest != nil {
+		t.Fatalf("unsourced digest_bypass_ok=%v; want NULL", goodDigest)
+	}
+
+	// Infra-failed task: efficiency ratios must all be NULL.
+	var infraWT, infraCostCx, infraTurns *float64
+	var isInfra bool
+	if err := testPool.QueryRow(ctx, `
+		SELECT infra_failure, worktime_ratio, cost_per_complexity, turns_ratio
+		FROM mmx_run_score WHERE task_id = $1`, infraTask).Scan(
+		&isInfra, &infraWT, &infraCostCx, &infraTurns); err != nil {
+		t.Fatalf("read infra row: %v", err)
+	}
+	if !isInfra {
+		t.Fatalf("infra task infra_failure = false, want true")
+	}
+	if infraWT != nil || infraCostCx != nil || infraTurns != nil {
+		t.Fatalf("infra task efficiency ratios must be NULL: wt=%v costPerCx=%v turns=%v",
+			infraWT, infraCostCx, infraTurns)
+	}
+}
+
+func TestMmxRunScoreWorker_AttachedNeverCalledMCPAndUnobservableSkillRuntime(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	ctx := context.Background()
+
+	suffix := uuid.NewString()[:8]
+	// 1. Freebuff native runtime: cannot observe skill loads or MCP calls.
+	// Must store NULL for both and add nothing to skills_by_role, mcp_servers_by_role, or prune_set.
+	unobsRTID := uuid.NewString()
+	dbfx.Insert(t, "agent_runtime", testutil.Cols{
+		"id":           unobsRTID,
+		"workspace_id": testWorkspaceID,
+		"name":         "mmx-unobs-rt-" + suffix,
+		"runtime_mode": "local",
+		"provider":     "freebuff",
+		"status":       "online",
+		"device_info":  "test",
+	})
+	unobsRole := "unobs-role-" + suffix
+	unobsAgent := dbfx.Agent(t, "mmx-unobs-agent-"+suffix, unobsRTID, testutil.Cols{"role": unobsRole})
+	issueID := createIssueForMmxIntake(t, "mmx attached mcp and unobservable skill runtime")
+	unobsTask := dbfx.Task(t, unobsAgent, testutil.Cols{
+		"issue_id":     issueID,
+		"runtime_id":   unobsRTID,
+		"status":       "completed",
+		"created_at":   time.Now().Add(-5 * time.Minute),
+		"started_at":   time.Now().Add(-4 * time.Minute),
+		"completed_at": time.Now().Add(-3 * time.Minute),
+	})
+
+	// 2. Claude runtime: observable MCP calls, attached never-called MCP must yield attached_runs=1, used_runs=0.
+	obsRTID := uuid.NewString()
+	dbfx.Insert(t, "agent_runtime", testutil.Cols{
+		"id":           obsRTID,
+		"workspace_id": testWorkspaceID,
+		"name":         "mmx-claude-mcp-rt-" + suffix,
+		"runtime_mode": "local",
+		"provider":     "claude",
+		"status":       "online",
+		"device_info":  "test",
+	})
+	obsRole := "obs-mcp-role-" + suffix
+	obsAgent := dbfx.Agent(t, "mmx-claude-mcp-agent-"+suffix, obsRTID, testutil.Cols{"role": obsRole})
+	obsTask := dbfx.Task(t, obsAgent, testutil.Cols{
+		"issue_id":     issueID,
+		"runtime_id":   obsRTID,
+		"status":       "completed",
+		"created_at":   time.Now().Add(-5 * time.Minute),
+		"started_at":   time.Now().Add(-4 * time.Minute),
+		"completed_at": time.Now().Add(-3 * time.Minute),
+	})
+	t.Cleanup(func() {
+		for _, id := range []string{unobsTask, obsTask} {
+			testPool.Exec(context.Background(), `DELETE FROM mmx_run_score WHERE task_id = $1`, id)
+			testPool.Exec(context.Background(), `DELETE FROM task_context_receipt WHERE task_id = $1`, id)
+			testPool.Exec(context.Background(), `DELETE FROM task_message WHERE task_id = $1`, id)
+		}
+	})
+	for _, tc := range []struct {
+		taskID  string
+		receipt string
+	}{
+		{unobsTask, `{"resumed_session":false,"mcp_servers":["unused-mcp"],"sources":[{"kind":"skill","name":"unobs-skill"}]}`},
+		{obsTask, `{"resumed_session":false,"mcp_servers":["unused-mcp"]}`},
+	} {
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO task_context_receipt (task_id, workspace_id, issue_id, receipt)
+			VALUES ($1, $2, $3, $4::jsonb)`,
+			tc.taskID, testWorkspaceID, issueID, tc.receipt); err != nil {
+			t.Fatalf("insert receipt for %s: %v", tc.taskID, err)
+		}
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO task_message (task_id, seq, type, content)
+			VALUES ($1, 1, 'text', 'done without calling unused-mcp')`, tc.taskID); err != nil {
+			t.Fatalf("insert text msg for %s: %v", tc.taskID, err)
+		}
+	}
+
+	runMmxWorkerUntilScored(t, []string{unobsTask, obsTask})
+
+	var skillsLoaded *int
+	var skillNames, mcpUsed []string
+	var scoringVersion int
+	if err := testPool.QueryRow(ctx, `
+		SELECT skills_loaded, skills_loaded_names, mcp_servers_used, scoring_version
+		FROM mmx_run_score WHERE task_id = $1`, unobsTask).Scan(
+		&skillsLoaded, &skillNames, &mcpUsed, &scoringVersion); err != nil {
+		t.Fatalf("read freebuff scored row: %v", err)
+	}
+	if scoringVersion != service.MmxScoringVersion {
+		t.Fatalf("scoring_version = %d, want %d", scoringVersion, service.MmxScoringVersion)
+	}
+	if skillsLoaded != nil || skillNames != nil {
+		t.Fatalf("freebuff runtime must store NULL skills_loaded/names, got loaded=%v names=%v", skillsLoaded, skillNames)
+	}
+	if mcpUsed != nil {
+		t.Fatalf("freebuff runtime must store NULL mcp_servers_used, got %#v", mcpUsed)
+	}
+
+	var obsMCPUsed []string
+	if err := testPool.QueryRow(ctx, `SELECT mcp_servers_used FROM mmx_run_score WHERE task_id = $1`, obsTask).Scan(&obsMCPUsed); err != nil {
+		t.Fatalf("read claude scored row: %v", err)
+	}
+	if obsMCPUsed == nil || len(obsMCPUsed) != 0 {
+		t.Fatalf("claude attached never-called MCP must yield empty non-nil mcp_servers_used, got %#v", obsMCPUsed)
+	}
+
+	var cellsResp struct {
+		SkillsByRole     map[string][]rollupSkillCount `json:"skills_by_role"`
+		McpServersByRole map[string][]rollupMCPCount   `json:"mcp_servers_by_role"`
+	}
+	getMmxMetrics(t, testHandler.rsiRollup, testUserID, "view=cells", &cellsResp)
+	if arr := cellsResp.SkillsByRole[unobsRole]; len(arr) != 0 {
+		t.Fatalf("freebuff runtime leaked skills_by_role[%s] = %+v, want empty", unobsRole, arr)
+	}
+	if arr := cellsResp.McpServersByRole[unobsRole]; len(arr) != 0 {
+		t.Fatalf("freebuff runtime leaked mcp_servers_by_role[%s] = %+v, want empty", unobsRole, arr)
+	}
+	mcps := cellsResp.McpServersByRole[obsRole]
+	if len(mcps) != 1 || mcps[0].Name != "unused-mcp" || mcps[0].AttachedRuns != 1 || mcps[0].UsedRuns != 0 {
+		t.Fatalf("mcp_servers_by_role[%s] = %+v, want [{Name:unused-mcp AttachedRuns:1 UsedRuns:0}]", obsRole, mcps)
+	}
+
+	var summaryResp struct {
+		PruneSet []map[string]any `json:"prune_set"`
+	}
+	getMmxMetrics(t, testHandler.rsiRollup, testUserID, "view=summary", &summaryResp)
+	for _, entry := range summaryResp.PruneSet {
+		if entry["agent_role"] == unobsRole {
+			t.Fatalf("freebuff runtime leaked entry into prune_set: %+v", entry)
+		}
 	}
 }

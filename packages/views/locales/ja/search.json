@@ -147,15 +147,7 @@
   },
   "delegate": {
     "row": "エージェントに依頼：「{{prompt}}」",
-    "hint": "エージェントで作成",
-    "heading": "エージェントに依頼",
-    "create_and_assign": "タスクを作成して {{name}} に割り当て",
-    "squad": "スクワッド",
-    "context_aria": "添付するコンテキスト",
-    "parent": "{{identifier}} の配下",
-    "pick_crumb": "選択",
-    "pick_another": "別のエージェントやスクワッドに依頼...",
-    "detected": "指示として認識"
+    "hint": "エージェントで作成"
   },
   "best": {
     "assign": "{{subject}} を {{name}} に割り当て",
@@ -180,9 +172,7 @@
     "back": "戻る",
     "prefix_commands": "コマンド",
     "prefix_issues": "タスク",
-    "prefix_people": "メンバーとエージェント",
-    "delegate": "作成して {{name}} に依頼",
-    "search_instead": "キーワードとして検索"
+    "prefix_people": "メンバーとエージェント"
   },
   "trigger": {
     "label": "検索..."

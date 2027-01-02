@@ -28,6 +28,7 @@ interface AgentProfileCardProps {
 
 export function AgentProfileCard({ agentId, runStamp }: AgentProfileCardProps) {
   const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const wsId = useWorkspaceId();
   const { role } = useCurrentMember(wsId);
   const canOpenProfile = role !== null && role !== "guest";
@@ -136,7 +137,7 @@ export function AgentProfileCard({ agentId, runStamp }: AgentProfileCardProps) {
           agent running?" without opening the detail page. */}
       <div className="flex flex-col gap-1.5 text-caption">
         {roleMeta.tierLabel && (
-          <MetaRow label={t(($) => $.profile_card.tier_label)} value={roleMeta.tierLabel} />
+          <MetaRow label={tMoct(($) => $.agents.profile_card.tier_label)} value={roleMeta.tierLabel} />
         )}
         <RuntimeRow label={roleMeta.runtimeLabel} health={roleMeta.runtimeHealth} />
         <ModelRow model={roleMeta.modelValue} thinkingLevel={agent.thinking_level} />

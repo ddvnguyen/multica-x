@@ -256,11 +256,7 @@
     "history_group": "チャット履歴",
     "agent_filter_placeholder": "エージェントを検索...",
     "agent_needs_runtime": "ランタイム未設定",
-    "agent_needs_runtime_hint": "このエージェントとチャットする前にランタイムを設定してください",
-    "tier": {
-      "tier_for_next_turn": "次のターンのtier",
-      "tier_auto": "自動（リゾルバーが選択）"
-    }
+    "agent_needs_runtime_hint": "このエージェントとチャットする前にランタイムを設定してください"
   },
   "empty_state": {
     "first_time_title": "エージェントとチャット",
@@ -364,7 +360,6 @@
     "delete": "チャットを削除",
     "archive": "チャットをアーカイブ",
     "unarchive": "アーカイブを解除",
-    "view_profile": "Agent のプロフィール",
     "title_menu_hint": "クリックでメニュー、ダブルクリックで名前変更"
   },
   "wakeup": {

@@ -2297,6 +2297,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// thread rows stays enforced regardless (threads_mmx.go).
 					h.RegisterThreadRoutes(r)
 					h.RegisterOrchestratorWakeRoutes(r)
+					h.RegisterMMXFeatureFlagRoutes(r)
 					// M-1071: read-only deferred-skill catalog. Member-visible like
 					// `skill list`; 404 while mmx_skill_tiered_loading is off.
 					r.With(h.RequireMmxSkillCatalog).Get("/mmx/skills/catalog", h.ListSkillCatalog)

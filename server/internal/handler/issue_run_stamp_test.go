@@ -42,12 +42,12 @@ func TestListIssuesSerializesLatestRunStamp(t *testing.T) {
 	emptyIssue := dbfx.Issue(t, "stamp empty issue")
 
 	dbfx.Task(t, agentID, testutil.Cols{
-		"issue_id":        pinnedIssue,
-		"runtime_id":      runtimeID,
-		"status":          "completed",
-		"tier_id":         tierID,
-		"tier_explicit":   true,
-		"model_override":  "stamp-tier",
+		"issue_id":       pinnedIssue,
+		"runtime_id":     runtimeID,
+		"status":         "completed",
+		"tier_id":        tierID,
+		"tier_explicit":  true,
+		"model_override": "stamp-tier",
 	})
 	oldTierID := "99999999-9999-9999-9999-999999999999"
 	autoTask := dbfx.Task(t, agentID, testutil.Cols{
@@ -57,7 +57,7 @@ func TestListIssuesSerializesLatestRunStamp(t *testing.T) {
 		"tier_id":        tierID,
 		"tier_explicit":  false,
 		"model_override": "stamp-tier",
-		"context": testutil.Raw(fmt.Sprintf(`'{"failover_from": {"tier_id": "%s", "tier_name": "old-tier", "runtime_id": "%s", "reason": "provider_quota_limit"}}'::jsonb`, oldTierID, runtimeID)),
+		"context":        testutil.Raw(fmt.Sprintf(`'{"failover_from": {"tier_id": "%s", "tier_name": "old-tier", "runtime_id": "%s", "reason": "provider_quota_limit"}}'::jsonb`, oldTierID, runtimeID)),
 	})
 	if _, err := testPool.Exec(context.Background(),
 		`UPDATE agent_task_queue SET created_at = now() - interval '1 hour' WHERE id = $1`, autoTask); err != nil {
@@ -270,13 +270,13 @@ func TestDecodeTaskFailoverFrom(t *testing.T) {
 	}
 
 	for name, raw := range map[string]string{
-		"empty context":   ``,
-		"null context":    `null`,
-		"no lineage key":  `{"wakeup_id": "w"}`,
-		"null lineage":    `{"failover_from": null}`,
-		"empty lineage":   `{"failover_from": {}}`,
-		"malformed json":  `{"failover_from": `,
-		"wrong shape":     `{"failover_from": "quota"}`,
+		"empty context":  ``,
+		"null context":   `null`,
+		"no lineage key": `{"wakeup_id": "w"}`,
+		"null lineage":   `{"failover_from": null}`,
+		"empty lineage":  `{"failover_from": {}}`,
+		"malformed json": `{"failover_from": `,
+		"wrong shape":    `{"failover_from": "quota"}`,
 	} {
 		if got := decodeTaskFailoverFrom([]byte(raw)); got != nil {
 			t.Errorf("%s decoded to %+v, want nil", name, got)
@@ -692,8 +692,8 @@ func TestLatestRunStampParityAcrossSurfaces(t *testing.T) {
 	parent := dbfx.Issue(t, "stamp parity parent")
 	child := dbfx.Issue(t, "stamp parity child", testutil.Cols{
 		"parent_issue_id": parent,
-		"assignee_type": "agent",
-		"assignee_id":   agentA,
+		"assignee_type":   "agent",
+		"assignee_id":     agentA,
 	})
 	bindStampTier(t, child, agentA, tierBound, "auto")
 	dbfx.Task(t, agentA, testutil.Cols{

@@ -19,7 +19,6 @@
     "relation": "Relation",
     "breadcrumb_fallback": "Member",
     "not_found_title": "Member not found",
-    "not_found_description": "This member may have left the workspace.",
-    "workspace_fallback": "Workspace"
+    "not_found_description": "This member may have left the workspace."
   }
 }

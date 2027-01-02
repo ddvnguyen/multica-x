@@ -410,6 +410,7 @@ func (h *Handler) mmxApplyOrchestratorClaim(ctx context.Context, task *db.AgentT
 	if key == "" {
 		return
 	}
+	resp.AutopilotSessionKey = key
 	state, err := service.LoadAutopilotSessionState(ctx, h.DB, wsUUID, task.AgentID, key)
 	if err != nil {
 		slog.Warn("autopilot session state load failed", "task_id", uuidToString(task.ID), "error", err)

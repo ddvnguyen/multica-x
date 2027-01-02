@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // The tests below drive a throwaway Daemon and its real loopback-control
@@ -390,6 +392,92 @@ func TestDrainRetire_PermanentBarrierAbortRejectedAndHeartbeatsStopped(t *testin
 	time.Sleep(150 * time.Millisecond)
 	if got := drainStatusHTTP(t, base, token, view.Token); got.Status != drainStateDraining || !got.Retire {
 		t.Fatalf("retire status after wait = %+v, want draining retire", got)
+	}
+}
+
+type fakeWarmPoolProcess struct {
+	closed atomic.Bool
+}
+
+func (p *fakeWarmPoolProcess) Fingerprint() string { return "fp" }
+func (p *fakeWarmPoolProcess) Alive() bool         { return true }
+func (p *fakeWarmPoolProcess) Close() bool {
+	p.closed.Store(true)
+	return true
+}
+
+// M-1310 gap 3: /drain/retire evicts idle warm-pool sessions immediately,
+// without waiting for active tasks to drain (and without touching them).
+func TestDrainRetire_EvictsIdleWarmPoolImmediately(t *testing.T) {
+	d := drainTestDaemon(t)
+	d.warmPool = agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{MaxIdle: 4})
+	proc := &fakeWarmPoolProcess{}
+	if !d.warmPool.Park("claude", "idle-session", proc) {
+		t.Fatal("failed to park fake warm session")
+	}
+	if d.warmPool.Len() != 1 {
+		t.Fatalf("warm pool len = %d, want 1", d.warmPool.Len())
+	}
+	base, token := drainServer(t, d)
+	d.activeTasks.Store(1) // active work stays running
+	drainRetireHTTP(t, base, token)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && (d.warmPool.Len() != 0 || !proc.closed.Load()) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if d.warmPool.Len() != 0 || !proc.closed.Load() {
+		t.Fatalf("idle warm session not evicted on retire (len=%d closed=%v)", d.warmPool.Len(), proc.closed.Load())
+	}
+}
+
+type blockingWarmPoolProcess struct {
+	started chan struct{}
+	release chan struct{}
+	closed  atomic.Bool
+}
+
+func (p *blockingWarmPoolProcess) Fingerprint() string { return "fp" }
+func (p *blockingWarmPoolProcess) Alive() bool         { return true }
+func (p *blockingWarmPoolProcess) Close() bool {
+	close(p.started)
+	<-p.release
+	p.closed.Store(true)
+	return true
+}
+
+// M-1310: a concurrent shutdown warmPool.Close() must wait for an in-flight
+// Close() started by beginDrainRetire rather than returning early and letting
+// the daemon exit mid-close.
+func TestWarmPoolCloseWaitsForInFlightClose(t *testing.T) {
+	d := drainTestDaemon(t)
+	d.warmPool = agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{MaxIdle: 4})
+	proc := &blockingWarmPoolProcess{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	if !d.warmPool.Park("claude", "slow-session", proc) {
+		t.Fatal("failed to park blocking warm session")
+	}
+
+	d.beginWarmPoolCloseMMX()
+	<-proc.started
+
+	waitDone := make(chan bool, 1)
+	go func() { waitDone <- d.closeWarmPoolAndWaitMMX() }()
+
+	select {
+	case <-waitDone:
+		t.Fatal("closeWarmPoolAndWaitMMX() returned before in-flight Close() finished")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(proc.release)
+	if !<-waitDone {
+		t.Fatal("expected closeWarmPoolAndWaitMMX() to return true")
+	}
+	if !proc.closed.Load() {
+		t.Fatal("expected parked process to be closed before closeWarmPoolAndWaitMMX() returned")
 	}
 }
 

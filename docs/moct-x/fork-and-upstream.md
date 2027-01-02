@@ -29,6 +29,16 @@ under `server/migrations/fork/`, not in new columns on upstream tables. Keeping
 upstream tables untouched lets a sync take upstream schema changes without
 fork conflict.
 
+Before merging a PR that adds migrations, run the fork-owned migration-number
+check against a freshly fetched `origin/multica-moct` (checks both
+`server/migrations/` and `server/migrations/fork/` plus cross-directory stem
+uniqueness, mirrored in `.github/workflows/mmx-migration-numbers.yml`):
+
+```bash
+git fetch origin multica-moct
+node scripts/check-migration-numbers-mmx.mjs
+```
+
 ## Sync and record a base
 
 The existing [fork sync runbook](../fork-sync.md) documents prerequisites,

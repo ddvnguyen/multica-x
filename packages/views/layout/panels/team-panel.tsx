@@ -333,6 +333,7 @@ function AppsPanelLink({ wsId }: { wsId: string }) {
 
 export function TeamPanel() {
   const { t } = useT("layout");
+  const { t: tMoct } = useT("moct");
   const p = useWorkspacePaths();
   const { pathname, push } = useNavigation();
   const wsId = useCurrentWorkspace()?.id ?? "";
@@ -601,12 +602,12 @@ export function TeamPanel() {
           </PanelList>
         </PanelSection>
         {roleTypeEnabled ? (
-        <PanelSection label={t(($) => $.panels.team.tier_config)}>
+        <PanelSection label={tMoct(($) => $.layout.panels.team.tier_config)}>
           <PanelList>
             <PanelLink
               href={tiersHref}
               icon={<BarChart3 />}
-              label={t(($) => $.panels.team.tier_config_link)}
+              label={tMoct(($) => $.layout.panels.team.tier_config_link)}
               active={pathname === tiersHref}
             />
           </PanelList>
