@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -427,5 +428,57 @@ func TestListMmxRunScores_SummaryOnlyDispatch(t *testing.T) {
 	}
 	if _, exists := detail.RunScores[0]["context_manifest_json"]; exists {
 		t.Errorf("summary_only=false leaked context_manifest_json")
+	}
+}
+
+func TestRsiRollup_SummaryViewReturnsPruneSet(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	issueID := createIssueForMmxIntake(t, "mmx rollup summary prune_set")
+	receipt := `{"sources":[{"kind":"skill","name":"unused-skill"},{"kind":"skill","name":"used-skill"}],"mcp_servers":["unused-mcp","used-mcp"]}`
+	insertMmxRunScore(t, issueID, "C2", testutil.Cols{
+		"agent_role":            "engineer",
+		"scoring_version":       service.MmxScoringVersion,
+		"context_manifest_json": mmxJSONB(receipt),
+		"skills_loaded_names":   []string{"used-skill"},
+		"mcp_servers_used":      []string{"used-mcp"},
+	})
+	legacy := `{"sources":[{"kind":"skill","name":"legacy-unused-skill"}],"mcp_servers":["legacy-unused-mcp"]}`
+	insertMmxRunScore(t, issueID, "C2", testutil.Cols{
+		"agent_role":            "engineer",
+		"scoring_version":       service.MmxScoringVersion - 1,
+		"context_manifest_json": mmxJSONB(legacy),
+		"skills_loaded_names":   []string{},
+		"mcp_servers_used":      []string{},
+	})
+
+	var summary struct {
+		PruneSet []struct {
+			Kind         string `json:"kind"`
+			Name         string `json:"name"`
+			AgentRole    string `json:"agent_role"`
+			InjectedRuns int64  `json:"injected_runs"`
+			LoadedRuns   int64  `json:"loaded_runs"`
+			AttachedRuns int64  `json:"attached_runs"`
+			UsedRuns     int64  `json:"used_runs"`
+		} `json:"prune_set"`
+	}
+	// Empty query exercises the default view=summary path.
+	getMmxMetrics(t, testHandler.rsiRollup, testUserID, "", &summary)
+	if len(summary.PruneSet) == 0 {
+		t.Fatalf("default summary view returned empty prune_set")
+	}
+	found := map[string]bool{}
+	for _, entry := range summary.PruneSet {
+		found[entry.Kind+":"+entry.Name] = true
+		if entry.Name == "legacy-unused-skill" || entry.Name == "legacy-unused-mcp" {
+			t.Errorf("legacy row leaked into summary prune_set: %+v", entry)
+		}
+	}
+	for _, want := range []string{"skill:unused-skill", "mcp:unused-mcp"} {
+		if !found[want] {
+			t.Errorf("summary prune_set missing %q; got %+v", want, summary.PruneSet)
+		}
 	}
 }

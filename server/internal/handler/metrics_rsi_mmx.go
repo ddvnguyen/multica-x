@@ -286,7 +286,6 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	isSummary := view == "summary"
 
 	type runRow struct {
 		ID                pgtype.UUID
@@ -321,35 +320,22 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 	}
 	var runs []runRow
 	scoringVersions := map[int]struct{}{}
-	var q string
-	if isSummary {
-		q = `SELECT r.task_id, r.issue_id, r.agent_role, r.model_quality,
-			r.complexity_tier, r.infra_failure, r.outcome_class, r.raw_score, r.model_adj_score,
-			r.harness_lift, r.retro_adjustment, r.digest_bypass_ok
-			FROM mmx_run_score r
-			LEFT JOIN issue i ON i.id = r.issue_id
-			WHERE r.workspace_id = $1
-			  AND r.created_at >= $2
-			  AND ($3::timestamptz IS NULL OR r.created_at < $3)
-			  AND ($4::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY($4::uuid[])))`
-	} else {
-		q = `SELECT r.id, r.task_id, r.issue_id, r.agent_role, r.model_id, r.model_quality,
-			r.complexity_tier, r.infra_failure, r.fast_path, r.outcome_class, r.raw_score, r.model_adj_score,
-			r.harness_lift, r.retro_adjustment, r.worktime_ratio, r.cost_per_complexity,
-			r.turns_ratio, r.identity_score, r.ci_first_pass, r.mcp_servers_used,
-			r.skills_loaded_names, r.context_manifest_json,
-			(r.context_manifest_json IS NOT NULL AND r.context_manifest_json <> '{}'::jsonb),
-			(r.skills_loaded_names IS NOT NULL),
-			(r.mcp_servers_used IS NOT NULL),
-			r.init_context_tokens, r.effective_tokens, r.digest_bypass_ok, r.scoring_version
-			FROM mmx_run_score r
-			LEFT JOIN issue i ON i.id = r.issue_id
-			WHERE r.workspace_id = $1
-			  AND r.created_at >= $2
-			  AND ($3::timestamptz IS NULL OR r.created_at < $3)
-			  AND ($4::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY($4::uuid[])))`
-	}
-	rrows, err := h.DB.Query(r.Context(), q, wsID, pgtype.Timestamptz{Time: since, Valid: true}, until, hidden.Param())
+	q := `SELECT r.id, r.task_id, r.issue_id, r.agent_role, r.model_id, r.model_quality,
+		r.complexity_tier, r.infra_failure, r.fast_path, r.outcome_class, r.raw_score, r.model_adj_score,
+		r.harness_lift, r.retro_adjustment, r.worktime_ratio, r.cost_per_complexity,
+		r.turns_ratio, r.identity_score, r.ci_first_pass, r.mcp_servers_used,
+		r.skills_loaded_names, CASE WHEN r.scoring_version >= $5 THEN r.context_manifest_json END,
+		(r.context_manifest_json IS NOT NULL AND r.context_manifest_json <> '{}'::jsonb),
+		(r.skills_loaded_names IS NOT NULL),
+		(r.mcp_servers_used IS NOT NULL),
+		r.init_context_tokens, r.effective_tokens, r.digest_bypass_ok, r.scoring_version
+		FROM mmx_run_score r
+		LEFT JOIN issue i ON i.id = r.issue_id
+		WHERE r.workspace_id = $1
+		  AND r.created_at >= $2
+		  AND ($3::timestamptz IS NULL OR r.created_at < $3)
+		  AND ($4::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY($4::uuid[])))`
+	rrows, err := h.DB.Query(r.Context(), q, wsID, pgtype.Timestamptz{Time: since, Valid: true}, until, hidden.Param(), int32(service.MmxScoringVersion))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "rollup failed")
 		slog.Error("rollup query failed", "err", err)
@@ -358,37 +344,6 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 	defer rrows.Close()
 	for rrows.Next() {
 		var rr runRow
-		if isSummary {
-			var taskID, issueID pgtype.UUID
-			var agentRole, modelQuality, complexityTier, outcomeClass pgtype.Text
-			var infra bool
-			var rawScore, modelAdjScore, harnessLift pgtype.Int4
-			var digest pgtype.Bool
-			if err := rrows.Scan(
-				&taskID, &issueID, &agentRole, &modelQuality,
-				&complexityTier, &infra, &outcomeClass, &rawScore,
-				&modelAdjScore, &harnessLift, &rr.RetroAdjustment, &digest,
-			); err != nil {
-				writeError(w, http.StatusInternalServerError, "rollup failed")
-				slog.Error("rollup scan failed", "err", err)
-				return
-			}
-			rr.TaskID = taskID
-			rr.IssueID = issueID
-			if agentRole.Valid {
-				rr.AgentRole = agentRole.String
-			}
-			rr.ModelQuality = modelQuality.String
-			rr.ComplexityTier = complexityTier.String
-			rr.InfraFailure = infra
-			rr.OutcomeClass = outcomeClass.String
-			rr.RawScore = rawScore
-			rr.ModelAdjScore = modelAdjScore
-			rr.HarnessLift = harnessLift
-			rr.DigestBypassOk = digest
-			runs = append(runs, rr)
-			continue
-		}
 		var issueID pgtype.UUID
 		var agentRole, modelID, modelQuality, complexityTier, outcomeClass pgtype.Text
 		var rawScore, modelAdjScore, harnessLift pgtype.Int4
@@ -613,133 +568,131 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			addMetric(&digest, rr.DigestBypassOk.Bool)
 		}
 
-		if !isSummary {
-			k := ckey{tier, role, bucket}
-			ca := getCell(k)
-			ca.TotalRuns++
-			if rr.InfraFailure {
-				ca.InfraFailures++
-			} else {
-				ca.AgentRuns++
+		k := ckey{tier, role, bucket}
+		ca := getCell(k)
+		ca.TotalRuns++
+		if rr.InfraFailure {
+			ca.InfraFailures++
+		} else {
+			ca.AgentRuns++
+		}
+		if rr.OutcomeClass == "agent_failure" && !rr.InfraFailure {
+			ca.AgentFailures++
+		}
+		if rr.FastPath {
+			ca.FastPathRuns++
+			fastPathRuns++
+		}
+		if rr.RawScore.Valid && !rr.InfraFailure {
+			addMetric(&ca.RawScore, int(rr.RawScore.Int32))
+		}
+		if rr.ModelAdjScore.Valid && !rr.InfraFailure {
+			addMetric(&ca.ModelAdjScore, int(rr.ModelAdjScore.Int32))
+		}
+		if rr.HarnessLift.Valid && !rr.InfraFailure {
+			addMetric(&ca.Lift, int(rr.HarnessLift.Int32))
+		}
+		if rr.RawScore.Valid && !rr.InfraFailure {
+			adj := rr.RawScore.Int32
+			if rr.RetroAdjustment.Valid {
+				adj += rr.RetroAdjustment.Int32
 			}
-			if rr.OutcomeClass == "agent_failure" && !rr.InfraFailure {
-				ca.AgentFailures++
-			}
-			if rr.FastPath {
-				ca.FastPathRuns++
-				fastPathRuns++
-			}
-			if rr.RawScore.Valid && !rr.InfraFailure {
-				addMetric(&ca.RawScore, int(rr.RawScore.Int32))
-			}
-			if rr.ModelAdjScore.Valid && !rr.InfraFailure {
-				addMetric(&ca.ModelAdjScore, int(rr.ModelAdjScore.Int32))
-			}
-			if rr.HarnessLift.Valid && !rr.InfraFailure {
-				addMetric(&ca.Lift, int(rr.HarnessLift.Int32))
-			}
-			if rr.RawScore.Valid && !rr.InfraFailure {
-				adj := rr.RawScore.Int32
-				if rr.RetroAdjustment.Valid {
-					adj += rr.RetroAdjustment.Int32
-				}
-				addMetric(&ca.AdjustedScore, int(adj))
-			}
-			if rr.WorktimeRatio.Valid && !rr.InfraFailure {
-				addMetric(&ca.WorktimeRatio, rr.WorktimeRatio.Float64)
-			}
-			if rr.CostPerComplexity.Valid && !rr.InfraFailure {
-				addMetric(&ca.CostPerComplexity, rr.CostPerComplexity.Float64)
-			}
-			if rr.TurnsRatio.Valid && !rr.InfraFailure {
-				addMetric(&ca.TurnsRatio, rr.TurnsRatio.Float64)
-			}
-			if rr.IdentityScore.Valid && !rr.InfraFailure {
-				addMetric(&ca.IdentityScore, int(rr.IdentityScore.Int32))
-			}
-			if rr.CiFirstPass.Valid && !rr.InfraFailure {
-				addMetric(&ca.FirstPassClean, rr.CiFirstPass.Bool)
-			}
+			addMetric(&ca.AdjustedScore, int(adj))
+		}
+		if rr.WorktimeRatio.Valid && !rr.InfraFailure {
+			addMetric(&ca.WorktimeRatio, rr.WorktimeRatio.Float64)
+		}
+		if rr.CostPerComplexity.Valid && !rr.InfraFailure {
+			addMetric(&ca.CostPerComplexity, rr.CostPerComplexity.Float64)
+		}
+		if rr.TurnsRatio.Valid && !rr.InfraFailure {
+			addMetric(&ca.TurnsRatio, rr.TurnsRatio.Float64)
+		}
+		if rr.IdentityScore.Valid && !rr.InfraFailure {
+			addMetric(&ca.IdentityScore, int(rr.IdentityScore.Int32))
+		}
+		if rr.CiFirstPass.Valid && !rr.InfraFailure {
+			addMetric(&ca.FirstPassClean, rr.CiFirstPass.Bool)
+		}
 
-			// Skills/MCP attribution needs a receipt (for injected/attached),
-			// an observable run column (for loaded/used), and the current
-			// scoring version (M-1337) so legacy v1 rows with receipt-unioned
-			// mcp_servers_used or unobservable 0 skill loads never feed prune_set.
-			if rr.HasReceipt && rr.ScoringVersion.Valid && int(rr.ScoringVersion.Int32) >= service.MmxScoringVersion {
-				if receipt, ok := parseMmxContextReceipt(rr.ContextManifest); ok {
-					if rr.SkillsObservable {
-						if skillsByRole[role] == nil {
-							skillsByRole[role] = map[string]*mmxSkillStat{}
-						}
-						injected := map[string]struct{}{}
-						for _, src := range receipt.Sources {
-							if src.Kind == "skill" && src.Name != "" {
-								injected[src.Name] = struct{}{}
-							}
-						}
-						for name := range injected {
-							if skillsByRole[role][name] == nil {
-								skillsByRole[role][name] = &mmxSkillStat{}
-							}
-							skillsByRole[role][name].InjectedRuns++
-						}
-						loaded := map[string]struct{}{}
-						for _, name := range rr.SkillsLoadedNames {
-							if name != "" {
-								loaded[name] = struct{}{}
-							}
-						}
-						for name := range loaded {
-							if skillsByRole[role][name] == nil {
-								skillsByRole[role][name] = &mmxSkillStat{}
-							}
-							skillsByRole[role][name].LoadedRuns++
+		// Skills/MCP attribution needs a receipt (for injected/attached),
+		// an observable run column (for loaded/used), and the current
+		// scoring version (M-1337) so legacy v1 rows with receipt-unioned
+		// mcp_servers_used or unobservable 0 skill loads never feed prune_set.
+		if rr.HasReceipt && rr.ScoringVersion.Valid && int(rr.ScoringVersion.Int32) >= service.MmxScoringVersion {
+			if receipt, ok := parseMmxContextReceipt(rr.ContextManifest); ok {
+				if rr.SkillsObservable {
+					if skillsByRole[role] == nil {
+						skillsByRole[role] = map[string]*mmxSkillStat{}
+					}
+					injected := map[string]struct{}{}
+					for _, src := range receipt.Sources {
+						if src.Kind == "skill" && src.Name != "" {
+							injected[src.Name] = struct{}{}
 						}
 					}
-					if rr.McpObservable {
-						if mcpByRole[role] == nil {
-							mcpByRole[role] = map[string]*mmxMCPServerStat{}
+					for name := range injected {
+						if skillsByRole[role][name] == nil {
+							skillsByRole[role][name] = &mmxSkillStat{}
 						}
-						attached := map[string]struct{}{}
-						for _, name := range receipt.MCPServers {
-							if name != "" {
-								attached[name] = struct{}{}
-							}
+						skillsByRole[role][name].InjectedRuns++
+					}
+					loaded := map[string]struct{}{}
+					for _, name := range rr.SkillsLoadedNames {
+						if name != "" {
+							loaded[name] = struct{}{}
 						}
-						for name := range attached {
-							if mcpByRole[role][name] == nil {
-								mcpByRole[role][name] = &mmxMCPServerStat{}
-							}
-							mcpByRole[role][name].AttachedRuns++
+					}
+					for name := range loaded {
+						if skillsByRole[role][name] == nil {
+							skillsByRole[role][name] = &mmxSkillStat{}
 						}
-						used := map[string]struct{}{}
-						for _, name := range rr.McpServersUsed {
-							if name != "" {
-								used[name] = struct{}{}
-							}
+						skillsByRole[role][name].LoadedRuns++
+					}
+				}
+				if rr.McpObservable {
+					if mcpByRole[role] == nil {
+						mcpByRole[role] = map[string]*mmxMCPServerStat{}
+					}
+					attached := map[string]struct{}{}
+					for _, name := range receipt.MCPServers {
+						if name != "" {
+							attached[name] = struct{}{}
 						}
-						for name := range used {
-							if mcpByRole[role][name] == nil {
-								mcpByRole[role][name] = &mmxMCPServerStat{}
-							}
-							mcpByRole[role][name].UsedRuns++
+					}
+					for name := range attached {
+						if mcpByRole[role][name] == nil {
+							mcpByRole[role][name] = &mmxMCPServerStat{}
 						}
+						mcpByRole[role][name].AttachedRuns++
+					}
+					used := map[string]struct{}{}
+					for _, name := range rr.McpServersUsed {
+						if name != "" {
+							used[name] = struct{}{}
+						}
+					}
+					for name := range used {
+						if mcpByRole[role][name] == nil {
+							mcpByRole[role][name] = &mmxMCPServerStat{}
+						}
+						mcpByRole[role][name].UsedRuns++
 					}
 				}
 			}
-			// context cells
-			initB := initBucket(rr.InitContextTokens)
-			l5B := l5Bucket(rr.EffectiveTokens)
-			ck := rr.ModelID + "|" + role + "|" + initB + "|" + l5B
-			if contextCells[ck] == nil {
-				contextCells[ck] = &struct {
-					ModelID, Role, InitBucket, L5Bucket string
-					Lift                                metric
-				}{ModelID: rr.ModelID, Role: role, InitBucket: initB, L5Bucket: l5B}
-			}
-			if rr.HarnessLift.Valid && !rr.InfraFailure {
-				addMetric(&contextCells[ck].Lift, int(rr.HarnessLift.Int32))
-			}
+		}
+		// context cells
+		initB := initBucket(rr.InitContextTokens)
+		l5B := l5Bucket(rr.EffectiveTokens)
+		ck := rr.ModelID + "|" + role + "|" + initB + "|" + l5B
+		if contextCells[ck] == nil {
+			contextCells[ck] = &struct {
+				ModelID, Role, InitBucket, L5Bucket string
+				Lift                                metric
+			}{ModelID: rr.ModelID, Role: role, InitBucket: initB, L5Bucket: l5B}
+		}
+		if rr.HarnessLift.Valid && !rr.InfraFailure {
+			addMetric(&contextCells[ck].Lift, int(rr.HarnessLift.Int32))
 		}
 
 		// summary strata
