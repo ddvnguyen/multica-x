@@ -21,6 +21,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dshsession"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
@@ -43,12 +44,17 @@ const MmxRunScoreMaxAttempts = 3
 // pg_try_advisory_xact_lock.
 const mmxRunScoreAdvisoryKey int64 = 7279004939370001
 
+// mmxDshReadTimeout bounds each per-task DSH session read so a slow or
+// unreachable session hub cannot stall the batch transaction or advisory lock.
+const mmxDshReadTimeout = 5 * time.Second
+
 // MmxRunScoreWorker scores finished runs from server-side data only. It makes
 // zero LLM calls and never sits on the completion path.
 type MmxRunScoreWorker struct {
-	Pool  *pgxpool.Pool
-	Flags *featureflag.Service
-	Now   func() time.Time
+	Pool          *pgxpool.Pool
+	Flags         *featureflag.Service
+	Now           func() time.Time
+	ReadDshEvents func(ctx context.Context, sessionID, workDir string) ([]dshsession.Event, error)
 }
 
 // Tick runs one batch and returns the rows written. Errors on one task are
@@ -95,7 +101,7 @@ func (w *MmxRunScoreWorker) Tick(ctx context.Context) (int, error) {
 		if err != nil {
 			return written, fmt.Errorf("savepoint: %w", err)
 		}
-		if err := scoreMmxCandidate(ctx, sp, c, now); err != nil {
+		if err := w.scoreMmxCandidate(ctx, sp, c, now); err != nil {
 			_ = sp.Rollback(ctx)
 			slog.Warn("mmx run score: task skipped", "task_id", mmxUUIDText(c.TaskID), "error", err)
 			// Record the failure on the outer transaction: the savepoint's
@@ -283,7 +289,7 @@ func parseMmxInitContext(result []byte) (initHash pgtype.Text, initTokens pgtype
 	return initHash, initTokens, initBudgetOk
 }
 
-func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandidatesRow, now time.Time) error {
+func (w *MmxRunScoreWorker) scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandidatesRow, now time.Time) error {
 	q := db.New(tx)
 	tier := ""
 	var expectedEffTokens *int64
@@ -307,6 +313,26 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 	if msgs, err = q.GetMmxTaskMessageStats(ctx, c.TaskID); err != nil {
 		return fmt.Errorf("message stats: %w", err)
 	}
+
+	var dshStats mmxDshTranscriptStats
+	useDsh := false
+	if msgs.TranscriptMessages == 0 && w.ReadDshEvents != nil {
+		if sessionID := strings.TrimSpace(textOf(c.SessionID)); dshsession.ValidateSessionID(sessionID) {
+			dshCtx, cancel := context.WithTimeout(ctx, mmxDshReadTimeout)
+			events, dshErr := w.ReadDshEvents(dshCtx, sessionID, strings.TrimSpace(textOf(c.WorkDir)))
+			cancel()
+			if dshErr != nil {
+				slog.Debug("mmx run score: dsh transcript fallback unavailable", "task_id", mmxUUIDText(c.TaskID), "session_id", sessionID, "error", dshErr)
+			} else if entries := dshsession.Translate(events); len(entries) > 0 {
+				dshStats = summarizeDshEntries(entries)
+				msgs.TotalMessages = dshStats.TotalMessages
+				msgs.TextMessages = dshStats.TextMessages
+				msgs.ToolCalls = dshStats.ToolCalls
+				msgs.FirstOutputAt = dshStats.FirstOutputAt
+				useDsh = true
+			}
+		}
+	}
 	outcome, infra := classifyMmxRun(c.Status, textOf(c.Error), textOf(c.FailureReason), msgs.TotalMessages)
 
 	usage, err := q.GetMmxTaskUsageTotals(ctx, c.TaskID)
@@ -317,9 +343,12 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 	if err != nil {
 		return fmt.Errorf("step stats: %w", err)
 	}
-	toolRows, err := q.ListMmxTaskToolUseCounts(ctx, c.TaskID)
-	if err != nil {
-		return fmt.Errorf("tool counts: %w", err)
+	var toolRows []db.ListMmxTaskToolUseCountsRow
+	if !useDsh {
+		toolRows, err = q.ListMmxTaskToolUseCounts(ctx, c.TaskID)
+		if err != nil {
+			return fmt.Errorf("tool counts: %w", err)
+		}
 	}
 
 	receipt, hasReceipt, err := loadMmxReceipt(ctx, q, c.TaskID)
@@ -424,22 +453,37 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 		}
 	}
 
-	// Tools and MCP servers come from task_message tool-use rows only.
+	// Tools and MCP servers come from task_message tool-use rows (or the
+	// translated DSH transcript when task_message has no transcript rows).
 	// Attached MCP servers remain in context_manifest_json (the receipt).
 	// Unobservable providers (freebuff, opencode, unknown) store NULL.
 	toolCounts := map[string]int64{}
 	mcpSet := map[string]struct{}{}
-	for _, t := range toolRows {
-		toolCounts[t.Tool] = t.Calls
-		if s := mcpServerFromTool(t.Tool); s != "" {
-			mcpSet[s] = struct{}{}
+	if useDsh {
+		for tool, calls := range dshStats.ToolCounts {
+			toolCounts[tool] = calls
+			if s := mcpServerFromTool(tool); s != "" {
+				mcpSet[s] = struct{}{}
+			}
+		}
+	} else {
+		for _, t := range toolRows {
+			toolCounts[t.Tool] = t.Calls
+			if s := mcpServerFromTool(t.Tool); s != "" {
+				mcpSet[s] = struct{}{}
+			}
 		}
 	}
 	var mcpServers []string
 	if msgs.TotalMessages > 0 && mmxProviderHasObservableMCPCalls(provider) {
-		mcpInputs, err := listMmxTaskCallMCPToolInputs(ctx, tx, c.TaskID)
-		if err != nil {
-			return fmt.Errorf("call_mcp_tool inputs: %w", err)
+		var mcpInputs [][]byte
+		if useDsh {
+			mcpInputs = dshStats.CallMCPInputs
+		} else {
+			mcpInputs, err = listMmxTaskCallMCPToolInputs(ctx, tx, c.TaskID)
+			if err != nil {
+				return fmt.Errorf("call_mcp_tool inputs: %w", err)
+			}
 		}
 		callMCPServers, mcpMissing := extractMCPServersFromCallMCPToolInputs(mcpInputs)
 		for _, s := range callMCPServers {
@@ -482,9 +526,14 @@ func scoreMmxCandidate(ctx context.Context, tx pgx.Tx, c db.ListMmxRunScoreCandi
 	var skillsLoadedNames []string
 	var skillUtilRatio pgtype.Float8
 	if msgs.TotalMessages > 0 && mmxProviderHasObservableSkillLoads(provider) {
-		toolCalls, err := listMmxTaskSkillToolCalls(ctx, tx, c.TaskID)
-		if err != nil {
-			return fmt.Errorf("skill tool calls: %w", err)
+		var toolCalls []mmxSkillToolCall
+		if useDsh {
+			toolCalls = dshStats.SkillToolCalls
+		} else {
+			toolCalls, err = listMmxTaskSkillToolCalls(ctx, tx, c.TaskID)
+			if err != nil {
+				return fmt.Errorf("skill tool calls: %w", err)
+			}
 		}
 		names, missingInput := extractSkillNamesFromToolCallsWithMissing(toolCalls)
 		if !missingInput || len(names) > 0 {
@@ -667,6 +716,71 @@ func loadMmxReceipt(ctx context.Context, q *db.Queries, taskID pgtype.UUID) (mmx
 	return v, true, nil
 }
 
+type mmxDshTranscriptStats struct {
+	TotalMessages  int64
+	TextMessages   int64
+	ToolCalls      int64
+	FirstOutputAt  pgtype.Timestamptz
+	ToolCounts     map[string]int64
+	SkillToolCalls []mmxSkillToolCall
+	CallMCPInputs  [][]byte
+}
+
+// summarizeDshEntries derives message, first-output, tool, and skill stats
+// from translated DSH transcript entries, mirroring the task_message queries.
+func summarizeDshEntries(entries []dshsession.Entry) mmxDshTranscriptStats {
+	stats := mmxDshTranscriptStats{
+		TotalMessages: int64(len(entries)),
+		ToolCounts:    make(map[string]int64),
+	}
+	for _, e := range entries {
+		switch e.Type {
+		case "text":
+			stats.TextMessages++
+			recordFirstOutputAt(&stats.FirstOutputAt, e.CreatedAt)
+		case "thinking":
+			recordFirstOutputAt(&stats.FirstOutputAt, e.CreatedAt)
+		case "tool_use":
+			stats.ToolCalls++
+			stats.ToolCounts[e.Tool]++
+			recordFirstOutputAt(&stats.FirstOutputAt, e.CreatedAt)
+			if isMmxSkillCandidateTool(e.Tool) {
+				stats.SkillToolCalls = append(stats.SkillToolCalls, mmxSkillToolCall{
+					Tool:  e.Tool,
+					Input: []byte(e.Input),
+				})
+			}
+			if e.Tool == "call_mcp_tool" {
+				stats.CallMCPInputs = append(stats.CallMCPInputs, []byte(e.Input))
+			}
+		}
+	}
+	return stats
+}
+
+func recordFirstOutputAt(dst *pgtype.Timestamptz, epochMilli int64) {
+	if epochMilli <= 0 {
+		return
+	}
+	ts := time.UnixMilli(epochMilli).UTC()
+	if !dst.Valid || ts.Before(dst.Time) {
+		*dst = pgtype.Timestamptz{Time: ts, Valid: true}
+	}
+}
+
+func isMmxSkillCandidateTool(tool string) bool {
+	if strings.EqualFold(tool, "skill") {
+		return true
+	}
+	switch tool {
+	case "Bash", "bash", "run_command", "shell", "run_terminal_command",
+		"Read", "read", "read_file", "read_files", "view_file", "ReadFile", "View":
+		return true
+	default:
+		return false
+	}
+}
+
 // mmxProviderHasObservableSkillLoads reports whether task_message tool-use
 // rows for the given runtime provider can observe skill loads (M-1337).
 // Verified providers:
@@ -718,7 +832,7 @@ func listMmxTaskSkillToolCalls(ctx context.Context, tx pgx.Tx, taskID pgtype.UUI
 		FROM task_message
 		WHERE task_id = $1
 		  AND type = 'tool_use'
-		  AND tool IN ('Skill', 'skill', 'Bash', 'bash', 'run_command', 'shell', 'run_terminal_command', 'Read', 'read', 'read_file', 'read_files', 'view_file', 'ReadFile', 'View')
+		  AND (LOWER(tool) = 'skill' OR tool IN ('Bash', 'bash', 'run_command', 'shell', 'run_terminal_command', 'Read', 'read', 'read_file', 'read_files', 'view_file', 'ReadFile', 'View'))
 		ORDER BY seq ASC`, taskID)
 	if err != nil {
 		return nil, err
@@ -823,11 +937,13 @@ func extractSkillNamesFromToolCallsWithMissing(calls []mmxSkillToolCall) ([]stri
 			missing = true
 			continue
 		}
-		switch tc.Tool {
-		case "Skill", "skill":
+		if strings.EqualFold(tc.Tool, "skill") {
 			if name := skillNameFromInput(m); name != "" {
 				seen[name] = struct{}{}
 			}
+			continue
+		}
+		switch tc.Tool {
 		case "Bash", "bash", "run_command", "shell", "run_terminal_command":
 			for _, key := range []string{"command", "CommandLine", "cmd"} {
 				if cmd, ok := m[key].(string); ok && cmd != "" {

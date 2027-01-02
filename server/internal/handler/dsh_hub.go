@@ -13,6 +13,11 @@ func (h *Handler) dshTranscriptExternal() bool {
 	return h.dshHub != nil || h.dshSessionStore != ""
 }
 
+// ReadDshEvents reads one dsh session's transcript from the hub or local store.
+func (h *Handler) ReadDshEvents(ctx context.Context, sessionID, workDir string) ([]dshsession.Event, error) {
+	return h.readDshEvents(ctx, sessionID, workDir)
+}
+
 // readDshEvents reads one dsh session's transcript. The hub is preferred so a
 // worker machine needs no shared filesystem with this server; the legacy local
 // store is a fallback while deployments roll out the hub. A successful hub

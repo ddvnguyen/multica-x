@@ -91,7 +91,7 @@ func TestScoreMmxCandidate_RoleSubtypeAgentScoresUnderTierRole(t *testing.T) {
 		t.Fatalf("begin: %v", err)
 	}
 	defer tx.Rollback(ctx)
-	if err := scoreMmxCandidate(ctx, tx, cand, now); err != nil {
+	if err := (&MmxRunScoreWorker{}).scoreMmxCandidate(ctx, tx, cand, now); err != nil {
 		t.Fatalf("scoreMmxCandidate: %v", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

@@ -266,7 +266,7 @@ RETURNING id, issue_id, complexity_tier, complexity_score, scope_repos, scope_la
 -- A task that failed to score :max_attempts times leaves the queue.
 SELECT t.id AS task_id, t.issue_id, t.agent_id, t.runtime_id, t.status,
     t.error, t.failure_reason, t.result, t.created_at, t.dispatched_at, t.started_at,
-    t.completed_at, i.workspace_id
+    t.completed_at, t.session_id, t.work_dir, i.workspace_id
 FROM agent_task_queue t
 JOIN issue i ON i.id = t.issue_id
 LEFT JOIN mmx_run_score_failure f ON f.task_id = t.id
@@ -359,6 +359,7 @@ WHERE task_id = $1;
 
 -- name: GetMmxTaskMessageStats :one
 SELECT COUNT(*)::bigint AS total_messages,
+    COUNT(*) FILTER (WHERE type <> 'question')::bigint AS transcript_messages,
     COUNT(*) FILTER (WHERE type = 'text')::bigint AS text_messages,
     COUNT(*) FILTER (WHERE type = 'tool_use')::bigint AS tool_calls,
     MIN(created_at) FILTER (WHERE type IN ('text', 'thinking', 'tool_use'))::timestamptz AS first_output_at
@@ -377,7 +378,7 @@ SELECT input
 FROM task_message
 WHERE task_id = $1
   AND type = 'tool_use'
-  AND tool = 'Skill'
+  AND LOWER(tool) = 'skill'
   AND input IS NOT NULL
 ORDER BY seq ASC;
 

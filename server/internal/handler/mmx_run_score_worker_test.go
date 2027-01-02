@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/dshhub"
+	"github.com/multica-ai/multica/server/pkg/dshsession"
 )
 
 // insertMmxScoreTask inserts one terminal, issue-bound task with a text
@@ -52,7 +55,20 @@ func insertMmxScoreTask(t *testing.T, agentID, issueID, status, errText, reason 
 
 func runMmxWorkerUntilScored(t *testing.T, taskIDs []string) {
 	t.Helper()
-	w := &service.MmxRunScoreWorker{Pool: testPool, Flags: testHandler.FeatureFlags}
+	runMmxWorkerWithReaderUntilScored(t, taskIDs, nil)
+}
+
+func runMmxWorkerWithReaderUntilScored(
+	t *testing.T,
+	taskIDs []string,
+	readDshEvents func(ctx context.Context, sessionID, workDir string) ([]dshsession.Event, error),
+) {
+	t.Helper()
+	w := &service.MmxRunScoreWorker{
+		Pool:          testPool,
+		Flags:         testHandler.FeatureFlags,
+		ReadDshEvents: readDshEvents,
+	}
 	// The batch is shared with other tests' rows, so tick until ours are scored.
 	for i := 0; i < 20; i++ {
 		if _, err := w.Tick(context.Background()); err != nil {
@@ -468,6 +484,296 @@ func TestMmxRunScoreWorker_WiresExpectedEffTokensAndSkillsLoaded(t *testing.T) {
 	wantRatio := 2.0 / 3.0
 	if skillUtil == nil || math.Abs(*skillUtil-wantRatio) > 1e-6 {
 		t.Fatalf("skill_utilization_ratio = %v, want %.6f", skillUtil, wantRatio)
+	}
+}
+
+func TestMmxRunScoreWorker_LowercaseSkillToolInTaskMessage(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	ctx := context.Background()
+	issueID := createIssueForMmxIntake(t, "mmx run score lowercase skill")
+	dshRTID := uuid.NewString()
+	dbfx.Insert(t, "agent_runtime", testutil.Cols{
+		"id":           dshRTID,
+		"workspace_id": testWorkspaceID,
+		"name":         "mmx-dsh-lower-rt-" + uuid.NewString()[:8],
+		"runtime_mode": "local",
+		"provider":     "dsh",
+		"status":       "online",
+		"device_info":  "test",
+	})
+	agentID := dbfx.Agent(t, "mmx-run-score-lowercase-skill-agent", dshRTID)
+	taskID := insertMmxScoreTask(t, agentID, issueID, "completed", "", "", true)
+	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET runtime_id = $2 WHERE id = $1`, taskID, dshRTID); err != nil {
+		t.Fatalf("set runtime_id: %v", err)
+	}
+
+	for _, m := range []struct {
+		seq   int
+		tool  string
+		input string
+	}{
+		{2, "skill", `{"skill":"alpha"}`},
+		{3, "Skill", `{"name":"beta"}`},
+		{4, "SKILL", `{"command":"alpha"}`},
+	} {
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO task_message (task_id, seq, type, tool, input)
+			VALUES ($1, $2, 'tool_use', $3, $4::jsonb)`, taskID, m.seq, m.tool, m.input); err != nil {
+			t.Fatalf("insert tool-use seq %d: %v", m.seq, err)
+		}
+	}
+
+	runMmxWorkerUntilScored(t, []string{taskID})
+
+	var skillsLoaded *int
+	var skillNames []string
+	if err := testPool.QueryRow(ctx, `
+		SELECT skills_loaded, skills_loaded_names
+		FROM mmx_run_score WHERE task_id = $1`, taskID).Scan(&skillsLoaded, &skillNames); err != nil {
+		t.Fatalf("read row: %v", err)
+	}
+	if skillsLoaded == nil || *skillsLoaded != 2 {
+		t.Fatalf("skills_loaded = %v, want 2", skillsLoaded)
+	}
+	if !slices.Equal(skillNames, []string{"alpha", "beta"}) {
+		t.Fatalf("skills_loaded_names = %v, want [alpha beta]", skillNames)
+	}
+}
+
+func TestMmxRunScoreWorker_DshFallbackZeroMessagesAndQuestionOnly(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	ctx := context.Background()
+	issueID := createIssueForMmxIntake(t, "mmx run score dsh fallback")
+	dshRTID := uuid.NewString()
+	dbfx.Insert(t, "agent_runtime", testutil.Cols{
+		"id":           dshRTID,
+		"workspace_id": testWorkspaceID,
+		"name":         "mmx-dsh-fallback-rt-" + uuid.NewString()[:8],
+		"runtime_mode": "local",
+		"provider":     "dsh",
+		"status":       "online",
+		"device_info":  "test",
+	})
+	agentID := dbfx.Agent(t, "mmx-run-score-dsh-fallback-agent", dshRTID)
+
+	// Task 1: zero task_message rows (typical MESSAGE_SINK=dsh run).
+	taskZero := insertMmxScoreTask(t, agentID, issueID, "completed", "", "", false)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM task_context_receipt WHERE task_id = $1`, taskZero)
+	})
+	if _, err := testPool.Exec(ctx, `
+		UPDATE agent_task_queue SET runtime_id = $2, session_id = $3, work_dir = $4 WHERE id = $1`,
+		taskZero, dshRTID, "dsh-sess-zero", "/tmp/dsh-zero"); err != nil {
+		t.Fatalf("set session_id on taskZero: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO task_context_receipt (task_id, workspace_id, issue_id, receipt)
+		VALUES ($1, $2, $3, '{"resumed_session":false,"sources":[{"kind":"skill"},{"kind":"skill"}]}'::jsonb)`,
+		taskZero, testWorkspaceID, issueID); err != nil {
+		t.Fatalf("insert receipt for taskZero: %v", err)
+	}
+
+	// Task 2: question-only task_message row (MESSAGE_SINK=dsh forwards only question).
+	taskQuestion := insertMmxScoreTask(t, agentID, issueID, "completed", "", "", false)
+	if _, err := testPool.Exec(ctx, `
+		UPDATE agent_task_queue SET runtime_id = $2, session_id = $3, work_dir = $4 WHERE id = $1`,
+		taskQuestion, dshRTID, "dsh-sess-question", "/tmp/dsh-question"); err != nil {
+		t.Fatalf("set session_id on taskQuestion: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO task_message (task_id, seq, type, content) VALUES ($1, 1, 'question', 'clarify?')`, taskQuestion); err != nil {
+		t.Fatalf("insert question row: %v", err)
+	}
+
+	var startedZero, startedQuestion time.Time
+	if err := testPool.QueryRow(ctx, `SELECT started_at FROM agent_task_queue WHERE id = $1`, taskZero).Scan(&startedZero); err != nil {
+		t.Fatalf("read started_at zero: %v", err)
+	}
+	if err := testPool.QueryRow(ctx, `SELECT started_at FROM agent_task_queue WHERE id = $1`, taskQuestion).Scan(&startedQuestion); err != nil {
+		t.Fatalf("read started_at question: %v", err)
+	}
+
+	reader := func(_ context.Context, sessionID, workDir string) ([]dshsession.Event, error) {
+		switch sessionID {
+		case "dsh-sess-zero":
+			if workDir != "/tmp/dsh-zero" {
+				t.Errorf("workDir for taskZero = %q, want /tmp/dsh-zero", workDir)
+			}
+			firstOut := startedZero.Add(12 * time.Second).UnixMilli()
+			later := startedZero.Add(25 * time.Second).UnixMilli()
+			return []dshsession.Event{
+				{
+					Type: "assistant/message",
+					Seq:  1,
+					Time: firstOut,
+					Data: json.RawMessage(`{"message":{"role":"assistant","content":[{"type":"reasoning","text":"plan"},{"type":"text","text":"done"}]}}`),
+				},
+				{
+					Type: "tool/call",
+					Seq:  2,
+					Time: later,
+					Data: json.RawMessage(`{"callId":"c1","name":"skill","arguments":"{\"skill\":\"alpha\"}"}`),
+				},
+				{
+					Type: "tool/call",
+					Seq:  3,
+					Time: later,
+					Data: json.RawMessage(`{"callId":"c2","name":"Skill","arguments":"{\"name\":\"beta\"}"}`),
+				},
+				{
+					Type: "tool/call",
+					Seq:  4,
+					Time: later,
+					Data: json.RawMessage(`{"callId":"c3","name":"mcp__github__list_issues","arguments":"{}"}`),
+				},
+			}, nil
+		case "dsh-sess-question":
+			firstOut := startedQuestion.Add(7 * time.Second).UnixMilli()
+			return []dshsession.Event{
+				{
+					Type: "tool/call",
+					Seq:  1,
+					Time: firstOut,
+					Data: json.RawMessage(`{"callId":"q1","name":"skill","arguments":"{\"skill\":\"gamma\"}"}`),
+				},
+				{
+					Type: "assistant/message",
+					Seq:  2,
+					Time: startedQuestion.Add(10 * time.Second).UnixMilli(),
+					Data: json.RawMessage(`{"message":{"role":"assistant","content":[{"type":"text","text":"resolved"}]}}`),
+				},
+			}, nil
+		default:
+			return nil, dshsession.ErrNoSession
+		}
+	}
+
+	runMmxWorkerWithReaderUntilScored(t, []string{taskZero, taskQuestion}, reader)
+
+	var outcome string
+	var ttfo, skillUtil *float64
+	var totalTools, skillsLoaded *int
+	var skillNames, mcpServers []string
+	var toolsJSON []byte
+	if err := testPool.QueryRow(ctx, `
+		SELECT outcome_class, time_to_first_output_sec, total_tool_calls,
+		       tools_used_json, mcp_servers_used, skills_loaded,
+		       skills_loaded_names, skill_utilization_ratio
+		FROM mmx_run_score WHERE task_id = $1`, taskZero).Scan(
+		&outcome, &ttfo, &totalTools, &toolsJSON, &mcpServers, &skillsLoaded, &skillNames, &skillUtil); err != nil {
+		t.Fatalf("read taskZero score: %v", err)
+	}
+	if outcome != "partial_progress" {
+		t.Fatalf("taskZero outcome_class = %q, want partial_progress", outcome)
+	}
+	if ttfo == nil || math.Abs(*ttfo-12.0) > 0.05 {
+		t.Fatalf("taskZero time_to_first_output_sec = %v, want ~12.0", ttfo)
+	}
+	if totalTools == nil || *totalTools != 3 {
+		t.Fatalf("taskZero total_tool_calls = %v, want 3", totalTools)
+	}
+	var toolCounts map[string]int64
+	if err := json.Unmarshal(toolsJSON, &toolCounts); err != nil {
+		t.Fatalf("unmarshal tools_used_json: %v", err)
+	}
+	if toolCounts["skill"] != 1 || toolCounts["Skill"] != 1 || toolCounts["mcp__github__list_issues"] != 1 {
+		t.Fatalf("taskZero tools_used_json = %v, want skill=1 Skill=1 mcp__github__list_issues=1", toolCounts)
+	}
+	if !slices.Equal(mcpServers, []string{"github"}) {
+		t.Fatalf("taskZero mcp_servers_used = %v, want [github]", mcpServers)
+	}
+	if skillsLoaded == nil || *skillsLoaded != 2 {
+		t.Fatalf("taskZero skills_loaded = %v, want 2", skillsLoaded)
+	}
+	if !slices.Equal(skillNames, []string{"alpha", "beta"}) {
+		t.Fatalf("taskZero skills_loaded_names = %v, want [alpha beta]", skillNames)
+	}
+	if skillUtil == nil || math.Abs(*skillUtil-1.0) > 1e-6 {
+		t.Fatalf("taskZero skill_utilization_ratio = %v, want 1.0", skillUtil)
+	}
+
+	var qOutcome string
+	var qTTFO *float64
+	var qTools, qSkillsLoaded *int
+	var qSkillNames []string
+	if err := testPool.QueryRow(ctx, `
+		SELECT outcome_class, time_to_first_output_sec, total_tool_calls, skills_loaded, skills_loaded_names
+		FROM mmx_run_score WHERE task_id = $1`, taskQuestion).Scan(
+		&qOutcome, &qTTFO, &qTools, &qSkillsLoaded, &qSkillNames); err != nil {
+		t.Fatalf("read taskQuestion score: %v", err)
+	}
+	if qOutcome != "partial_progress" {
+		t.Fatalf("taskQuestion outcome_class = %q, want partial_progress", qOutcome)
+	}
+	if qTTFO == nil || math.Abs(*qTTFO-7.0) > 0.05 {
+		t.Fatalf("taskQuestion time_to_first_output_sec = %v, want ~7.0", qTTFO)
+	}
+	if qTools == nil || *qTools != 1 {
+		t.Fatalf("taskQuestion total_tool_calls = %v, want 1", qTools)
+	}
+	if qSkillsLoaded == nil || *qSkillsLoaded != 1 || !slices.Equal(qSkillNames, []string{"gamma"}) {
+		t.Fatalf("taskQuestion skills = (%v, %v), want (1, [gamma])", qSkillsLoaded, qSkillNames)
+	}
+}
+
+func TestMmxRunScoreWorker_DshMissingSessionFallsBackToNoOp(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
+	ctx := context.Background()
+	issueID := createIssueForMmxIntake(t, "mmx run score dsh missing session")
+	agentID := dbfx.Agent(t, "mmx-run-score-dsh-missing-agent", testRuntimeID)
+
+	taskSessionErr := insertMmxScoreTask(t, agentID, issueID, "completed", "", "", false)
+	taskHubErr := insertMmxScoreTask(t, agentID, issueID, "completed", "", "", false)
+	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET session_id = 'dsh-missing-local' WHERE id = $1`, taskSessionErr); err != nil {
+		t.Fatalf("set session_id local: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET session_id = 'dsh-missing-hub' WHERE id = $1`, taskHubErr); err != nil {
+		t.Fatalf("set session_id hub: %v", err)
+	}
+
+	reader := func(_ context.Context, sessionID, _ string) ([]dshsession.Event, error) {
+		if sessionID == "dsh-missing-hub" {
+			return nil, dshhub.ErrNoSession
+		}
+		return nil, dshsession.ErrNoSession
+	}
+
+	runMmxWorkerWithReaderUntilScored(t, []string{taskSessionErr, taskHubErr}, reader)
+
+	for _, tc := range []struct {
+		name   string
+		taskID string
+	}{
+		{"dshsession.ErrNoSession", taskSessionErr},
+		{"dshhub.ErrNoSession", taskHubErr},
+	} {
+		var outcome string
+		var ttfo, skillUtil *float64
+		var totalTools, skillsLoaded *int
+		var skillNames []string
+		if err := testPool.QueryRow(ctx, `
+			SELECT outcome_class, time_to_first_output_sec, total_tool_calls,
+			       skills_loaded, skills_loaded_names, skill_utilization_ratio
+			FROM mmx_run_score WHERE task_id = $1`, tc.taskID).Scan(
+			&outcome, &ttfo, &totalTools, &skillsLoaded, &skillNames, &skillUtil); err != nil {
+			t.Fatalf("%s read row: %v", tc.name, err)
+		}
+		if outcome != "no_op" {
+			t.Fatalf("%s outcome_class = %q, want no_op", tc.name, outcome)
+		}
+		if ttfo != nil || totalTools != nil || skillsLoaded != nil || skillNames != nil || skillUtil != nil {
+			t.Fatalf("%s: ttfo=%v totalTools=%v skillsLoaded=%v skillNames=%v skillUtil=%v; want all NULL",
+				tc.name, ttfo, totalTools, skillsLoaded, skillNames, skillUtil)
+		}
 	}
 }
 
