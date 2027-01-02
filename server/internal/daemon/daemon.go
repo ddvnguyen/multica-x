@@ -9815,6 +9815,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		DocsEnabled:                   task.DocsEnabled,
 		AgentQuestionsEnabled:         task.AgentQuestionsEnabled,
 		ReplyActionsEnabled:           task.ReplyActionsEnabled,
+		MoctMemoryInjectDisabled:      !moctMemoryInjectEnabled(task),
 		AutopilotRunID:                task.AutopilotRunID,
 		AutopilotID:                   task.AutopilotID,
 		AutopilotSessionKey:           task.AutopilotSessionKey,
