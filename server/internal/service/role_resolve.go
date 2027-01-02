@@ -297,8 +297,15 @@ func (s *TaskService) resolveRoleTierWithOverride(ctx context.Context, role db.A
 	eligible, membersByTier = filterExcludedTierMembers(override, eligible, membersByTier)
 	// M-959: re-rank by effective routing cost (open hour leases route at
 	// sunk cost 0; cold hour tiers route at their credit cost).
-	costOf := s.effectiveCostOf(ctx, membersByTier)
+	// M-1331: block cold-starting paid hour_quota windows on routine/trivial
+	// tasks (difficulty < 3), and prioritize packing hard/important cards into
+	// active warm windows with >10m remaining.
+	leases := s.hourQuotaLeaseMap(ctx, eligible, membersByTier)
+	leaseOf := func(t db.ModelTier) *LeaseStats { return leases[util.UUIDToString(t.ID)] }
+	costOf := s.effectiveCostOfWithLeases(leases)
 	sortTiersByEffectiveCost(eligible, idxOf, costOf)
+	eligible = prioritizePackableHourQuota(eligible, leaseOf, difficulty)
+	eligible = filterColdHourQuotaForDifficulty(eligible, leaseOf, difficulty)
 	now := time.Now()
 	// M-1066: warm reuse is checked before thread preference, cold binding
 	// and the fresh ladder (see applyRoleTierResolution / the thread path).
@@ -479,6 +486,17 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 		}
 		if minDiff := s.roleMinDifficulty(ctx, role.WorkspaceID, roleKey, tier.ID); taskDifficulty(important, complex) < minDiff {
 			return none, false
+		}
+		// M-1331: thread preference must not cold-start a paid hour_quota
+		// window on a routine/trivial task; fall through to the auto resolver
+		// so it routes to a free/overflow tier (or keeps paid if nothing else
+		// is eligible).
+		if isPaidHourQuota(tier.CostModel, tier.CostConfig) {
+			membersByTier, _ := s.batchTierMembersAndRuntimes(ctx, []db.ModelTier{tier})
+			lease := s.openHourQuotaLease(ctx, tier, membersByTier[util.UUIDToString(tier.ID)])
+			if BlockHourQuotaColdStart(tier.CostModel, tier.CostConfig, lease, taskDifficulty(important, complex)) {
+				return none, false
+			}
 		}
 	}
 	res, err := s.stampExplicitTierWarm(ctx, role, tier, issueID, override.ThreadCommentID, override.ignoresWarmSession())

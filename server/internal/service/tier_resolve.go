@@ -466,8 +466,15 @@ func (s *TaskService) resolveAgentTierUnpinned(ctx context.Context, agent db.Age
 	// M-959: re-rank by effective routing cost now that members (and their
 	// open hour leases) are known; the pre-load sort above remains the
 	// order members were batched in and the tie-break baseline.
-	costOf := s.effectiveCostOf(ctx, membersByTier)
+	// M-1331: block cold-starting paid hour_quota windows on routine/trivial
+	// tasks (difficulty < 3), and prioritize packing hard/important cards into
+	// active warm windows with >10m remaining.
+	leases := s.hourQuotaLeaseMap(ctx, eligible, membersByTier)
+	leaseOf := func(t db.ModelTier) *LeaseStats { return leases[util.UUIDToString(t.ID)] }
+	costOf := s.effectiveCostOfWithLeases(leases)
 	sortTiersByEffectiveCost(eligible, idxOf, costOf)
+	eligible = prioritizePackableHourQuota(eligible, leaseOf, difficulty)
+	eligible = filterColdHourQuotaForDifficulty(eligible, leaseOf, difficulty)
 	now := time.Now()
 	// M-1066: an open warm session is the conversation. It wins before the
 	// cold bound identity and before the fresh cost ladder, and is not
@@ -627,6 +634,37 @@ func sortTiersByEffectiveCost(tiers []db.ModelTier, idxOf func(db.ModelTier) int
 // the member the resolver would try first); any lookup failure reads as
 // "no open lease" (cold), which is the safe direction: it never invents a
 // sunk window.
+func (s *TaskService) hourQuotaLeaseMap(ctx context.Context, tiers []db.ModelTier, membersByTier map[string][]db.ModelTierMember) map[string]*LeaseStats {
+	out := map[string]*LeaseStats{}
+	if s == nil || s.Queries == nil {
+		return out
+	}
+	for _, t := range tiers {
+		if CostModelFromTier(t.CostModel) != CostModelHourQuota {
+			continue
+		}
+		key := util.UUIDToString(t.ID)
+		out[key] = s.openHourQuotaLease(ctx, t, membersByTier[key])
+	}
+	return out
+}
+
+func (s *TaskService) effectiveCostOfWithLeases(leases map[string]*LeaseStats) func(db.ModelTier) float64 {
+	return func(t db.ModelTier) float64 {
+		known := t.Cost.Valid
+		var stored float64
+		if known {
+			stored = tierCostValue(t)
+			known = !math.IsInf(stored, 1)
+		}
+		var lease *LeaseStats
+		if CostModelFromTier(t.CostModel) == CostModelHourQuota {
+			lease = leases[util.UUIDToString(t.ID)]
+		}
+		return EffectiveRoutingCost(stored, known, t.CostModel, t.CostConfig, lease)
+	}
+}
+
 func (s *TaskService) effectiveCostOf(ctx context.Context, membersByTier map[string][]db.ModelTierMember) func(db.ModelTier) float64 {
 	leaseCache := map[string]*LeaseStats{}
 	return func(t db.ModelTier) float64 {
@@ -856,7 +894,7 @@ func memberCapacity(ctx context.Context, flags *featureflag.Service, q *db.Queri
 	if !m.Enabled {
 		return tierMemberAvailability{}, false
 	}
-	if tierCoolingDown(m.CooldownUntil, now) {
+	if tierCoolingDown(m.CooldownUntil, now) || tierCoolingDown(t.CooldownUntil, now) {
 		return tierMemberAvailability{}, false
 	}
 	if !m.RuntimeID.Valid {
@@ -869,7 +907,9 @@ func memberCapacity(ctx context.Context, flags *featureflag.Service, q *db.Queri
 	// M-887: the member's own quota and the runtime's host cap are both
 	// honoured through the shared formula; a runtime at cap is no free slot
 	// even when this member has never run.
-	free, err := MemberFreeSlots(ctx, flags, q, m, rt)
+	// M-1331: for a single-slot hour_quota runtime (e.g. Freebuff 0ca44a4e),
+	// check live occupancy across ALL agents and tiers bound to rt.
+	free, err := MemberFreeSlots(ctx, flags, q, m, hourQuotaAdjustedRuntime(t.CostModel, m.ProviderSlots, rt))
 	if err != nil || free <= 0 {
 		return tierMemberAvailability{}, false
 	}
@@ -887,7 +927,7 @@ func tierCapacity(ctx context.Context, flags *featureflag.Service, q *db.Queries
 	if !isRuntimeClaimable(rt) {
 		return tierAvailability{}, false
 	}
-	free, err := LegacyTierFreeSlots(ctx, flags, q, t, rt)
+	free, err := LegacyTierFreeSlots(ctx, flags, q, t, hourQuotaAdjustedRuntime(t.CostModel, t.ProviderSlots, rt))
 	if err != nil || free <= 0 {
 		return tierAvailability{}, false
 	}
@@ -1217,7 +1257,7 @@ func (s *TaskService) stampExplicitTierWarm(ctx context.Context, agent db.Agent,
 		if rerr != nil || !isRuntimeClaimable(rt) {
 			return none, errNoExplicitTierCapacity
 		}
-		free, cerr := LegacyTierFreeSlots(ctx, s.FeatureFlags, s.Queries, tier, rt)
+		free, cerr := LegacyTierFreeSlots(ctx, s.FeatureFlags, s.Queries, tier, hourQuotaAdjustedRuntime(tier.CostModel, tier.ProviderSlots, rt))
 		if cerr != nil {
 			return none, cerr
 		}
@@ -1242,7 +1282,7 @@ func (s *TaskService) stampExplicitTierWarm(ctx context.Context, agent db.Agent,
 		if rerr != nil || !isRuntimeClaimable(rt) {
 			continue
 		}
-		free, cerr := MemberFreeSlots(ctx, s.FeatureFlags, s.Queries, m, rt)
+		free, cerr := MemberFreeSlots(ctx, s.FeatureFlags, s.Queries, m, hourQuotaAdjustedRuntime(tier.CostModel, m.ProviderSlots, rt))
 		if cerr != nil {
 			return none, cerr
 		}

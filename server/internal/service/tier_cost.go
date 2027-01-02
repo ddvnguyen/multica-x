@@ -57,11 +57,13 @@ var validCostModels = map[string]bool{
 // not a usable number. They keep a tier configured with only cost_model
 // priceable instead of silently costing zero.
 const (
-	DefaultWarmCacheDiscount   = 0.75
-	DefaultHourWindowMinutes   = 60
-	DefaultMinRemainingMinutes = 5
-	DefaultLocalPowerWatts     = 300
-	DefaultLocalKwhRateUSD     = 0.15
+	DefaultWarmCacheDiscount                = 0.75
+	DefaultHourWindowMinutes                = 60
+	DefaultMinRemainingMinutes              = 5
+	DefaultHourQuotaPackMinRemainingMinutes = 10
+	HourQuotaColdStartMinDifficulty         = 3
+	DefaultLocalPowerWatts                  = 300
+	DefaultLocalKwhRateUSD                  = 0.15
 )
 
 // TokenPricing is the token_quota regime: per-million USD prices. Zero for a
@@ -451,6 +453,103 @@ func HourLeaseIsSunk(model string, costConfig []byte, lease *LeaseStats) bool {
 	}
 	p := HourPricingFromConfig(ParseCostConfig(costConfig))
 	return lease.RemainingSec >= p.MinRemainingMinutes*60
+}
+
+// isPaidHourQuota reports whether an hour_quota tier actually spends paid
+// credits (credit_cost_usd > 0 in cost_config). Migration 959 marks every
+// freebuff-provider tier as hour_quota, including free ones (solar-mini,
+// beam); only paid tiers should be cold-start-gated or warm-window-packed
+// for credit efficiency (M-1331).
+func isPaidHourQuota(costModel string, costConfig []byte) bool {
+	if CostModelFromTier(costModel) != CostModelHourQuota {
+		return false
+	}
+	p := HourPricingFromConfig(ParseCostConfig(costConfig))
+	return p.CreditCostUSD > 0
+}
+
+// isSingleSlotHourQuota reports whether a tier/member represents a shared
+// single-slot hour_quota runtime (e.g. Freebuff 0ca44a4e) where occupancy
+// across ALL agents and tiers bound to that runtime must be capped at 1 (M-1331).
+func isSingleSlotHourQuota(costModel string, providerSlots int32) bool {
+	return CostModelFromTier(costModel) == CostModelHourQuota && providerSlots <= 1
+}
+
+// ShouldPackHourQuotaWarmWindow reports whether an active PAID hour_quota lease
+// has enough time left (> minRemainingMinutes, default 10m) to pack another
+// hard/important card (difficulty >= HourQuotaColdStartMinDifficulty) into the
+// already-paid warm window before it expires (M-1331).
+func ShouldPackHourQuotaWarmWindow(costModel string, costConfig []byte, lease *LeaseStats, difficulty int) bool {
+	if !isPaidHourQuota(costModel, costConfig) || lease == nil || !lease.Active {
+		return false
+	}
+	if difficulty < HourQuotaColdStartMinDifficulty {
+		return false
+	}
+	minMin := DefaultHourQuotaPackMinRemainingMinutes
+	if v, ok := rawInt(ParseCostConfig(costConfig), "min_remaining_minutes"); ok && v > int64(minMin) {
+		minMin = int(v)
+	}
+	return lease.RemainingSec > int64(minMin)*60
+}
+
+// BlockHourQuotaColdStart reports whether auto-routing must refuse to open a
+// cold PAID hour_quota credit window for this task (M-1331). Free hour_quota
+// tiers (credit_cost_usd <= 0, e.g. solar-mini/beam) are never blocked. Cold
+// paid windows are reserved for hard/important work (high/urgent or difficulty >= 3).
+func BlockHourQuotaColdStart(costModel string, costConfig []byte, lease *LeaseStats, difficulty int) bool {
+	if !isPaidHourQuota(costModel, costConfig) {
+		return false
+	}
+	if !HourLeaseWouldOpen(costModel, costConfig, lease) {
+		return false
+	}
+	return difficulty < HourQuotaColdStartMinDifficulty
+}
+
+// filterColdHourQuotaForDifficulty removes cold PAID hour_quota tiers when the
+// task difficulty is below HourQuotaColdStartMinDifficulty so trivial/routine
+// tasks never open a paid 60-minute credit window (M-1331). If every eligible
+// tier would be filtered out, it keeps the original slice so the role does not
+// starve into tier_exhausted.
+func filterColdHourQuotaForDifficulty(tiers []db.ModelTier, leaseOf func(db.ModelTier) *LeaseStats, difficulty int) []db.ModelTier {
+	out := make([]db.ModelTier, 0, len(tiers))
+	for _, t := range tiers {
+		var lease *LeaseStats
+		if leaseOf != nil {
+			lease = leaseOf(t)
+		}
+		if BlockHourQuotaColdStart(t.CostModel, t.CostConfig, lease, difficulty) {
+			continue
+		}
+		out = append(out, t)
+	}
+	if len(out) == 0 {
+		return tiers
+	}
+	return out
+}
+
+// prioritizePackableHourQuota stably moves active warm-window hour_quota tiers
+// with >10m remaining ahead of other candidates for hard/important cards so
+// queued high/urgent work packs into the ticking paid window first (M-1331).
+func prioritizePackableHourQuota(tiers []db.ModelTier, leaseOf func(db.ModelTier) *LeaseStats, difficulty int) []db.ModelTier {
+	if difficulty < HourQuotaColdStartMinDifficulty || leaseOf == nil || len(tiers) <= 1 {
+		return tiers
+	}
+	pack := make([]db.ModelTier, 0, len(tiers))
+	rest := make([]db.ModelTier, 0, len(tiers))
+	for _, t := range tiers {
+		if ShouldPackHourQuotaWarmWindow(t.CostModel, t.CostConfig, leaseOf(t), difficulty) {
+			pack = append(pack, t)
+		} else {
+			rest = append(rest, t)
+		}
+	}
+	if len(pack) == 0 {
+		return tiers
+	}
+	return append(pack, rest...)
 }
 
 // LeaseFromRow builds LeaseStats from a tier_session_lease row (as returned by

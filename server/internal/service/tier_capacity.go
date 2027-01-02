@@ -43,6 +43,29 @@ func warmBurstActive(task db.AgentTaskQueue, now time.Time) bool {
 	return task.IsWarmResume && (!task.WarmWaitUntil.Valid || now.Before(task.WarmWaitUntil.Time))
 }
 
+// hourQuotaRuntimeCap tightens the effective runtime-wide cap to 1 for a
+// single-slot hour_quota tier/member even when agent_runtime.max_concurrent_tasks
+// is NULL or > 1, so concurrent runs across different agents and tiers sharing
+// one runtime (e.g. Freebuff 0ca44a4e) cannot collide (M-1331).
+func hourQuotaRuntimeCap(costModel string, providerSlots int32, rtCap pgtype.Int4) pgtype.Int4 {
+	if !isSingleSlotHourQuota(costModel, providerSlots) {
+		return rtCap
+	}
+	if rtCap.Valid && rtCap.Int32 < 1 {
+		return rtCap
+	}
+	return pgtype.Int4{Int32: 1, Valid: true}
+}
+
+// hourQuotaAdjustedRuntime returns a shallow copy of rt with MaxConcurrentTasks
+// tightened by hourQuotaRuntimeCap. Passing it to MemberFreeSlots /
+// LegacyTierFreeSlots ensures committedRuntimeCount reads live occupancy across
+// ALL agents and tiers bound to rt.ID.
+func hourQuotaAdjustedRuntime(costModel string, providerSlots int32, rt db.AgentRuntime) db.AgentRuntime {
+	rt.MaxConcurrentTasks = hourQuotaRuntimeCap(costModel, providerSlots, rt.MaxConcurrentTasks)
+	return rt
+}
+
 // TierMemberFreeSlots is the one capacity formula. memberSlots is the member's
 // provider_slots (a value below 1 means one, matching the resolver's
 // historical floor), memberRunning counts the runs stamped on that member and
@@ -132,6 +155,7 @@ func LegacyTierFreeSlotsExcluding(ctx context.Context, flags *featureflag.Servic
 	if !excludeID.Valid {
 		return LegacyTierFreeSlots(ctx, flags, q, tier, rt)
 	}
+	rt = hourQuotaAdjustedRuntime(tier.CostModel, tier.ProviderSlots, rt)
 	committed, err := committedLegacyTierCountExcluding(ctx, q, tier.ID, excludeID)
 	if err != nil {
 		return 0, err
@@ -146,6 +170,7 @@ func LegacyTierFreeSlotsExcluding(ctx context.Context, flags *featureflag.Servic
 // LegacyTierFreeSlots is MemberFreeSlots for a pre-M481 tier with no member
 // rows: those tasks carry only tier_id, so capacity counts on the tier stamp.
 func LegacyTierFreeSlots(ctx context.Context, flags *featureflag.Service, q *db.Queries, tier db.ModelTier, rt db.AgentRuntime) (int64, error) {
+	rt = hourQuotaAdjustedRuntime(tier.CostModel, tier.ProviderSlots, rt)
 	committed, err := committedLegacyTierCount(ctx, q, tier.ID)
 	if err != nil {
 		return 0, err
