@@ -208,6 +208,14 @@ assert_health() { # $1 = sha the lane must report
   # M-746: when the web unit is disabled the web stays down by operator
   # choice (M-725); the backend is still verified above, but web probes
   # cannot pass and must not fail the release.
+  # M-1381: when the serving dsh-z lives in a remote Incus container, backend
+  # health checks server-00 only. A server-01 outage must never roll back the
+  # server-00 backend; the plugin step verifies the remote container + served
+  # SHA and retries via autodeploy-plugin.pending without rollback.
+  if remote_dsh_z_enabled; then
+    log "remote serving container enabled; backend /healthz ok (served UI verified in plugin step)"
+    return 0
+  fi
   if [ -n "${DSH_Z_WEB_UNIT:-}" ] && ! web_unit_enabled "$DSH_Z_WEB_UNIT"; then
     log "lane web unit $DSH_Z_WEB_UNIT is disabled; skipping web health probes"
     return 0
@@ -234,7 +242,124 @@ assert_health() { # $1 = sha the lane must report
 bundle_hash() { # content hash of a plugin bundle, node_modules included
   [ -d "$1" ] || { printf 'missing'; return; }
   [ -n "$(find "$1" -type f -print -quit)" ] || { printf 'empty'; return; }
-  ( cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1 )
+  ( cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1 )
+}
+
+# --- M-1381: remote serving container helpers ------------------------------
+# Since M-1220, dsh-z.service runs inside an Incus container on server-01 while
+# autodeploy runs on server-00. Copy the already-built CI artifact tarball over
+# SSH (never build on server-01 per M-1231), restart the container's user unit,
+# and assert that the live served client.js contains the expected SHA prefix.
+remote_dsh_z_enabled() {
+  [ -n "${DSH_Z_REMOTE_HOST:-}" ] && [ -n "${DSH_Z_REMOTE_CONTAINER:-}" ]
+}
+
+remote_dsh_z_exec() { # $1 = remote bash command executed inside the container
+  local cmd="$1"
+  ssh -o BatchMode=yes -o ConnectTimeout=10 "$DSH_Z_REMOTE_HOST" \
+    "incus exec $DSH_Z_REMOTE_CONTAINER -- bash -c $(printf '%q' "$cmd")"
+}
+
+remote_dsh_z_user_systemctl() { # systemctl --user <args...> as DSH_Z_REMOTE_USER
+  local user="${DSH_Z_REMOTE_USER:-ddv}" args="" a
+  for a in "$@"; do
+    args+=" $(printf '%q' "$a")"
+  done
+  remote_dsh_z_exec "su - $(printf '%q' "$user") -c $(printf '%q' "XDG_RUNTIME_DIR=/run/user/\$(id -u) systemctl --user$args")"
+}
+
+remote_bundle_hash() { # $1 = bundle dir inside the serving container
+  local dir="$1"
+  remote_dsh_z_exec "d=$(printf '%q' "$dir"); [ -d \"\$d\" ] || { printf missing; exit 0; }; [ -n \"\$(find \"\$d\" -type f -print -quit)\" ] || { printf empty; exit 0; }; ( cd \"\$d\" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1 )"
+}
+
+sync_plugin_bundle_remote() { # $1 = local artifact dir, $2 = container target dir
+  local src="$1" dst="$2" user="${DSH_Z_REMOTE_USER:-ddv}"
+  local qdst quser
+  qdst="$(printf '%q' "$dst")"
+  quser="$(printf '%q' "$user")"
+  [ -f "$src/lib/client.js" ] || { log "artifact missing $src/lib/client.js"; return 1; }
+  tar -C "$src" -cf - . \
+    | ssh -o BatchMode=yes -o ConnectTimeout=10 "$DSH_Z_REMOTE_HOST" \
+        "incus exec $DSH_Z_REMOTE_CONTAINER -- bash -c $(printf '%q' "set -euo pipefail
+dst=$qdst
+user=$quser
+tmp=\"\$dst.tmp.\$\$\"
+aside=\"\$dst.aside.\$\$\"
+cleanup() { rm -rf \"\$tmp\"; }
+trap cleanup EXIT
+mkdir -p \"\$(dirname \"\$dst\")\" \"\$tmp\"
+tar -xf - -C \"\$tmp\"
+[ -f \"\$tmp/lib/client.js\" ] || { echo 'staged bundle missing lib/client.js' >&2; exit 1; }
+chown -R \"\$user:\$user\" \"\$tmp\"
+rm -rf \"\$aside\"
+if [ -d \"\$dst\" ]; then mv \"\$dst\" \"\$aside\"; fi
+if ! mv \"\$tmp\" \"\$dst\"; then
+  rm -rf \"\$dst\"
+  [ -d \"\$aside\" ] && mv \"\$aside\" \"\$dst\"
+  exit 1
+fi
+rm -rf \"\$aside\"
+")"
+}
+
+wait_http_host() { # $1=url $2=timeout $3=expected substring $4=optional Host header
+  local url="$1" timeout="${2:-60}" expect="${3:-}" host="${4:-}"
+  local deadline=$((SECONDS + timeout)) body
+  local -a hdr=()
+  [ -n "$host" ] && hdr=(-H "Host: $host")
+  while :; do
+    body="$(curl -fsS --max-time 5 "${hdr[@]}" "$url" 2>/dev/null || true)"
+    if [ -n "$body" ] && { [ -z "$expect" ] || grep -q "$expect" <<<"$body"; }; then
+      return 0
+    fi
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 2
+  done
+}
+
+assert_served_plugin_sha() { # $1 = expected full or >=9-char sha, $2 = timeout seconds
+  local want="${1:?expected sha required}" timeout="${2:-45}"
+  local short="${want:0:9}" base="${DSH_Z_SERVED_URL:-$(resolve_lane_web_url)}"
+  local host="${DSH_Z_SERVED_HOST_HEADER:-}"
+  local -a hdr=()
+  local deadline=$((SECONDS + timeout)) html rel_url js
+  [ -n "$host" ] && hdr=(-H "Host: $host")
+  while :; do
+    html="$(curl -fsS --max-time 10 "${hdr[@]}" "$base/" 2>/dev/null || true)"
+    rel_url="$(grep -m1 -oE 'plugins/\?\?@multica/dsh-plugin/client\.js(&amp;|&)rev=[0-9a-f]+' <<<"$html" \
+      | sed 's/&amp;/\&/g' || true)"
+    if [ -n "$rel_url" ]; then
+      js="$(curl -fsS --max-time 20 "${hdr[@]}" "$base/$rel_url" 2>/dev/null || true)"
+      if [ -n "$js" ] && grep -qF "$short" <<<"$js"; then
+        log "served plugin verified: $base/$rel_url contains $short"
+        return 0
+      fi
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      if [ -z "$rel_url" ]; then
+        log "served plugin check failed: no @multica/dsh-plugin/client.js URL found at $base/"
+      else
+        log "served plugin check failed: $base/$rel_url does not contain $short"
+      fi
+      return 1
+    fi
+    sleep 3
+  done
+}
+
+restart_remote_web_unit() { # $1 = unit, $2 = label
+  local unit="${1:?unit required}" label="${2:-update}" state
+  if [ "$(remote_dsh_z_user_systemctl is-enabled "$unit" 2>/dev/null || true)" != "enabled" ]; then
+    log "remote $unit in $DSH_Z_REMOTE_CONTAINER is not enabled; cannot serve updated bundle"
+    return 1
+  fi
+  remote_dsh_z_user_systemctl restart "$unit" \
+    || { log "remote $unit restart failed ($label)"; return 1; }
+  sleep 2
+  state="$(remote_dsh_z_user_systemctl show -p ActiveState --value "$unit" 2>/dev/null || true)"
+  [ "$state" = "active" ] \
+    || { log "remote $unit is not active after $label (state=${state:-unknown})"; return 1; }
 }
 
 # --- dsh-plugin sync state (M-1014) ----------------------------------------
@@ -328,9 +453,52 @@ download_plugin_artifact() { # $1 = target sha, $2 = run id
 # restarts dsh-z only when its content changed. Returns non-zero on failure so
 # the caller keeps the pending marker and retries on a later tick.
 apply_plugin_bundle() { # $1 = target sha the health check must report
-  local sha="$1" new_hash old_hash
+  local sha="$1" new_hash old_hash expect_sha
+  expect_sha="${PLUGIN_SOURCE_SHA:-$sha}"
   if [ "$PLUGIN_PRESENT" = 1 ]; then
     new_hash="$(bundle_hash "$ART/dsh-plugin")"
+    if remote_dsh_z_enabled; then
+      old_hash="$(remote_bundle_hash "$DSH_Z_PLUGIN_BUNDLE" 2>/dev/null || printf 'error')"
+      if [ "$old_hash" = "error" ]; then
+        printf 'failed (could not inspect bundle in %s:%s)\n' "$DSH_Z_REMOTE_HOST" "$DSH_Z_REMOTE_CONTAINER" > "$LANE_ROOT/data/autodeploy-plugin.note"
+        log "could not inspect plugin bundle in $DSH_Z_REMOTE_HOST/$DSH_Z_REMOTE_CONTAINER"
+        return 1
+      fi
+      if [ "$new_hash" = "$old_hash" ]; then
+        if assert_served_plugin_sha "$expect_sha" 15; then
+          printf 'unchanged (container bundle matches artifact, served %s verified)\n' "${expect_sha:0:9}" > "$LANE_ROOT/data/autodeploy-plugin.note"
+          log "plugin bundle unchanged in $DSH_Z_REMOTE_CONTAINER; served ${expect_sha:0:9} verified"
+          return 0
+        fi
+        log "container bundle hash matches artifact but served plugin != ${expect_sha:0:9}; restarting $DSH_Z_WEB_UNIT in $DSH_Z_REMOTE_CONTAINER"
+        restart_remote_web_unit "$DSH_Z_WEB_UNIT" "served-sha repair" || {
+          printf 'failed (restart skipped or failed in %s)\n' "$DSH_Z_REMOTE_CONTAINER" > "$LANE_ROOT/data/autodeploy-plugin.note"
+          return 1
+        }
+        assert_served_plugin_sha "$expect_sha" 45 || {
+          printf 'failed (served bundle does not match %s)\n' "${expect_sha:0:9}" > "$LANE_ROOT/data/autodeploy-plugin.note"
+          return 1
+        }
+        printf 'updated from %s (container %s restarted, served %s verified)\n' "$expect_sha" "$DSH_Z_REMOTE_CONTAINER" "${expect_sha:0:9}" > "$LANE_ROOT/data/autodeploy-plugin.note"
+        return 0
+      fi
+      log "plugin bundle changed ($old_hash -> $new_hash); copying CI artifact to $DSH_Z_REMOTE_HOST/$DSH_Z_REMOTE_CONTAINER and restarting $DSH_Z_WEB_UNIT"
+      sync_plugin_bundle_remote "$ART/dsh-plugin" "$DSH_Z_PLUGIN_BUNDLE" || {
+        printf 'failed (copy to %s:%s failed)\n' "$DSH_Z_REMOTE_HOST" "$DSH_Z_REMOTE_CONTAINER" > "$LANE_ROOT/data/autodeploy-plugin.note"
+        log "could not copy the plugin bundle into $DSH_Z_REMOTE_HOST/$DSH_Z_REMOTE_CONTAINER:$DSH_Z_PLUGIN_BUNDLE"
+        return 1
+      }
+      restart_remote_web_unit "$DSH_Z_WEB_UNIT" "plugin update" || {
+        printf 'failed (restart of %s in %s failed)\n' "$DSH_Z_WEB_UNIT" "$DSH_Z_REMOTE_CONTAINER" > "$LANE_ROOT/data/autodeploy-plugin.note"
+        return 1
+      }
+      assert_served_plugin_sha "$expect_sha" 45 || {
+        printf 'failed (served bundle does not match %s after restart)\n' "${expect_sha:0:9}" > "$LANE_ROOT/data/autodeploy-plugin.note"
+        return 1
+      }
+      printf 'updated from %s (container %s restarted, served %s verified)\n' "$expect_sha" "$DSH_Z_REMOTE_CONTAINER" "${expect_sha:0:9}" > "$LANE_ROOT/data/autodeploy-plugin.note"
+      return 0
+    fi
     old_hash="$(bundle_hash "$DSH_Z_PLUGIN_BUNDLE")"
     if [ "$new_hash" = "$old_hash" ]; then
       printf 'unchanged (artifact matches the installed bundle)\n' > "$LANE_ROOT/data/autodeploy-plugin.note"
@@ -344,7 +512,7 @@ apply_plugin_bundle() { # $1 = target sha the health check must report
       log "plugin bundle changed ($old_hash -> $new_hash); installing and restarting $DSH_Z_WEB_UNIT"
       mkdir -p "$DSH_Z_PLUGIN_BUNDLE"
       rsync -a --delete "$ART/dsh-plugin/" "$DSH_Z_PLUGIN_BUNDLE/" || { log "could not install the plugin bundle into $DSH_Z_PLUGIN_BUNDLE"; return 1; }
-      printf 'updated from %s (dsh-z restarted)\n' "${PLUGIN_SOURCE_SHA:-$sha}" > "$LANE_ROOT/data/autodeploy-plugin.note"
+      printf 'updated from %s (dsh-z restarted)\n' "$expect_sha" > "$LANE_ROOT/data/autodeploy-plugin.note"
       restart_web_unit "$DSH_Z_WEB_UNIT" "plugin update" || { log "lane web did not stabilize after the plugin update"; return 1; }
       assert_health "$sha" || { log "health check failed after the plugin update"; return 1; }
     fi
@@ -377,6 +545,7 @@ resolve_card() { # $1 = sha; prints the issue identifier of the merged PR's card
 # disk and turns the tick red.
 
 CARD=""
+REPORT_KEY_SUFFIX=""
 
 write_report() { # $1 = body file; sets CARD
   local body="$1" out="$AUTODEPLOY_REPORT_DIR/latest.md" tmp
@@ -409,7 +578,7 @@ notify_reporter() { # no args; uses CARD. Non-zero means the evidence was not de
   url="$(tr -d '\r\n' < "$AUTODEPLOY_WEBHOOK_FILE")"
   while :; do
     if curl -fsS --max-time 15 -X POST -H 'Content-Type: application/json' \
-         -H "Idempotency-Key: autodeploy-${SHA:0:9}-$RUN_ID" \
+         -H "Idempotency-Key: autodeploy-${SHA:0:9}-$RUN_ID$REPORT_KEY_SUFFIX" \
          -d "{\"card\":\"$CARD\",\"sha\":\"$SHA\"}" "$url" >/dev/null; then
       log "reporter autopilot notified for $CARD"
       return 0
@@ -448,6 +617,14 @@ report() { # $1 = green|red
       printf -- '- disk: `/mnt/workspace` %sG free before, %sG after\n' "$DF_BEFORE" "$(free_gb)"
       printf -- '- deploy took %ss\n' "$dur"
     } > "$body"
+  elif [ "$kind" = plugin-red ]; then
+    {
+      printf '**[autodeploy]** lane z backend is UP on `%s`, but dsh-plugin sync FAILED (not rolled back; retrying next tick)\n\n' "${SHA:0:9}"
+      printf -- '- failed in step: `%s` — %s\n' "$STEP" "$FAIL_REASON"
+      printf -- '- plugin: %s\n' "$plugin_note"
+      printf -- '- CI: [run %s](%s)\n' "$RUN_ID" "${RUN_URL:-n/a}"
+      printf -- '- log: `%s`\n' "$LOG_FILE"
+    } > "$body"
   else
     {
       printf '**[autodeploy]** lane z deploy of `%s` FAILED — rolled back to `%s`\n\n' "${SHA:0:9}" "$(release_sha)"
@@ -466,6 +643,10 @@ report() { # $1 = green|red
   fi
   write_report "$body"
   rm -f "$body"
+  # M-1381: the webhook drops a repeated key. plugin-red needs its own, so
+  # per-tick retries post once and the later green is still delivered.
+  REPORT_KEY_SUFFIX=""
+  [ "$kind" != plugin-red ] || REPORT_KEY_SUFFIX="-plugin-red"
   # A failed notification never fails the deploy: report() must not hand a
   # healthy lane to the ERR trap and roll it back. It only marks the tick red.
   notify_reporter || REPORT_FAILED=1
@@ -567,8 +748,15 @@ if [ "$(release_sha)" = "$SHA" ]; then
       clear_plugin_pending
       rm -rf "$ART"
       log "pending plugin sync for ${SHA:0:9} complete"
+      if remote_dsh_z_enabled; then
+        report green
+      fi
     else
       log "pending plugin sync for ${SHA:0:9} failed; keeping the marker to retry next tick"
+      if remote_dsh_z_enabled; then
+        FAIL_REASON="pending plugin sync for ${SHA:0:9} failed"
+        report plugin-red
+      fi
       exit 1
     fi
   fi
@@ -761,9 +949,18 @@ assert_health "$SHA" || fail "health check failed after the switch"
 # M-1014: the plugin sync runs before the lane-web step so a slow or failing
 # board web can no longer skip the dsh-z plugin (the drift that left dsh-z on
 # d8b32f4c0 while the backend and web were on 732dfd6d4).
+# M-1381: in remote mode, a server-01 / plugin / served-SHA failure must NOT
+# roll back the server-00 backend or write autodeploy.failed. Keep the pending
+# marker, report plugin-red, and exit 1 after the remaining backend steps.
+PLUGIN_FAILED=0
+PLUGIN_FAIL_REASON=""
 step "plugin"
 if download_plugin_artifact "$SHA" "$RUN_ID" && apply_plugin_bundle "$SHA"; then
   clear_plugin_pending
+elif remote_dsh_z_enabled; then
+  PLUGIN_FAILED=1
+  PLUGIN_FAIL_REASON="could not sync or verify dsh-plugin bundle for $SHA in $DSH_Z_REMOTE_HOST/$DSH_Z_REMOTE_CONTAINER"
+  log "plugin sync failed in remote mode (keeping backend on ${SHA:0:9} and pending marker for retry)"
 else
   fail "could not sync the dsh-plugin bundle for $SHA"
 fi
@@ -825,6 +1022,13 @@ prune_backups
 rm -f "$LANE_ROOT/data/autodeploy.failed"
 
 step "report"
+if [ "$PLUGIN_FAILED" = 1 ]; then
+  STEP="plugin"
+  FAIL_REASON="$PLUGIN_FAIL_REASON"
+  report plugin-red
+  log "backend is UP on ${SHA:0:9} but plugin sync failed; pending marker kept for retry"
+  exit 1
+fi
 report green
 log "done in $(( $(date +%s) - STARTED ))s; /mnt/workspace $(free_gb)G free (was ${DF_BEFORE}G)"
 if [ "$REPORT_FAILED" = 1 ]; then
