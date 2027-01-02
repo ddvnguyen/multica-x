@@ -1,0 +1,9 @@
+[Unit]
+Description=PowerContext daily incremental ingest (M-1191 shadow arm)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/mnt/workspace/pc-ingest/run-ingest.sh
+TimeoutStartSec=3600
