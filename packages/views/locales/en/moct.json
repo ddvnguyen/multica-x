@@ -1474,6 +1474,13 @@
       "reset_all_auto_done_toast": "All tiers set to Auto (0)",
       "reset_all_auto_partial_toast": "{{failed}} of {{total}} tiers could not be reset",
       "empirical_quality_readout": "empirical {{quality}} ({{runs}} runs)"
+    },
+    "voice_input": {
+      "history": {
+        "clear_failed": "Couldn’t clear history",
+        "delete_failed": "Couldn’t delete recording",
+        "retention_failed": "Couldn’t update retention setting"
+      }
     }
   },
   "inbox": {
