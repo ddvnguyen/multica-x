@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -72,6 +73,45 @@ func enforceClaimTierCapacityInTx(ctx context.Context, qtx *db.Queries, task db.
 				return false, "error_tier_requeue", fmt.Errorf("requeue over-capacity tier task: %w", rqErr)
 			}
 			return true, "tier_no_capacity", nil
+		}
+	}
+	// M-1331: claim-time single-slot hour_quota collision guard across ALL
+	// agents and tiers bound to task.RuntimeID. Runs under the caller's
+	// LockRuntimeClaimCapacity advisory lock after ClaimAgentTask has already
+	// moved this row to 'dispatched', so active > 1 means another task already
+	// occupies the shared 1-slot runtime (e.g. Freebuff 0ca44a4e).
+	if task.TierID.Valid && task.RuntimeID.Valid {
+		tier, tErr := qtx.GetModelTierByID(ctx, task.TierID)
+		if tErr != nil && !errors.Is(tErr, pgx.ErrNoRows) {
+			return false, "error_tier_capacity", fmt.Errorf("load tier for hour_quota guard: %w", tErr)
+		}
+		if tErr == nil {
+			slots := tier.ProviderSlots
+			if task.TierMemberID.Valid {
+				m, mErr := qtx.GetModelTierMember(ctx, task.TierMemberID)
+				if mErr != nil && !errors.Is(mErr, pgx.ErrNoRows) {
+					return false, "error_tier_capacity", fmt.Errorf("load tier member for hour_quota guard: %w", mErr)
+				}
+				if mErr == nil {
+					slots = m.ProviderSlots
+				}
+			}
+			if isSingleSlotHourQuota(tier.CostModel, slots) {
+				active, aErr := qtx.CountActiveTasksByRuntime(ctx, task.RuntimeID)
+				if aErr != nil {
+					return false, "error_tier_capacity", fmt.Errorf("check hour_quota runtime occupancy: %w", aErr)
+				}
+				if active > 1 {
+					if _, rqErr := qtx.RequeueAgentTaskAfterClaimFailure(ctx, db.RequeueAgentTaskAfterClaimFailureParams{
+						TaskID:       task.ID,
+						RuntimeID:    task.RuntimeID,
+						DispatchedAt: task.DispatchedAt,
+					}); rqErr != nil {
+						return false, "error_tier_requeue", fmt.Errorf("requeue collided hour_quota task: %w", rqErr)
+					}
+					return true, "tier_no_capacity", nil
+				}
+			}
 		}
 	}
 	return false, "", nil

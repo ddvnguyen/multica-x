@@ -297,8 +297,15 @@ func (s *TaskService) resolveRoleTierWithOverride(ctx context.Context, role db.A
 	eligible, membersByTier = filterExcludedTierMembers(override, eligible, membersByTier)
 	// M-959: re-rank by effective routing cost (open hour leases route at
 	// sunk cost 0; cold hour tiers route at their credit cost).
-	costOf := s.effectiveCostOf(ctx, membersByTier)
+	// M-1331: block cold-starting paid hour_quota windows on routine/trivial
+	// tasks (difficulty < 3), and prioritize packing hard/important cards into
+	// active warm windows with >10m remaining.
+	leases := s.hourQuotaLeaseMap(ctx, eligible, membersByTier)
+	leaseOf := func(t db.ModelTier) *LeaseStats { return leases[util.UUIDToString(t.ID)] }
+	costOf := s.effectiveCostOfWithLeases(leases)
 	sortTiersByEffectiveCost(eligible, idxOf, costOf)
+	eligible = prioritizePackableHourQuota(eligible, leaseOf, difficulty)
+	eligible = filterColdHourQuotaForDifficulty(eligible, leaseOf, difficulty)
 	now := time.Now()
 	// M-1066: warm reuse is checked before thread preference, cold binding
 	// and the fresh ladder (see applyRoleTierResolution / the thread path).
