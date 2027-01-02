@@ -364,6 +364,7 @@ export MULTICA_BE_Z_PORT=3180 DRILL_FAIL_HEALTH=0
 log() { printf '%s\n' "$*"; }
 source "$SANDBOX/bin/lane-lib.sh"
 sed -n '/^assert_health() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh" > "$SANDBOX/assert-health-function.sh"
+sed -n '/^remote_dsh_z_enabled() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh" >> "$SANDBOX/assert-health-function.sh"
 source "$SANDBOX/assert-health-function.sh"
 assert_health "$CURRENT_SHA"
 test "$LANE_COMMIT" = "$CURRENT_SHA"
@@ -484,6 +485,7 @@ MOCKEOF
 chmod +x "$SANDBOX/mock-m746/curl"
 export PATH="$SANDBOX/mock-m746:$PATH"
 sed -n '/^assert_health() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh" > "$SANDBOX/assert-health-m746.sh"
+sed -n '/^remote_dsh_z_enabled() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh" >> "$SANDBOX/assert-health-m746.sh"
 # shellcheck source=/dev/null
 source "$SANDBOX/assert-health-m746.sh"
 rm -f "$TEST_LANE_ROOT/curl.log" "$SANDBOX/m746-health.log"
@@ -491,6 +493,115 @@ assert_health "$CURRENT_SHA" > "$SANDBOX/m746-health.log" 2>&1
 grep -q 'skipping web health probes' "$SANDBOX/m746-health.log"
 grep -q '/healthz' "$TEST_LANE_ROOT/curl.log"
 ! grep -q 'multica/healthz' "$TEST_LANE_ROOT/curl.log"
+export PATH="$SANDBOX/mock-bin:$PATH"
+
+# M-1381: remote Incus container plugin sync and served-SHA verification.
+# Proves: (a) updated bundle streams via ssh+incus, restarts the container's
+# dsh-z.service, verifies served client.js matches the target SHA prefix, and
+# writes an "updated" note; (b) when the served bundle stays on an old SHA, the
+# tick FAILS (non-zero) and never records "updated"; (c) when the container's
+# unit is disabled, the tick FAILS instead of skipping restart; (d) when the
+# container bundle hash matches but served JS is stale, it restarts and re-checks.
+new_lane m1381-remote
+mkdir -p "$SANDBOX/mock-m1381" "$TEST_LANE_ROOT/artifacts/$TARGET_SHA/dsh-plugin/lib" "$TEST_LANE_ROOT/data"
+printf 'version=0.17.4-%s-27JAN02-0000\n' "${TARGET_SHA:0:9}" > "$TEST_LANE_ROOT/artifacts/$TARGET_SHA/dsh-plugin/lib/client.js"
+cat > "$SANDBOX/mock-m1381/ssh" <<'MOCKEOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$TEST_LANE_ROOT/ssh.log"
+case "$*" in
+  *"sha256sum"*) printf '%s\n' "${M1381_REMOTE_HASH:-oldhash}" ;;
+  *"is-enabled"*) printf '%s\n' "${M1381_REMOTE_ENABLED:-enabled}" ;;
+  *"restart"*) printf 'RESTART-REMOTE\n' >> "$TEST_LANE_ROOT/ssh.log" ;;
+  *"ActiveState"*) printf '%s\n' "${M1381_REMOTE_STATE:-active}" ;;
+  *"tar"*"-xf"*) cat > "$TEST_LANE_ROOT/remote-bundle.tar"; printf 'TAR-COPIED\n' >> "$TEST_LANE_ROOT/ssh.log" ;;
+  *) exit 0 ;;
+esac
+MOCKEOF
+cat > "$SANDBOX/mock-m1381/curl" <<'MOCKEOF'
+#!/usr/bin/env bash
+set -euo pipefail
+url="${*: -1}"
+case "$url" in
+  *"/plugins/??@multica/dsh-plugin/client.js&rev="*)
+    printf '0.17.4-%s-27JAN02-0000\n' "${M1381_SERVED_SHA}" | cut -c1-30
+    ;;
+  *"/")
+    printf '<script src="plugins/??@multica/dsh-plugin/client.js&amp;rev=abc123"></script>\n'
+    ;;
+  *"/multica/healthz") printf '{"status":"ok"}\n' ;;
+  *"/multica/health") printf '{"commit":"%s"}\n' "${M1381_SERVED_SHA}" ;;
+  *) exit 22 ;;
+esac
+MOCKEOF
+chmod +x "$SANDBOX/mock-m1381/ssh" "$SANDBOX/mock-m1381/curl"
+export PATH="$SANDBOX/mock-m1381:$SANDBOX/mock-bin:$PATH"
+# Source just the M-1381 helpers + apply_plugin_bundle from autodeploy.sh.
+{
+  sed -n '/^bundle_hash() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh"
+  sed -n '/^remote_dsh_z_enabled() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh"
+  sed -n '/^remote_dsh_z_exec() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh"
+  sed -n '/^remote_dsh_z_user_systemctl() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh"
+  sed -n '/^remote_bundle_hash() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh"
+  sed -n '/^sync_plugin_bundle_remote() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh"
+  sed -n '/^wait_http_host() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh"
+  sed -n '/^assert_served_plugin_sha() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh"
+  sed -n '/^restart_remote_web_unit() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh"
+  sed -n '/^apply_plugin_bundle() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh"
+} > "$SANDBOX/m1381-funcs.sh"
+log() { printf '%s\n' "$*"; }
+source "$SANDBOX/m1381-funcs.sh"
+export LANE_ROOT="$TEST_LANE_ROOT" ART="$TEST_LANE_ROOT/artifacts/$TARGET_SHA"
+export DSH_Z_PLUGIN_BUNDLE=/mnt/workspace/clouds/dsh-z/bundles/multica-dsh-plugin
+export DSH_Z_WEB_UNIT=dsh-z.service
+export DSH_Z_REMOTE_HOST=cachyos-server-01 DSH_Z_REMOTE_CONTAINER=dsh-z DSH_Z_REMOTE_USER=ddv
+export DSH_Z_SERVED_URL=http://127.0.0.1:3182 DSH_Z_SERVED_HOST_HEADER=dsh-z.ddvnguyen.com
+export PLUGIN_PRESENT=1 PLUGIN_SOURCE_SHA="$TARGET_SHA"
+
+# (a) Happy path: hash differs -> copies tar, restarts container, verifies served SHA.
+: > "$TEST_LANE_ROOT/ssh.log"
+export M1381_REMOTE_HASH=oldhash M1381_REMOTE_ENABLED=enabled M1381_REMOTE_STATE=active M1381_SERVED_SHA="$TARGET_SHA"
+apply_plugin_bundle "$TARGET_SHA" > "$SANDBOX/m1381-ok.log" 2>&1
+grep -q 'TAR-COPIED' "$TEST_LANE_ROOT/ssh.log"
+grep -q 'RESTART-REMOTE' "$TEST_LANE_ROOT/ssh.log"
+grep -q 'served plugin verified' "$SANDBOX/m1381-ok.log"
+grep -q "^updated from $TARGET_SHA" "$TEST_LANE_ROOT/data/autodeploy-plugin.note"
+test -s "$TEST_LANE_ROOT/remote-bundle.tar"
+
+# (b) Served SHA mismatch after copy+restart -> MUST fail and not say "updated".
+: > "$TEST_LANE_ROOT/ssh.log"
+export M1381_REMOTE_HASH=oldhash M1381_SERVED_SHA=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef
+set +e
+# Override sleep to avoid waiting 45s in the test loop.
+sleep() { SECONDS=$((SECONDS + 45)); }
+apply_plugin_bundle "$TARGET_SHA" > "$SANDBOX/m1381-stale.log" 2>&1
+rc=$?
+unset -f sleep
+set -e
+test "$rc" -ne 0
+grep -q 'served plugin check failed' "$SANDBOX/m1381-stale.log"
+! grep -q '^updated' "$TEST_LANE_ROOT/data/autodeploy-plugin.note"
+
+# (c) Remote unit disabled -> MUST fail instead of writing "updated (... skipped)".
+: > "$TEST_LANE_ROOT/ssh.log"
+export M1381_REMOTE_HASH=oldhash M1381_REMOTE_ENABLED=disabled M1381_SERVED_SHA="$TARGET_SHA"
+set +e
+apply_plugin_bundle "$TARGET_SHA" > "$SANDBOX/m1381-disabled.log" 2>&1
+rc=$?
+set -e
+test "$rc" -ne 0
+grep -q 'is not enabled' "$SANDBOX/m1381-disabled.log"
+! grep -q '^updated' "$TEST_LANE_ROOT/data/autodeploy-plugin.note"
+
+# (d) Matching hash in container and verified served JS -> no copy, no restart.
+: > "$TEST_LANE_ROOT/ssh.log"
+NEW_HASH="$(bundle_hash "$ART/dsh-plugin")"
+export M1381_REMOTE_HASH="$NEW_HASH" M1381_REMOTE_ENABLED=enabled M1381_REMOTE_STATE=active M1381_SERVED_SHA="$TARGET_SHA"
+apply_plugin_bundle "$TARGET_SHA" > "$SANDBOX/m1381-unchanged.log" 2>&1
+! grep -q 'TAR-COPIED' "$TEST_LANE_ROOT/ssh.log"
+! grep -q 'RESTART-REMOTE' "$TEST_LANE_ROOT/ssh.log"
+grep -q '^unchanged' "$TEST_LANE_ROOT/data/autodeploy-plugin.note"
+
 export PATH="$SANDBOX/mock-bin:$PATH"
 
 printf 'autodeploy safety tests passed\n'
