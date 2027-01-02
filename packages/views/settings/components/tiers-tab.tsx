@@ -75,8 +75,14 @@ import type {
   ModelTierMemberInput,
   TierRole,
 } from "@multica/core/types";
-import type { MmxModelTier } from "@multica/core/api/mmx/model-tier-types";
 import { useT } from "../../i18n";
+
+// M-1330: fork-owned Auto-suggestion fields on the tiers API response.
+type MmxModelTier = ModelTier & {
+  suggested_min_difficulty?: number;
+  empirical_quality?: number | null;
+  empirical_runs?: number;
+};
 import { InheritanceTab } from "./inheritance-tab";
 import { RuntimePicker } from "../../agents/components/inspector/runtime-picker";
 import { ModelPicker } from "../../agents/components/inspector/model-picker";
