@@ -1342,6 +1342,7 @@ func (h *Handler) mmxNeedsSetupByAgent(ctx context.Context, ids []pgtype.UUID) m
 		JOIN LATERAL jsonb_each_text(COALESCE(l.copies->'agent', '{}'::jsonb)) e(src, tgt) ON e.tgt = t.id::text
 		JOIN agent s ON s.id = e.src::uuid AND s.workspace_id = l.source_workspace_id
 		WHERE t.id::text = ANY($1)
+		  AND t.subtype <> 'external'
 		  AND (COALESCE(s.custom_env, '{}'::jsonb) <> '{}'::jsonb
 		       OR s.custom_env_sealed IS NOT NULL
 		       OR s.mcp_config IS NOT NULL
@@ -1418,6 +1419,7 @@ func (h *Handler) mmxAgentNeedsSetup(ctx context.Context, agentID pgtype.UUID) b
 		JOIN LATERAL jsonb_each_text(COALESCE(l.copies->'agent', '{}'::jsonb)) e(src, tgt) ON e.tgt = t.id::text
 		JOIN agent s ON s.id = e.src::uuid AND s.workspace_id = l.source_workspace_id
 		WHERE t.id = $1
+		  AND t.subtype <> 'external'
 		LIMIT 1
 	`, agentID).Scan(&needs)
 	if err != nil {

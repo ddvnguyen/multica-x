@@ -239,3 +239,20 @@ func withEmptyAgentSecrets(p db.CreateAgentParams) db.CreateAgentParams {
 	p.CustomEnv, p.CustomArgs = agentEnvPlaceholder, agentArgsPlaceholder
 	return p
 }
+
+// sealEmptyAgentSecrets populates sealed empty custom_env/custom_args
+// placeholders on a CreateAgentParams. It lives here because only listed
+// files may set secret columns (see agentsecret).
+func (h *Handler) sealEmptyAgentSecrets(wsUUID pgtype.UUID, p db.CreateAgentParams) (db.CreateAgentParams, error) {
+	ce, ceSealed, err := h.sealAgentCustomEnv(wsUUID, agentEnvPlaceholder)
+	if err != nil {
+		return p, fmt.Errorf("seal env: %w", err)
+	}
+	ca, caSealed, err := h.sealAgentCustomArgs(wsUUID, agentArgsPlaceholder)
+	if err != nil {
+		return p, fmt.Errorf("seal args: %w", err)
+	}
+	p.CustomEnv, p.CustomEnvSealed = ce, ceSealed
+	p.CustomArgs, p.CustomArgsSealed = ca, caSealed
+	return p, nil
+}

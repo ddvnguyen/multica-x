@@ -181,16 +181,17 @@ func mmxCreateAgentSubtype(w http.ResponseWriter, raw string) (string, bool) {
 	if subtype == "" {
 		subtype = "agent"
 	}
-	if subtype != "agent" && subtype != "role" {
-		writeError(w, http.StatusBadRequest, "subtype must be agent or role")
+	if subtype != "agent" && subtype != "role" && subtype != "external" {
+		writeError(w, http.StatusBadRequest, "subtype must be agent, role, or external")
 		return "", false
 	}
 	return subtype, true
 }
 
 // mmxPrepareCreateAgentRole gates the Role-only create fields and dispatches
-// the model-free Role create path. It returns false when the request has been
-// fully handled (created or errored) and the caller must return.
+// the model-free Role and external cloud identity create paths. It returns
+// false when the request has been fully handled (created or errored) and the
+// caller must return.
 func (h *Handler) mmxPrepareCreateAgentRole(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -201,6 +202,11 @@ func (h *Handler) mmxPrepareCreateAgentRole(
 	workspaceID, ownerID string,
 	conversationStarters []AgentConversationStarter,
 ) (pgtype.UUID, bool) {
+	// External cloud identities are not gated behind the Role feature flag.
+	if subtype == "external" {
+		h.createExternalAgent(w, r, req, rawFields, wsUUID, workspaceID, ownerID, conversationStarters)
+		return pgtype.UUID{}, false
+	}
 	// The Role subtype and its fields only exist behind the workspace flag.
 	// Deny every request that tries to use them while the flag is off rather
 	// than silently dropping the fields.
@@ -251,6 +257,19 @@ func (h *Handler) mmxParseAgentRoleUpdate(
 	rawFields map[string]json.RawMessage,
 ) (mmxAgentRoleUpdate, bool) {
 	var out mmxAgentRoleUpdate
+	// External cloud identities have an immutable subtype and reject runtime,
+	// model, tier, role, and secret-config fields (M-1384 / M-1378 S2).
+	if existing.Subtype == "external" {
+		out.targetSubtype = "external"
+		if !validateExternalAgentUpdate(w, req, rawFields) {
+			return out, false
+		}
+		return out, true
+	}
+	if req.Subtype != nil && *req.Subtype == "external" {
+		writeError(w, http.StatusBadRequest, "cannot convert an existing agent or role to external")
+		return out, false
+	}
 	// Role subtype fields are gated by the workspace flag. Deny their use
 	// while it is off instead of silently ignoring a requested link or tier.
 	if hasField(rawFields, "subtype") || hasField(rawFields, "implements_role_id") || hasField(rawFields, "tier_role") {

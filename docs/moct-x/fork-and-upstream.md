@@ -28,6 +28,8 @@ Own-table rule: new MMX state goes in MMX-owned tables created by migrations
 under `server/migrations/fork/`, not in new columns on upstream tables. Keeping
 upstream tables untouched lets a sync take upstream schema changes without
 fork conflict.
+Exception: altering a constraint on a column the fork itself added may be
+listed in `scripts/check-fork-migration-guard.mjs` with Architect approval.
 
 Before merging a PR that adds migrations, run the fork-owned migration-number
 check against a freshly fetched `origin/multica-moct` (checks both
