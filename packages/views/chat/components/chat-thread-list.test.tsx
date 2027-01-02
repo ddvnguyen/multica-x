@@ -6,6 +6,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import type { Agent, ChatSession } from "@multica/core/types";
 import enChat from "../../locales/en/chat.json";
 import enIssues from "../../locales/en/issues.json";
+import enMoct from "../../locales/en/moct.json";
 
 // --- Mocks ------------------------------------------------------------------
 // The list no longer owns the archive-advance behavior — the parent (ChatPage)
@@ -86,7 +87,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 import { ChatThreadList } from "./chat-thread-list";
 import { SESSION_LIST_VIRTUALIZE_AFTER } from "./session-history-list";
 
-const TEST_RESOURCES = { en: { chat: enChat, issues: enIssues } };
+const TEST_RESOURCES = { en: { chat: enChat, issues: enIssues, moct: enMoct } };
 
 function makeSession(overrides: Partial<ChatSession> & Pick<ChatSession, "id">): ChatSession {
   return {
@@ -625,7 +626,7 @@ describe("ChatThreadList error toasts and unmount-safe mutations", () => {
     await screen.findByText("Chat s1");
     await vi.waitFor(() => {
       expect(cancelTaskById).toHaveBeenCalledWith("task-1");
-      expect(toastError).toHaveBeenCalledWith(enChat.session_history.stop_failed_toast);
+      expect(toastError).toHaveBeenCalledWith(enMoct.chat.session_history.stop_failed_toast);
     });
   });
 
@@ -652,7 +653,7 @@ describe("ChatThreadList error toasts and unmount-safe mutations", () => {
 
     rejectDelete(new Error("delete failed"));
     await vi.waitFor(() => {
-      expect(toastError).toHaveBeenCalledWith(enChat.header.delete_failed_toast);
+      expect(toastError).toHaveBeenCalledWith(enMoct.chat.header.delete_failed_toast);
     });
     expect(setActiveSession).not.toHaveBeenCalled();
     expect(
@@ -685,7 +686,7 @@ describe("ChatThreadList error toasts and unmount-safe mutations", () => {
     view.unmount();
     rejectPin(new Error("pin failed"));
     await vi.waitFor(() => {
-      expect(toastError).toHaveBeenCalledWith(enChat.list.pin_failed_toast);
+      expect(toastError).toHaveBeenCalledWith(enMoct.chat.list.pin_failed_toast);
     });
   });
 });

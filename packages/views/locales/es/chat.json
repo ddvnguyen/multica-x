@@ -244,8 +244,7 @@
       "confirm": "Eliminar",
       "confirming": "Eliminando..."
     },
-    "row_actions_aria": "Acciones del chat",
-    "stop_failed_toast": "No se pudo detener esta ejecución"
+    "row_actions_aria": "Acciones del chat"
   },
   "window": {
     "new_chat_tooltip": "Chat nuevo",
@@ -361,10 +360,7 @@
     "wakeup_preview": "Volvió a informar",
     "wakeup_active": "Esperando para informar",
     "stopped": "Respuesta detenida",
-    "failed_reason": "Error al responder · {{reason}}",
-    "pin_failed_toast": "No se pudo fijar el chat",
-    "unpin_failed_toast": "No se pudo desfijar el chat",
-    "project_update_failed_toast": "No se pudo actualizar el contexto del proyecto"
+    "failed_reason": "Error al responder · {{reason}}"
   },
   "header": {
     "rename": "Renombrar chat",
@@ -372,11 +368,7 @@
     "unarchive": "Desarchivar chat",
     "delete": "Eliminar chat",
     "agent_settings": "Ajustes del agente",
-    "title_menu_hint": "Clic para opciones, doble clic para renombrar",
-    "rename_failed_toast": "No se pudo renombrar el chat",
-    "archive_failed_toast": "No se pudo archivar el chat",
-    "unarchive_failed_toast": "No se pudo desarchivar el chat",
-    "delete_failed_toast": "No se pudo eliminar el chat"
+    "title_menu_hint": "Clic para opciones, doble clic para renombrar"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} listos",

@@ -1042,7 +1042,6 @@ func writeWorkflowAutopilot(b *strings.Builder) {
 //
 // Squad dispatch leaves work in progress until a later turn confirms delivery.
 // The per-task leader role may change brief bytes across a resumed session.
-
 func writeWorkflowIssue(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("**Every issue turn runs the same workflow.** The per-turn user message carries what triggered this run — an assignment handoff, or a triggering comment with its id and your `--parent` value — plus this issue's real id and ready-to-run context-read commands; assemble other calls from `## Available Commands`.\n\n")
 
@@ -1177,7 +1176,6 @@ func writeIssueStatusRulesForStatusMap(b *strings.Builder, ctx TaskContextForEnv
 // The when-to-split rule stays in the brief rather than the skill: agents split
 // work without ever reaching for the skill, so a rule that only lives there is
 // read too late (MUL-8441).
-
 func writeSubIssueCreation(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Sub-issue Creation\n\n")
 	b.WriteString(desktopWorkflowCopy("Default to one issue, one PR. Split only when each piece can be merged and verified on its own — another repository, separate code, or a different owner such as a human step or another agent — and slice by user-visible behavior, never by layer: a backend / frontend split of one feature loses the discussion behind it and cannot be verified end to end until every piece lands. A PR that is large to review is not a reason to split; organize it into commits and give reviewers a guide in its description.\n\n", ctx.IsFreebuffDesktop))

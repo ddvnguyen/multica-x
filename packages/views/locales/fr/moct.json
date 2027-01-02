@@ -915,6 +915,13 @@
       "ceiling_placeholder": "Model default",
       "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
       "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
+    },
+    "voice_input": {
+      "history": {
+        "clear_failed": "Impossible d’effacer l’historique",
+        "delete_failed": "Impossible de supprimer l’enregistrement",
+        "retention_failed": "Impossible de mettre à jour la durée de conservation"
+      }
     }
   },
   "inbox": {
@@ -988,6 +995,20 @@
       "tier": {
         "tier_for_next_turn": "Tier pour le prochain tour"
       }
+    },
+    "session_history": {
+      "stop_failed_toast": "Impossible d’arrêter cette exécution"
+    },
+    "list": {
+      "pin_failed_toast": "Impossible d’épingler la discussion",
+      "unpin_failed_toast": "Impossible de désépingler la discussion",
+      "project_update_failed_toast": "Impossible de mettre à jour le contexte du projet"
+    },
+    "header": {
+      "rename_failed_toast": "Impossible de renommer la discussion",
+      "archive_failed_toast": "Impossible d’archiver la discussion",
+      "unarchive_failed_toast": "Impossible de désarchiver la discussion",
+      "delete_failed_toast": "Impossible de supprimer la discussion"
     }
   },
   "editor": {

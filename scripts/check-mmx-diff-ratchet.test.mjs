@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { evaluateBaselineRaise, evaluateRatchet, parseNumstat } from "./check-mmx-diff-ratchet.mjs";
+import {
+  evaluateBaselineRaise,
+  evaluateRatchet,
+  evaluateUpstreamLocaleFiles,
+  parseNumstat,
+} from "./check-mmx-diff-ratchet.mjs";
 
 const script = resolve(import.meta.dirname, "check-mmx-diff-ratchet.mjs");
 
@@ -301,4 +306,70 @@ test("CLI fails closed when the base ref cannot be resolved", (t) => {
     encoding: "utf8",
   });
   assert.equal(run.status, 2, run.stdout + run.stderr);
+});
+
+test("evaluateUpstreamLocaleFiles allows fork-only locale JSON and rejects upstream edits", () => {
+  const baseFiles = [
+    "packages/views/locales/en/chat.json",
+    "packages/views/locales/en/settings.json",
+    "server/upstream.go",
+  ];
+  const forkOnlyRows = parseNumstat(
+    [
+      "5\t0\tpackages/views/locales/en/moct.json",
+      "3\t0\tpackages/views/locales/en/decisions.json",
+      "1\t0\tserver/upstream.go",
+    ].join("\n"),
+  );
+  const ok = evaluateUpstreamLocaleFiles({ baseFiles, rows: forkOnlyRows });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.modified, []);
+
+  const dirtyRows = parseNumstat(
+    [
+      "2\t1\tpackages/views/locales/en/chat.json",
+      "1\t0\tpackages/views/locales/en/moct.json",
+    ].join("\n"),
+  );
+  const fail = evaluateUpstreamLocaleFiles({ baseFiles, rows: dirtyRows });
+  assert.equal(fail.ok, false);
+  assert.deepEqual(fail.modified, ["packages/views/locales/en/chat.json"]);
+  assert.match(fail.violations[0], /upstream locale JSON files modified/);
+});
+
+test("CLI rejects modified upstream locale JSON even when aggregate baseline allows it", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "mmx-ratchet-locale-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  git(root, ["init", "-q"]);
+  git(root, ["config", "user.email", "test@example.com"]);
+  git(root, ["config", "user.name", "Test"]);
+  mkdirSync(join(root, "packages/views/locales/en"), { recursive: true });
+  writeFileSync(join(root, "packages/views/locales/en/chat.json"), '{"a":"1"}\n');
+  git(root, ["add", "."]);
+  git(root, ["commit", "-q", "-m", "upstream base"]);
+  const base = git(root, ["rev-parse", "HEAD"]);
+
+  writeFileSync(join(root, "packages/views/locales/en/moct.json"), '{"b":"2"}\n');
+  git(root, ["add", "."]);
+  git(root, ["commit", "-q", "-m", "add fork moct.json"]);
+
+  const baseline = join(root, "baseline.json");
+  writeFileSync(baseline, JSON.stringify({ upstream_base: base, modified_files: 10, changed_lines: 100 }));
+  const pass = spawnSync(process.execPath, [script, "--base", base, "--baseline", baseline], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  assert.equal(pass.status, 0, pass.stdout + pass.stderr);
+
+  writeFileSync(join(root, "packages/views/locales/en/chat.json"), '{"a":"1","fork":"x"}\n');
+  git(root, ["add", "."]);
+  git(root, ["commit", "-q", "-m", "edit upstream chat.json"]);
+
+  const fail = spawnSync(process.execPath, [script, "--base", base, "--baseline", baseline], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  assert.equal(fail.status, 1, fail.stdout + fail.stderr);
+  assert.match(fail.stderr, /Upstream locale JSON guard FAILED/);
+  assert.match(fail.stderr, /packages\/views\/locales\/en\/chat\.json/);
 });

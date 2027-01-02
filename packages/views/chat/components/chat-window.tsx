@@ -579,6 +579,7 @@ function SessionDropdown({
   onPrefetchSession?: (sessionId: string) => void;
 }) {
   const { t } = useT("chat");
+  const { t: tMoct } = useT("moct");
   const wsId = useWorkspaceId();
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const activeSession = sessions.find((s) => s.id === activeSessionId);
@@ -689,7 +690,7 @@ function SessionDropdown({
     updateSession
       .mutateAsync({ sessionId, title: trimmed })
       .catch(() => {
-        toast.error(t(($) => $.header.rename_failed_toast));
+        toast.error(tMoct(($) => $.chat.header.rename_failed_toast));
       });
   };
 
@@ -732,7 +733,7 @@ function SessionDropdown({
           sessionId: session.id,
           err,
         });
-        toast.error(t(($) => $.session_history.stop_failed_toast));
+        toast.error(tMoct(($) => $.chat.session_history.stop_failed_toast));
       },
     ).finally(() => {
       queryClient.invalidateQueries({ queryKey: chatKeys.pendingTasks(wsId) });

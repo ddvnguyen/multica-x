@@ -236,8 +236,7 @@
       "confirm": "삭제",
       "confirming": "삭제하는 중..."
     },
-    "row_actions_aria": "채팅 작업",
-    "stop_failed_toast": "이 실행을 중지할 수 없습니다"
+    "row_actions_aria": "채팅 작업"
   },
   "window": {
     "new_chat_tooltip": "새 채팅",
@@ -353,10 +352,7 @@
     "wakeup_preview": "보고하러 돌아옴",
     "wakeup_active": "보고 대기 중",
     "stopped": "응답 중지됨",
-    "failed_reason": "응답 실패 · {{reason}}",
-    "pin_failed_toast": "채팅을 고정할 수 없습니다",
-    "unpin_failed_toast": "채팅 고정을 해제할 수 없습니다",
-    "project_update_failed_toast": "프로젝트 컨텍스트를 업데이트할 수 없습니다"
+    "failed_reason": "응답 실패 · {{reason}}"
   },
   "header": {
     "agent_settings": "에이전트 설정",
@@ -364,11 +360,7 @@
     "delete": "채팅 삭제",
     "archive": "채팅 보관",
     "unarchive": "채팅 보관 해제",
-    "title_menu_hint": "클릭하여 메뉴 열기, 더블클릭하여 이름 변경",
-    "rename_failed_toast": "채팅 이름을 바꿀 수 없습니다",
-    "archive_failed_toast": "채팅을 보관할 수 없습니다",
-    "unarchive_failed_toast": "채팅 보관을 해제할 수 없습니다",
-    "delete_failed_toast": "채팅을 삭제할 수 없습니다"
+    "title_menu_hint": "클릭하여 메뉴 열기, 더블클릭하여 이름 변경"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} 준비됨",

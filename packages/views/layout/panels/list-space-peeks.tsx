@@ -20,6 +20,7 @@ const EMPTY_AGENTS: Agent[] = [];
 /** Chat previewed from another space. Opening a thread lands on it in Chat. */
 export function ChatPeek() {
   const { t } = useT("chat");
+  const { t: tMoct } = useT("moct");
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
   const { push } = useNavigation();
@@ -41,7 +42,7 @@ export function ChatPeek() {
             setArchived
               .mutateAsync({ sessionId: session.id, archived: true })
               .catch(() => {
-                toast.error(t(($) => $.header.archive_failed_toast));
+                toast.error(tMoct(($) => $.chat.header.archive_failed_toast));
               });
           }}
         />

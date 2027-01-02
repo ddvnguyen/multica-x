@@ -44,6 +44,7 @@ export function useChatTaskActions(
   enqueueLocalRestore: EnqueueLocalRestore,
 ) {
   const { t } = useT("chat");
+  const { t: tMoct } = useT("moct");
   const wsId = useWorkspaceId();
   const qc = useQueryClient();
 
@@ -126,7 +127,7 @@ export function useChatTaskActions(
           err,
         });
         if (!options.queuedAction && !options.suppressErrorToast) {
-          toast.error(t(($) => $.session_history.stop_failed_toast));
+          toast.error(tMoct(($) => $.chat.session_history.stop_failed_toast));
         }
         qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
         qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
@@ -139,7 +140,7 @@ export function useChatTaskActions(
         if (wsId) qc.invalidateQueries({ queryKey: chatKeys.pendingTasks(wsId) });
       }
     },
-    [qc, enqueueLocalRestore, wsId, t],
+    [qc, enqueueLocalRestore, wsId, tMoct],
   );
 
   const handleEditQueuedTask = useCallback(

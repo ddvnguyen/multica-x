@@ -2,11 +2,6 @@
   "upstream_base": "62f74502cde24882c5cced6ee8d96310112c1274",
   "upstream_tag": "v0.17.4",
   "modified_files": 951,
-  "changed_lines": 53802,
-  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it. M-1316: extracted 21 fork-only runtime_config sections into runtime_config_sections_mmx.go (-177 lines). M-1316 follow-up: moved orphaned doc comments with their functions, dropped unused imports, gofmt.",
-  "waiver": {
-    "reason": "M-1358 bug fix: async chat, agent archive and voice history failures reverted silently. The fix edits upstream views call sites in place; no fork-only seam exists.",
-    "approver": "Claude Arc",
-    "link": "https://github.com/ddvnguyen/multica-x/pull/797"
-  }
+  "changed_lines": 53674,
+  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it. M-1316: moved fork-only runtime_config sections and their doc comments into runtime_config_sections_mmx.go."
 }

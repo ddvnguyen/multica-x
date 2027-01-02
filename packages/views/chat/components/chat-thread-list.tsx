@@ -119,6 +119,7 @@ export function ChatThreadList({
 }) {
   const { t } = useT("chat");
   const { t: tLayout } = useT("layout");
+  const { t: tMoct } = useT("moct");
   const v1Enabled = useAppShell()?.v1Enabled ?? false;
   const locale = useLocale();
   const wsId = useWorkspaceId();
@@ -217,7 +218,7 @@ export function ChatThreadList({
           setConfirmingDeleteId((current) => (current === sessionId ? null : current));
         },
         () => {
-          toast.error(t(($) => $.header.delete_failed_toast));
+          toast.error(tMoct(($) => $.chat.header.delete_failed_toast));
         },
       );
   };
@@ -252,7 +253,7 @@ export function ChatThreadList({
           sessionId: session.id,
           err,
         });
-        toast.error(t(($) => $.session_history.stop_failed_toast));
+        toast.error(tMoct(($) => $.chat.session_history.stop_failed_toast));
       },
     ).finally(() => {
       queryClient.invalidateQueries({ queryKey: chatKeys.pendingTasks(wsId) });
@@ -279,7 +280,7 @@ export function ChatThreadList({
               setArchived
                 .mutateAsync({ sessionId: session.id, archived: false })
                 .catch(() => {
-                  toast.error(t(($) => $.header.unarchive_failed_toast));
+                  toast.error(tMoct(($) => $.chat.header.unarchive_failed_toast));
                 });
             },
           },
@@ -308,8 +309,8 @@ export function ChatThreadList({
                 .catch(() => {
                   toast.error(
                     nextPinned
-                      ? t(($) => $.list.pin_failed_toast)
-                      : t(($) => $.list.unpin_failed_toast),
+                      ? tMoct(($) => $.chat.list.pin_failed_toast)
+                      : tMoct(($) => $.chat.list.unpin_failed_toast),
                   );
                 });
             },
@@ -368,7 +369,7 @@ export function ChatThreadList({
     updateSession
       .mutateAsync({ sessionId: session.id, title })
       .catch(() => {
-        toast.error(t(($) => $.header.rename_failed_toast));
+        toast.error(tMoct(($) => $.chat.header.rename_failed_toast));
       });
   };
 
