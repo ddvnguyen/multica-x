@@ -75,6 +75,7 @@ import type {
   ModelTierMemberInput,
   TierRole,
 } from "@multica/core/types";
+import type { MmxModelTier } from "@multica/core/api/mmx/model-tier-types";
 import { useT } from "../../i18n";
 import { InheritanceTab } from "./inheritance-tab";
 import { RuntimePicker } from "../../agents/components/inspector/runtime-picker";
@@ -180,7 +181,7 @@ function TierRow({
   clearPending,
   applyPending,
 }: {
-  tier: ModelTier;
+  tier: MmxModelTier;
   role: string;
   members: ModelTierMember[];
   membersLoading: boolean;
@@ -728,7 +729,7 @@ export function TiersTab() {
   // M-1330: one-click apply of the recommended min_difficulty for the active
   // role, preserving every other role's stored settings. The update endpoint
   // rewrites the whole role_settings list, so the other rows ride along.
-  const handleApplySuggestion = async (tier: ModelTier) => {
+  const handleApplySuggestion = async (tier: MmxModelTier) => {
     const suggested = tier.suggested_min_difficulty;
     if (suggested === undefined) return;
     const existing = tier.role_settings ?? [];
@@ -1115,7 +1116,7 @@ function TierEditorDialog({
   deleteMember,
 }: {
   wsId: string;
-  tier: ModelTier | null;
+  tier: MmxModelTier | null;
   /** The tab "Add tier" was pressed on; a new tier starts in that role. */
   defaultRole: string;
   /** The workspace registry, so a custom role is assignable too (M-498). */
