@@ -85,7 +85,7 @@ case "$1 $2" in
           printf '{"artifacts":[]}\n'
         fi
         ;;
-      repos/*/commits/*/pulls) printf '[]\n' ;;
+      repos/*/commits/*/pulls) printf '%s\n' "${TEST_PULLS:-[]}" ;;
       *) printf '{}\n' ;;
     esac
     ;;
@@ -626,6 +626,8 @@ test "$HASH_C" = "$HASH_UTF8"
 # or write autodeploy.failed; it keeps autodeploy-plugin.pending and reports
 # plugin-red. Then when server-01 comes back, the retry tick reports green.
 new_lane m1381-unreachable
+# A card and a webhook URL, so both reports are actually posted to the mock.
+export TEST_PULLS='[{"title":"fixture (M-1381)"}]'
 mkdir -p "$SANDBOX/mock-m1381-down" "$TEST_LANE_ROOT/data"
 cat > "$SANDBOX/mock-m1381-down/ssh" <<'MOCKEOF'
 #!/usr/bin/env bash
@@ -633,6 +635,7 @@ echo "ssh: connect to host cachyos-server-01: Connection timed out" >&2
 exit 255
 MOCKEOF
 chmod +x "$SANDBOX/mock-m1381-down/ssh"
+printf 'http://webhook.invalid\n' > "$TEST_LANE_ROOT/webhook"
 export PATH="$SANDBOX/mock-m1381-down:$SANDBOX/mock-full:$SANDBOX/mock-bin:$PATH"
 export TEST_COMPARE_STATUS=ahead TEST_FAIL_DOWNLOAD=0
 export LANE_RUNTIME_ENV="$TEST_LANE_ROOT/runtime.env"
@@ -661,6 +664,7 @@ grep -q "lane z is on \`${TARGET_SHA:0:9}\`" "$TEST_LANE_ROOT/reports/latest.md"
 # The webhook dedupes on the key: recovery must not reuse the plugin-red one.
 grep -q -- '-plugin-red$' "$TEST_LANE_ROOT/webhook.log"
 test "$(sort -u "$TEST_LANE_ROOT/webhook.log" | wc -l)" -eq 2
+unset TEST_PULLS
 
 export PATH="$SANDBOX/mock-bin:$PATH"
 
