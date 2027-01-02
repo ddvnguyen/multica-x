@@ -39,7 +39,7 @@ func TestMachineStatusInjectPromptRenders(t *testing.T) {
 		RuntimeID: "rt-1", Name: "host", Status: "online",
 		DiskFreeGB: floatPtr(5.0), DiskMount: "/ws", Load1: floatPtr(0.5), MemAvailGB: floatPtr(2.0),
 		ServerVersion: "1.2.3",
-		Issues: []TaskMachineStatusIssue{{Kind: "disk_low", RuntimeID: "rt-1", DiskMount: "/ws", DiskFreeGB: floatPtr(5.0)}},
+		Issues:        []TaskMachineStatusIssue{{Kind: "disk_low", RuntimeID: "rt-1", DiskMount: "/ws", DiskFreeGB: floatPtr(5.0)}},
 	}
 	got := machineStatusInjectPrompt(context.Background(), task, nil)
 	if got.Block == "" {

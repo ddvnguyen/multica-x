@@ -89,6 +89,10 @@ vi.mock("@multica/views/layout", () => ({
   AppShellSkeleton: () => <div data-testid="workspace-loading" />,
 }));
 
+vi.mock("@/components/workspace-bootstrap-error", () => ({
+  WorkspaceBootstrapError: () => <div data-testid="workspace-bootstrap-error" />,
+}));
+
 import { setCurrentWorkspace } from "@multica/core/platform";
 import WorkspaceLayout from "./layout";
 
@@ -138,7 +142,7 @@ beforeEach(() => {
 });
 
 describe("WorkspaceLayout", () => {
-  it("keeps loading instead of showing NoAccess when the initial list request fails", async () => {
+  it("shows WorkspaceBootstrapError instead of loading or NoAccess when the initial list request fails", async () => {
     state.workspaceError = true;
     const { queryClient } = renderLayout();
 
@@ -148,7 +152,8 @@ describe("WorkspaceLayout", () => {
       ).toBe("error");
     });
     expect(screen.queryByTestId("no-access")).toBeNull();
-    expect(screen.getByTestId("workspace-loading")).toBeInTheDocument();
+    expect(screen.queryByTestId("workspace-loading")).toBeNull();
+    expect(screen.getByTestId("workspace-bootstrap-error")).toBeInTheDocument();
   });
 
   it("shows NoAccess only after an authoritative list omits the slug", async () => {

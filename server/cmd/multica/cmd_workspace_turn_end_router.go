@@ -14,9 +14,9 @@ import (
 
 // turnEndRouterSettingsResponse mirrors the server's TurnEndRouterSettingsResponse.
 type turnEndRouterSettingsResponse struct {
-	Mode                       string `json:"mode"`
-	ModeSet                    bool   `json:"mode_set"`
-	Editable                   bool   `json:"editable"`
+	Mode     string `json:"mode"`
+	ModeSet  bool   `json:"mode_set"`
+	Editable bool   `json:"editable"`
 }
 
 var workspaceTurnEndRouterCmd = &cobra.Command{

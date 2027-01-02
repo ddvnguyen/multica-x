@@ -1731,5 +1731,12 @@
       "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
       "report_include_logs": "Include recent errors and API calls"
     }
+  },
+  "bootstrap_error": {
+    "title": "Couldn't load your workspace",
+    "description": "Something went wrong while loading your workspaces. Check your connection and try again.",
+    "retry": "Retry",
+    "retrying": "Retrying...",
+    "sign_out": "Sign out"
   }
 }

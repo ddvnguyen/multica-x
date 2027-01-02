@@ -30,6 +30,17 @@ scripts/check-mmx-diff-ratchet.mjs --write-baseline`. Raising the baseline is
 allowed only for an Architect-approved bug fix that has no fork-only seam,
 and the approval must be recorded in the PR.
 
+## Fork-safe gofmt check
+
+`bash scripts/check-gofmt-mmx.sh` enforces `gofmt -l` across all fork-only Go
+files under `server/` (files absent from `upstream_base` in
+`docs/moct-x/fork-diff-baseline.json`) plus any Go files changed relative to
+`--base <rev>` (using `--diff-filter=ACMR` so deleted files do not error).
+Untouched upstream Go files are excluded so upstream `AGENTS.md` and
+`.github/workflows/ci.yml` stay untouched and the fork-diff ratchet does not
+grow. It runs in `.github/workflows/mmx-gofmt.yml` alongside its unit tests
+(`bash scripts/check-gofmt-mmx.test.sh`).
+
 ## Feature switches (default on)
 
 All four MMX module switches default **on**. An operator turns a module off

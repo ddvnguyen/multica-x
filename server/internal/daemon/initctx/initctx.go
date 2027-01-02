@@ -80,15 +80,15 @@ var Order = []Part{
 // the provider's money on tokens the agent does not need, so a part that is
 // genuinely small stays small and says why (see PartReport.Note).
 const (
-	BudgetInstructions = 4000
-	BudgetTools        = 6000
-	BudgetSkills       = 3000
-	BudgetMemory       = 6000
-	BudgetOwnerStatus  = 500
+	BudgetInstructions  = 4000
+	BudgetTools         = 6000
+	BudgetSkills        = 3000
+	BudgetMemory        = 6000
+	BudgetOwnerStatus   = 500
 	BudgetMachineStatus = 300
-	BudgetProject      = 3000
-	BudgetTask         = 3000
-	BudgetSeed         = 2000
+	BudgetProject       = 3000
+	BudgetTask          = 3000
+	BudgetSeed          = 2000
 )
 
 // BandMin and BandMax are the Owner's target for the sum of the seven parts.

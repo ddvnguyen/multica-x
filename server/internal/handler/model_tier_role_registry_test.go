@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
-	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 // Role registry management (M-498): the tabs are built from this list, so an

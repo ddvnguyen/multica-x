@@ -41,31 +41,20 @@ func TestTierFailover_PolicyRefusedOnTierZeroRunsOnTierOne(t *testing.T) {
 		t.Fatalf("retry max attempts = %d, want the M-918 budget %d", second.MaxAttempts, promptPolicyRefusedMaxAttempts)
 	}
 
-	// Attempt 3 of 3: still on tier A.
+	// M-1332 (Owner 2027-01-01): after 2 failures on tier A, the 2-failure
+	// circuit breaker trips and moves attempt 3 off tier A onto tier B.
 	f.runTask(t, second.ID)
 	f.failTask(t, second.ID, tierFailoverRefusalMsg, taskfailure.ReasonPromptPolicyRefused.String())
 	queued = f.queuedTasks(t)
 	if len(queued) != 1 {
-		t.Fatalf("runnable runs after the second refusal = %d, want exactly 1 retry", len(queued))
+		t.Fatalf("runnable runs after the second refusal = %d, want exactly 1 failover", len(queued))
 	}
 	third := queued[0]
-	if got := util.UUIDToString(third.TierID); got != f.tierA {
-		t.Fatalf("last attempt tier = %s, want the refused tier %s", got, f.tierA)
+	if got := util.UUIDToString(third.TierID); got != f.tierB {
+		t.Fatalf("attempt 3 tier = %s, want the next healthy tier %s after 2 failures on %s", got, f.tierB, f.tierA)
 	}
-
-	// The budget is spent: the member cools and the work moves to tier B.
-	f.runTask(t, third.ID)
-	f.failTask(t, third.ID, tierFailoverRefusalMsg, taskfailure.ReasonPromptPolicyRefused.String())
-	queued = f.queuedTasks(t)
-	if len(queued) != 1 {
-		t.Fatalf("runnable runs after failover = %d, want exactly 1", len(queued))
-	}
-	replacement := queued[0]
-	if got := util.UUIDToString(replacement.TierID); got != f.tierB {
-		t.Fatalf("replacement tier = %s, want the next tier %s", got, f.tierB)
-	}
-	if got := util.UUIDToString(replacement.RuntimeID); got != f.rtB {
-		t.Fatalf("replacement runtime = %s, want tier B's runtime %s", got, f.rtB)
+	if got := util.UUIDToString(third.RuntimeID); got != f.rtB {
+		t.Fatalf("attempt 3 runtime = %s, want tier B's runtime %s", got, f.rtB)
 	}
 }
 
